@@ -13,7 +13,8 @@ export const GrassMode = { Thin: 0, Keep: 1, Last: 2 } as const;
 
 export class GrassLodPlugin extends MaterialPluginBase {
     /** r0: where this ring starts (0: at your feet); r1: where it ends; rf: the outer edge of the last ring */
-    constructor(material: Material, private readonly r0: number, private readonly r1: number, private readonly rf: number, private readonly mode: number) {
+    /** `tall`: how much of the growth with distance goes into height (1: all of it; grass cards, wide already: little) */
+    constructor(material: Material, private readonly r0: number, private readonly r1: number, private readonly rf: number, private readonly mode: number, private readonly tall = 1) {
         super(material, "GrassLod", 150, { GRASSLOD: false });
         this._enable(true);
     }
@@ -21,10 +22,11 @@ export class GrassLodPlugin extends MaterialPluginBase {
     override getClassName(): string { return "GrassLodPlugin"; }
     override isCompatible(shaderLanguage: ShaderLanguage): boolean { return shaderLanguage === ShaderLanguage.GLSL; }
     override getUniforms() {
-        return { ubo: [{ name: "grassRing", size: 4, type: "vec4" }], vertex: "#ifdef GRASSLOD\nuniform vec4 grassRing;\n#endif\n" };
+        return { ubo: [{ name: "grassRing", size: 4, type: "vec4" }, { name: "grassTall", size: 1, type: "float" }], vertex: "#ifdef GRASSLOD\nuniform vec4 grassRing;\nuniform float grassTall;\n#endif\n" };
     }
     override bindForSubMesh(ub: UniformBuffer): void {
         ub.updateFloat4("grassRing", this.r0, this.r1, this.rf, this.mode);
+        ub.updateFloat("grassTall", this.tall);
     }
     override getCustomCode(shaderType: string): { [point: string]: string } | null {
         if (shaderType !== "vertex") return null;
@@ -45,8 +47,9 @@ export class GrassLodPlugin extends MaterialPluginBase {
     } else {
         k *= gD < r1 ? 1.0 : 0.0;
     }
-    k *= 1.0 + 1.6 * smoothstep(8.0, rf, gD);
-    worldPos.xyz = gO + (worldPos.xyz - gO) * k;
+    float grow = 1.6 * smoothstep(8.0, rf, gD);
+    vec3 gk = vec3(k * (1.0 + grow), k * (1.0 + grow * grassTall), k * (1.0 + grow));
+    worldPos.xyz = gO + (worldPos.xyz - gO) * gk;
 }
 #endif
 `,

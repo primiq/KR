@@ -271,3 +271,44 @@ export function impostorQuad(name: string, bake: ImpostorBake, scene: Scene): Me
     m.alwaysSelectAsActiveMesh = true;
     return m;
 }
+
+// ---------------------------------------------------------------- grass cards
+/**
+ * One side view of a clump of grass (or anything low and roughly the same from every side), for crossed cards: the clump
+ * from x -halfW..halfW and y 0..height, seen along -z, into a `w` x `h` picture (colour with a cut-out alpha).
+ */
+export async function bakeCard(scene: Scene, geo: THREE.BufferGeometry, halfW: number, height: number, w: number, h: number, clear: [number, number, number]): Promise<RenderTargetTexture> {
+    const pos = geo.getAttribute("position"), nrm = geo.getAttribute("normal"), col = geo.getAttribute("color");
+    const n = pos.count, idx = geo.index ? geo.index.array : Uint32Array.from({ length: n }, (_, k) => k);
+    const P = new Float32Array(n * 3), C = new Float32Array(n * 4), O = new Float32Array(n * 3), F = new Float32Array(n * 3);
+    for (let k = 0; k < n; k++) {
+        P[k * 3] = pos.getX(k) / halfW; P[k * 3 + 1] = (pos.getY(k) / height) * 2 - 1; P[k * 3 + 2] = -(pos.getZ(k) / halfW) * 0.9;
+        if (nrm) { O[k * 3] = nrm.getX(k); O[k * 3 + 1] = nrm.getY(k); O[k * 3 + 2] = nrm.getZ(k); } else O[k * 3 + 1] = 1;
+        F[k * 3 + 2] = 1;
+        if (col) { C[k * 4] = col.getX(k); C[k * 4 + 1] = col.getY(k); C[k * 4 + 2] = col.getZ(k); } else C[k * 4] = C[k * 4 + 1] = C[k * 4 + 2] = 1;
+        C[k * 4 + 3] = 1;
+    }
+    const m = new Mesh("cardBake", scene);
+    const vd = new VertexData(); vd.positions = P; vd.colors = C; vd.indices = Uint32Array.from(idx); vd.applyToMesh(m);
+    m.setVerticesData("onorm", O, false, 3);
+    m.setVerticesData("fdir", F, false, 3);
+    m.alwaysSelectAsActiveMesh = true; m.isPickable = false;
+    const mat = new ShaderMaterial("cardBakeMat", scene, { vertexSource: BAKE_VS, fragmentSource: BAKE_FS }, {
+        attributes: [VertexBuffer.PositionKind, VertexBuffer.ColorKind, "onorm", "fdir"], uniforms: ["mode"],
+    });
+    mat.backFaceCulling = false;
+    m.material = mat;
+    m.setEnabled(false);
+    for (let t = 0; t < 200 && !mat.isReady(m); t++) await new Promise((res) => setTimeout(res, 16));
+    const rt = new RenderTargetTexture("grassCard", { width: w, height: h }, scene, { generateMipMaps: true, type: Constants.TEXTURETYPE_UNSIGNED_BYTE, samplingMode: Constants.TEXTURE_TRILINEAR_SAMPLINGMODE });
+    rt.renderList = [m];
+    rt.clearColor = new Color4(clear[0], clear[1], clear[2], 0);
+    rt.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+    rt.wrapU = rt.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+    mat.setFloat("mode", 0);
+    m.setEnabled(true);
+    rt.render(false);
+    m.setEnabled(false);
+    m.dispose(); mat.dispose();
+    return rt;
+}

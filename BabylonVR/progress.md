@@ -70,6 +70,13 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Grass cards (PC, with the impostors)**: `Vegetation.makeGrassCards` merges 14 tufts into a clump (colours toned
+  0.72/0.86/0.8 so the cards sit with the tufts), `bakeCard` (render/impostor.ts) bakes one side view (512 x 256, kept
+  linear: `gammaSpace = false`), and every middle and far ring (levels 1 and 2, mesh and keepers) gets two crossed cards
+  as its `Inst.imp`, with a foliage material (wind via the packed sway) and its own GrassLodPlugin; `tall` 0.2 so the
+  distance growth goes into width, not height (full height hid the hilltop stones). `setGrassDetail` swaps tufts for
+  cards while `grassCards`. Measured on a slope: grass 76 k triangles with cards against 150 k with tufts.
+
 - **Impostor fixes**: a pale, near-white rim round the far trees: the atlases hold straight (not premultiplied) colour and
   the shader divided by alpha; now the 4 views are blended weighted by their own alpha. Trunks: the bake darkens bark
   (red over green) by 0.72, standing in for the FoliagePlugin's bark pattern. Sampling bias -0.8 keeps the gaps in far

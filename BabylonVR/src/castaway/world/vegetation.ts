@@ -1,4 +1,5 @@
 import { Color3, DynamicTexture, type Material, type Mesh, PBRMaterial, type Scene, StandardMaterial } from "@babylonjs/core";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Noise2D, mulberry32, smoothstep as sstep } from "../core/noise";
@@ -8,7 +9,7 @@ import { meshFromThree } from "../render/geometry";
 import { Inst } from "../render/inst";
 import { foliageMaterial, rockMaterial } from "../render/materials";
 import { GrassLodPlugin, GrassMode } from "../render/grassLod";
-import { bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
+import { bakeCard, bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
 import { leafTexture } from "../render/leaves";
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
@@ -245,7 +246,10 @@ export class Vegetation {
     /** the grass by night: its blades stand up into every bit of light there is and glowed against the dark ground, so they
      *  are toned down as the light goes (`day` 0..1) */
     setGrassLight(day: number) { const k = 0.34 + 0.66 * day; for (const m of this.grassMats) m.albedoColor.set(k, k, k); }
-    private tiers: { mesh: Inst; keep: Inst | null; cap: number; cell: number; level: number; r0: number; r1: number; at: { x: number; z: number }; step: number; memo?: GrassMemo }[] = [];
+    private tiers: { mesh: Inst; keep: Inst | null; cap: number; cell: number; level: number; r0: number; r1: number; at: { x: number; z: number }; step: number; memo?: GrassMemo; lod: [number, number, number] }[] = [];
+    /** PC: the middle and far grass rings as crossed cards of whole clumps (see setImpostors); the governor's level */
+    private grassCards = false;
+    private grassLevel = 0;
     readonly nodes: ResNode[] = [];
     /** the ground under each tree and rock when it was last placed (so digging under it moves what you hit) */
     private nodeG0 = new Map<ResNode, number>();
@@ -335,7 +339,7 @@ export class Vegetation {
      * out to `from` metres, pictures from there to `to`. Off again with `on` false (the 3D levels as before).
      */
     async setImpostors(on: boolean, from: number, to: number, tile: number) {
-        if (!on) { this.impTo = 0; this.cullAt.x = 1e9; return; }
+        if (!on) { this.impTo = 0; this.cullAt.x = 1e9; this.grassCards = false; this.setGrassDetail(this.grassLevel); return; }
         this.impFrom = from;
         if (!this.impBusy && [...this.impKinds.values()].some((k) => k.tiles.some((t) => !t.inst.imp))) {
             this.impBusy = true;
@@ -355,10 +359,77 @@ export class Vegetation {
                         t.inst.setImpostor(q);
                     }
                 }
+                await this.makeGrassCards();
             } finally { this.impBusy = false; }
         }
         this.impTo = to;
+        this.grassCards = true;
+        this.setGrassDetail(this.grassLevel);
         this.cullAt.x = 1e9;
+    }
+
+    /**
+     * Grass cards: a clump of about 14 tufts baked into one side-on picture, drawn as two crossed cards in place of each
+     * tuft of the middle and far rings. The rings keep their own instances, sizes, thinning and wind (the same plugins),
+     * so a ring reads several times as thick for fewer triangles than its single tufts.
+     */
+    private async makeGrassCards() {
+        const tuft = buildGrassTuft(false), parts: THREE.BufferGeometry[] = [];
+        const rr = mulberry32(4242);
+        for (let k = 0; k < 14; k++) {
+            const a = rr() * Math.PI * 2, d = Math.sqrt(rr()) * 0.55, s = 0.8 + rr() * 0.45;
+            const g = tuft.clone();
+            g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rr() * 6.28), new THREE.Vector3(s, s, s)));
+            parts.push(g);
+        }
+        const clump = mergeGeometries(parts)!;
+        // (a card shows a whole clump's tips at once, where the single tufts show more of their dark bases and the soil:
+        //  toned a little greener and darker so the cards sit with the tufts)
+        {
+            const c = clump.getAttribute("color");
+            for (let k = 0; k < c.count; k++) c.setXYZ(k, c.getX(k) * 0.72, c.getY(k) * 0.86, c.getZ(k) * 0.8);
+        }
+        const HW = 0.72, HT = 0.8;
+        const tex = await bakeCard(this.scene, clump, HW, HT, 512, 256, [0.3, 0.45, 0.1]);
+        // (the picture holds the vertex colours as they are, already linear: not an sRGB photo to be converted)
+        tex.gammaSpace = false;
+        // two crossed cards, their normals up like the tufts' (so the light falls on them the same way), the tops swaying
+        const card = new THREE.BufferGeometry();
+        const P: number[] = [], N: number[] = [], U: number[] = [], S: number[] = [], Fl: number[] = [], I: number[] = [];
+        for (const [cx, cz] of [[1, 0], [0, 1]]) {
+            const b = P.length / 3;
+            for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+                P.push((u * 2 - 1) * HW * cx, v * HT, (u * 2 - 1) * HW * cz); N.push(0, 1, 0); U.push(u, v); S.push(v * v); Fl.push(v * 0.4);
+            }
+            I.push(b, b + 1, b + 2, b, b + 2, b + 3);
+        }
+        card.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+        card.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3));
+        card.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
+        card.setAttribute("sway", new THREE.Float32BufferAttribute(S, 1));
+        card.setAttribute("flutter", new THREE.Float32BufferAttribute(Fl, 1));
+        card.setIndex(I);
+        for (const t of this.tiers) {
+            if (t.level < 1) continue;
+            for (const [m, mode] of [[t.mesh, t.level === this.tiers.length - 1 ? GrassMode.Last : GrassMode.Thin], [t.keep, GrassMode.Keep]] as const) {
+                if (!m || m.imp) continue;
+                const name = `grassCard${t.level}${mode === GrassMode.Keep ? "k" : ""}`;
+                const mat = foliageMaterial(this.scene, name, 0.5, true, 0.35);
+                // (cards: wider with distance like the tufts, but hardly any taller: a clump is already a good width)
+                if (!mat.pluginManager?.getPlugin("GrassLod")) new GrassLodPlugin(mat, t.lod[0], t.lod[1], t.lod[2], mode, 0.2);
+                mat.albedoTexture = tex;
+                mat.useAlphaFromAlbedoTexture = true;
+                mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+                mat.alphaCutOff = 0.45;
+                mat.backFaceCulling = false;
+                if (!this.grassMats.includes(mat)) this.grassMats.push(mat);
+                const q = meshFromThree(name, card, this.scene);
+                q.material = mat;
+                q.isPickable = false;
+                q.alwaysSelectAsActiveMesh = true;
+                m.setImpostor(q);
+            }
+        }
     }
 
     /** a plain copy of a tree's geometry (for the felling animation) */
@@ -730,7 +801,7 @@ export class Vegetation {
             };
             const mesh = mk(last ? GrassMode.Last : GrassMode.Thin, cap);
             const keep = last ? null : mk(GrassMode.Keep, Math.ceil(cap * 0.35) + 64);
-            this.tiers.push({ mesh, keep, cap, cell, level: t.level, r0: t.r0, r1: t.r1, at: { x: 1e9, z: 1e9 }, step: t.step });
+            this.tiers.push({ mesh, keep, cap, cell, level: t.level, r0: t.r0, r1: t.r1, at: { x: 1e9, z: 1e9 }, step: t.step, lod: [t.r0, t.r1, R[2]] });
         }
 
         // ---- planted trees: a pool of instances (palms, jungle trees), hidden until a sapling is planted
@@ -869,10 +940,16 @@ export class Vegetation {
 
     /** frame-time governor (headset): 0 = everything, 1 = no far grass, 2 = near grass only, 3 = no grass */
     setGrassDetail(level: number) {
+        this.grassLevel = level;
         this.tiers.forEach((t, i) => {
             const on = level <= 0 || (level === 1 ? i < 2 : level === 2 ? i < 1 : false);
-            t.mesh.visible = on;
-            if (t.keep) t.keep.visible = on;
+            // (a ring drawn as cards draws those instead of its tufts: the same instances, see setImpostors)
+            for (const m of [t.mesh, t.keep]) {
+                if (!m) continue;
+                const card = this.grassCards && !!m.imp;
+                m.visible = on && !card;
+                m.impVisible = on && card;
+            }
         });
     }
 
