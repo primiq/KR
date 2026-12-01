@@ -18,6 +18,8 @@ import * as THREE from "three";
 
 /** views across and down the grid */
 export const IMP_N = 8;
+/** the pictures' colour trimmed to match the real trees side by side (measured from the sea at noon) */
+const IMP_GAIN = 0.88;
 
 export interface ImpostorBake {
     albedo: RenderTargetTexture;
@@ -90,7 +92,12 @@ export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile
             if (nrm) { O[o] = nrm.getX(k); O[o + 1] = nrm.getY(k); O[o + 2] = nrm.getZ(k); } else O[o + 1] = 1;
             F[o] = d.x; F[o + 1] = d.y; F[o + 2] = d.z;
             const oc = (base + k) * 4;
-            if (col) { C[oc] = col.getX(k); C[oc + 1] = col.getY(k); C[oc + 2] = col.getZ(k); } else C[oc] = C[oc + 1] = C[oc + 2] = 1;
+            if (col) {
+                // (the trunks: the brown parts, redder than green; the real trees darken them with bark in their shader,
+                //  about this much on average, which the bake does not run)
+                const rr = col.getX(k), gg = col.getY(k), bk = rr - gg > 0.02 ? 0.72 : 1;
+                C[oc] = rr * bk; C[oc + 1] = gg * bk; C[oc + 2] = col.getZ(k) * bk;
+            } else C[oc] = C[oc + 1] = C[oc + 2] = 1;
             C[oc + 3] = 1;
         }
         for (let k = 0; k < idx.length; k++) I[v * idx.length + k] = base + idx[k];
@@ -199,6 +206,10 @@ varying vec3 vImpAz;
         if (shaderType !== "fragment") return null;
         return {
             CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef IMPOSTOR
+#define IMP_GAIN ${IMP_GAIN.toFixed(3)}
+// (a sharper level of the pictures than the screen size alone would pick: far crowns keep the gaps between their fronds
+//  instead of melting into a solid blob)
+#define IMP_BIAS -0.8
 uniform sampler2D impAlbedo;
 uniform sampler2D impNormal;
 varying vec2 vImpUV;
@@ -215,10 +226,16 @@ varying vec3 vImpAz;
     vec2 t00 = (vImpF + uvc) / ${N}, t10 = (vImpF + vec2(1.0, 0.0) + uvc) / ${N};
     vec2 t01 = (vImpF + vec2(0.0, 1.0) + uvc) / ${N}, t11 = (vImpF + vec2(1.0, 1.0) + uvc) / ${N};
     float w00 = (1.0 - vImpW.x) * (1.0 - vImpW.y), w10 = vImpW.x * (1.0 - vImpW.y), w01 = (1.0 - vImpW.x) * vImpW.y, w11 = vImpW.x * vImpW.y;
-    vec4 a = texture2D(impAlbedo, t00) * w00 + texture2D(impAlbedo, t10) * w10 + texture2D(impAlbedo, t01) * w01 + texture2D(impAlbedo, t11) * w11;
-    if (a.a < 0.5) discard;
-    vec3 nl = (texture2D(impNormal, t00).xyz * w00 + texture2D(impNormal, t10).xyz * w10 + texture2D(impNormal, t01).xyz * w01 + texture2D(impNormal, t11).xyz * w11) * 2.0 - 1.0;
-    surfaceAlbedo = a.rgb / max(a.a, 0.001);
+    // (the pictures hold plain, not premultiplied, colour: each view's colour counts by how much of the tree is there
+    //  in it, so the empty background round a leaf's edge never tints or brightens it)
+    vec4 a0 = texture2D(impAlbedo, t00, IMP_BIAS), a1 = texture2D(impAlbedo, t10, IMP_BIAS), a2 = texture2D(impAlbedo, t01, IMP_BIAS), a3 = texture2D(impAlbedo, t11, IMP_BIAS);
+    vec4 k = vec4(w00 * a0.a, w10 * a1.a, w01 * a2.a, w11 * a3.a);
+    float cover = k.x + k.y + k.z + k.w;
+    if (cover < 0.5) discard;
+    vec3 rgb = (a0.rgb * k.x + a1.rgb * k.y + a2.rgb * k.z + a3.rgb * k.w) / cover;
+    vec3 nl = (texture2D(impNormal, t00, IMP_BIAS).xyz * k.x + texture2D(impNormal, t10, IMP_BIAS).xyz * k.y + texture2D(impNormal, t01, IMP_BIAS).xyz * k.z + texture2D(impNormal, t11, IMP_BIAS).xyz * k.w) / cover * 2.0 - 1.0;
+    // (a picture's leaves face the viewer more than a real crown's do, and catch a little more sky: trimmed to match)
+    surfaceAlbedo = rgb * IMP_GAIN;
     alpha = 1.0;
     normalW = normalize(vImpAx * nl.x + vec3(0.0, 1.0, 0.0) * nl.y + vImpAz * nl.z);
 }

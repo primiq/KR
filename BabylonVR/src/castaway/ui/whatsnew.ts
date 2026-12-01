@@ -10,6 +10,7 @@ export const UPDATES: Update[] = [
         items: [
             "On a PC at Medium or High quality, far away palms and jungle trees are now drawn as lifelike pictures of themselves, lit by the same sun, moon and sky as the real trees. They cost almost nothing to draw, so the whole island's trees stay in view: from the far beach, the hilltop or a raft out at sea, the island no longer thins out in the distance.",
             "Up close nothing changes: you only ever touch the real trees. Settings > Graphics > Far trees switches it off. Headsets, phones, tablets and Low quality are unchanged.",
+            "Fixed: the far trees no longer have a pale, whitish edge round them, and their trunks match the real ones.",
         ],
     },
     {

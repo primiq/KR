@@ -70,6 +70,11 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Impostor fixes**: a pale, near-white rim round the far trees: the atlases hold straight (not premultiplied) colour and
+  the shader divided by alpha; now the 4 views are blended weighted by their own alpha. Trunks: the bake darkens bark
+  (red over green) by 0.72, standing in for the FoliagePlugin's bark pattern. Sampling bias -0.8 keeps the gaps in far
+  palm crowns; colour trim `IMP_GAIN` 0.88.
+
 - **Tree impostors (PC Medium/High only)**: `render/impostor.ts` bakes each palm and jungle tree shape (the full-detail
   geometries) into an 8 x 8 hemi-octahedral pair of atlases (albedo with cut-out alpha, object-space normals; 128 px
   per view on High, 96 on Medium) in one render: 64 copies of the tree written straight into clip space by a small
