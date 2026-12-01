@@ -11,7 +11,7 @@
 // to the direction you see the tree from and blends them, and hands the colour, the cut-out and the surface direction to
 // the PBR lighting: the same sun, moon, sky light, fog and tone mapping as the real trees, so they match at any hour.
 import {
-    Color4, Constants, type Material, MaterialPluginBase, type MaterialDefines, Mesh, PBRMaterial, RenderTargetTexture,
+    type BaseTexture, Color4, Constants, type Material, MaterialPluginBase, type MaterialDefines, Mesh, PBRMaterial, RenderTargetTexture,
     type Scene, ShaderLanguage, ShaderMaterial, type SubMesh, type UniformBuffer, VertexBuffer, VertexData, type AbstractEngine,
 } from "@babylonjs/core";
 import * as THREE from "three";
@@ -44,8 +44,15 @@ attribute vec3 onorm;
 attribute vec3 fdir;
 varying vec4 vC;
 varying vec3 vN;
+#ifdef TEX
+attribute vec2 uv;
+varying vec2 vUV;
+#endif
 void main() {
     vC = color;
+#ifdef TEX
+    vUV = uv;
+#endif
     // (two-sided leaves: the side that faces this view)
     vN = dot(onorm, fdir) < 0.0 ? -onorm : onorm;
     gl_Position = vec4(position, 1.0);
@@ -55,24 +62,36 @@ precision highp float;
 uniform float mode;
 varying vec4 vC;
 varying vec3 vN;
+#ifdef TEX
+uniform sampler2D tex;
+varying vec2 vUV;
+#endif
 void main() {
-    gl_FragColor = mode < 0.5 ? vec4(vC.rgb, 1.0) : vec4(normalize(vN) * 0.5 + 0.5, 1.0);
+    vec3 c = vC.rgb;
+#ifdef TEX
+    // (a leaf card: cut out by the texture's alpha, its colour from an sRGB picture, as the real material reads it)
+    vec4 t = texture2D(tex, vUV);
+    if (t.a < 0.4) discard;
+    c *= pow(t.rgb, vec3(2.2));
+#endif
+    gl_FragColor = mode < 0.5 ? vec4(c, 1.0) : vec4(normalize(vN) * 0.5 + 0.5, 1.0);
 }`;
 
 /**
  * Photographs a tree from IMP_N x IMP_N directions. `tile`: pixels per view (the pictures are IMP_N * tile square).
  * `clear`: the colour round the tree (alpha 0), close to the leaves so the blurred mip levels do not get dark fringes.
  */
-export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile: number, clear: [number, number, number]): Promise<ImpostorBake> {
+export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile: number, clear: [number, number, number], tex?: BaseTexture | null): Promise<ImpostorBake> {
     geo.computeBoundingBox();
     const bb = geo.boundingBox!, c = bb.getCenter(new THREE.Vector3());
-    const pos = geo.getAttribute("position"), nrm = geo.getAttribute("normal"), col = geo.getAttribute("color");
+    const pos = geo.getAttribute("position"), nrm = geo.getAttribute("normal"), col = geo.getAttribute("color"), uvA = tex ? geo.getAttribute("uv") : null;
     let r = 0;
     for (let k = 0; k < pos.count; k++) r = Math.max(r, Math.hypot(pos.getX(k) - c.x, pos.getY(k) - c.y, pos.getZ(k) - c.z));
     r *= 1.02;
     const n = pos.count, idx = geo.index ? geo.index.array : Uint32Array.from({ length: n }, (_, k) => k);
     const V = IMP_N * IMP_N;
     const P = new Float32Array(n * V * 3), C = new Float32Array(n * V * 4), O = new Float32Array(n * V * 3), F = new Float32Array(n * V * 3);
+    const UV = uvA ? new Float32Array(n * V * 2) : null;
     const I = new Uint32Array(idx.length * V);
     const d = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), q = new THREE.Vector3();
     for (let j = 0; j < IMP_N; j++) for (let i = 0; i < IMP_N; i++) {
@@ -99,17 +118,22 @@ export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile
                 C[oc] = rr * bk; C[oc + 1] = gg * bk; C[oc + 2] = col.getZ(k) * bk;
             } else C[oc] = C[oc + 1] = C[oc + 2] = 1;
             C[oc + 3] = 1;
+            if (UV && uvA) { UV[(base + k) * 2] = uvA.getX(k); UV[(base + k) * 2 + 1] = uvA.getY(k); }
         }
         for (let k = 0; k < idx.length; k++) I[v * idx.length + k] = base + idx[k];
     }
     const m = new Mesh("impostorBake", scene);
-    const vd = new VertexData(); vd.positions = P; vd.colors = C; vd.indices = I; vd.applyToMesh(m);
+    const vd = new VertexData(); vd.positions = P; vd.colors = C; vd.indices = I;
+    if (UV) vd.uvs = UV;
+    vd.applyToMesh(m);
     m.setVerticesData("onorm", O, false, 3);
     m.setVerticesData("fdir", F, false, 3);
     m.alwaysSelectAsActiveMesh = true; m.isPickable = false;
     const mat = new ShaderMaterial("impostorBakeMat", scene, { vertexSource: BAKE_VS, fragmentSource: BAKE_FS }, {
-        attributes: [VertexBuffer.PositionKind, VertexBuffer.ColorKind, "onorm", "fdir"], uniforms: ["mode"],
+        attributes: UV ? [VertexBuffer.PositionKind, VertexBuffer.ColorKind, "onorm", "fdir", VertexBuffer.UVKind] : [VertexBuffer.PositionKind, VertexBuffer.ColorKind, "onorm", "fdir"],
+        uniforms: ["mode"], samplers: UV ? ["tex"] : [], defines: UV ? ["#define TEX"] : [],
     });
+    if (UV && tex) mat.setTexture("tex", tex);
     mat.backFaceCulling = false;
     m.material = mat;
     m.setEnabled(false);
@@ -137,7 +161,8 @@ export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile
 
 // ---------------------------------------------------------------- the drawing
 class ImpostorPlugin extends MaterialPluginBase {
-    constructor(material: Material, private readonly bake: ImpostorBake) {
+    /** `gain`: the colour trimmed to match the real thing; `cut`: how much of it must be there to draw (thin leafy shapes lower) */
+    constructor(material: Material, private readonly bake: ImpostorBake, private readonly gain = IMP_GAIN, private readonly cut = 0.5) {
         super(material, "Impostor", 240, { IMPOSTOR: false });
         this._enable(true);
     }
@@ -147,14 +172,15 @@ class ImpostorPlugin extends MaterialPluginBase {
     override getSamplers(samplers: string[]): void { samplers.push("impAlbedo", "impNormal"); }
     override getUniforms() {
         return {
-            ubo: [{ name: "impSphere", size: 4, type: "vec4" }],
-            vertex: "#ifdef IMPOSTOR\nuniform vec4 impSphere;\n#endif\n",
-            fragment: "#ifdef IMPOSTOR\nuniform vec4 impSphere;\n#endif\n",
+            ubo: [{ name: "impSphere", size: 4, type: "vec4" }, { name: "impTune", size: 4, type: "vec4" }],
+            vertex: "#ifdef IMPOSTOR\nuniform vec4 impSphere;\nuniform vec4 impTune;\n#endif\n",
+            fragment: "#ifdef IMPOSTOR\nuniform vec4 impSphere;\nuniform vec4 impTune;\n#endif\n",
         };
     }
     override bindForSubMesh(ub: UniformBuffer, _scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
         const b = this.bake;
         ub.updateFloat4("impSphere", b.cx, b.cy, b.cz, b.r);
+        ub.updateFloat4("impTune", this.gain, this.cut, 0, 0);
         ub.setTexture("impAlbedo", b.albedo);
         ub.setTexture("impNormal", b.normal);
     }
@@ -231,11 +257,11 @@ varying vec3 vImpAz;
     vec4 a0 = texture2D(impAlbedo, t00, IMP_BIAS), a1 = texture2D(impAlbedo, t10, IMP_BIAS), a2 = texture2D(impAlbedo, t01, IMP_BIAS), a3 = texture2D(impAlbedo, t11, IMP_BIAS);
     vec4 k = vec4(w00 * a0.a, w10 * a1.a, w01 * a2.a, w11 * a3.a);
     float cover = k.x + k.y + k.z + k.w;
-    if (cover < 0.5) discard;
+    if (cover < impTune.y) discard;
     vec3 rgb = (a0.rgb * k.x + a1.rgb * k.y + a2.rgb * k.z + a3.rgb * k.w) / cover;
     vec3 nl = (texture2D(impNormal, t00, IMP_BIAS).xyz * k.x + texture2D(impNormal, t10, IMP_BIAS).xyz * k.y + texture2D(impNormal, t01, IMP_BIAS).xyz * k.z + texture2D(impNormal, t11, IMP_BIAS).xyz * k.w) / cover * 2.0 - 1.0;
     // (a picture's leaves face the viewer more than a real crown's do, and catch a little more sky: trimmed to match)
-    surfaceAlbedo = rgb * IMP_GAIN;
+    surfaceAlbedo = rgb * impTune.x;
     alpha = 1.0;
     normalW = normalize(vImpAx * nl.x + vec3(0.0, 1.0, 0.0) * nl.y + vImpAz * nl.z);
 }
@@ -246,13 +272,13 @@ varying vec3 vImpAz;
 }
 
 /** the impostor material for one baked tree shape (lit like `like`, the real trees' material) */
-export function impostorMaterial(scene: Scene, name: string, bake: ImpostorBake, like: PBRMaterial): PBRMaterial {
+export function impostorMaterial(scene: Scene, name: string, bake: ImpostorBake, like: PBRMaterial, gain = IMP_GAIN, cut = 0.5): PBRMaterial {
     const m = new PBRMaterial(name, scene);
     m.metallic = like.metallic ?? 0; m.roughness = like.roughness ?? 0.82;
     m.albedoColor = like.albedoColor.clone();
     m.backFaceCulling = false;
     m.twoSidedLighting = false;
-    new ImpostorPlugin(m, bake);
+    new ImpostorPlugin(m, bake, gain, cut);
     return m;
 }
 

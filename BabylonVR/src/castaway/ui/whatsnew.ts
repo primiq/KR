@@ -12,6 +12,8 @@ export const UPDATES: Update[] = [
             "Up close nothing changes: you only ever touch the real trees. Settings > Graphics > Far trees switches it off. Headsets, phones, tablets and Low quality are unchanged.",
             "Fixed: the far trees no longer have a pale, whitish edge round them, and their trunks match the real ones.",
             "Lusher meadows (PC): past the grass right round your feet, each tuft is now a whole clump of grass, so the hillsides look thick and green instead of patchy, and it costs half as much to draw. The grass you walk through is still the real thing.",
+            "The grass round your feet is now just as thick as the meadow beyond it, so there is no longer a step where the near grass meets the far.",
+            "Bushes far away, and the palms on the little islands out at sea, now also stay in view as pictures: from a boat you can see an islet's palms from almost a kilometre away.",
         ],
     },
     {

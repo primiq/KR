@@ -70,6 +70,13 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Impostors, round 2 (PC)**: the near grass ring (level 0) gets a 3-tuft clump as its `Inst.imp` (real geometry, same
+  material and LOD plugin), so its density matches the cards (cells double per ring: 4x fewer instances, 12-tuft
+  cards = 3 tufts here); clumps are 12 tufts now. `bakeImpostor` takes a texture (leaf cards: alpha cut and sRGB
+  colour in the bake shader). impKinds per kind: `tile`, `from`, `to`, `gain`, `cut` (plugin uniform `impTune`), and
+  `quads` kept so tiles made later (the islets, built within 1 km) get pictures straight away. Bushes and berry bushes
+  (96 px, 90 to 450 m, gain 0.55, cut 0.28) and islet palms (out to 1000 m) have impostors.
+
 - **Grass cards (PC, with the impostors)**: `Vegetation.makeGrassCards` merges 14 tufts into a clump (colours toned
   0.72/0.86/0.8 so the cards sit with the tufts), `bakeCard` (render/impostor.ts) bakes one side view (512 x 256, kept
   linear: `gammaSpace = false`), and every middle and far ring (levels 1 and 2, mesh and keepers) gets two crossed cards
