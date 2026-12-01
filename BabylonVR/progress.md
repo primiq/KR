@@ -70,6 +70,18 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Tree impostors (PC Medium/High only)**: `render/impostor.ts` bakes each palm and jungle tree shape (the full-detail
+  geometries) into an 8 x 8 hemi-octahedral pair of atlases (albedo with cut-out alpha, object-space normals; 128 px
+  per view on High, 96 on Medium) in one render: 64 copies of the tree written straight into clip space by a small
+  ShaderMaterial. The drawing is a PBR material with `ImpostorPlugin`: `CUSTOM_VERTEX_UPDATE_WORLDPOS` turns the quad
+  to face the camera from the instance matrix and picks the 4 nearest views; `CUSTOM_FRAGMENT_UPDATE_ALPHA` sets
+  `surfaceAlbedo`, cut-out and `normalW`, so sun, moon, sky, fog and tone mapping are the real trees'. `Inst.imp` is a
+  third level sharing the tile's instance buffer (felled and shaken trees follow). `Vegetation.setImpostors(on, from,
+  to, tile)`: light 3D copy out to 190 m (High) / 140 m (Medium), pictures to 720 m. main.ts switches it on 3 s after
+  loading when not a headset, not touch and tier high/medium; pref `castaway.impostors`, Settings > Graphics > Far trees
+  (hidden elsewhere). Measured from the hill: 1.74 M triangles with the whole island's trees vs 1.80 M before (trees to
+  260 m) and 2.25 M with 3D trees forced to 720 m. GPU memory: about 56 MB of atlases on High, 31 MB on Medium.
+
 - **Soak test and Bora armour**: `tests/smoke/soak.cjs` (`npm run soak`, needs a preview server) found no leak over
   4 and 6 laps (heap about 385 MB on low; only the islets' per-variant instanced meshes appear once). Bora's armour:
   the pieces hang on the puppet's joints, and `makeBora` hid every puppet mesh each frame; avatars.ts `setArmor` marks

@@ -611,6 +611,20 @@ async function main() {
     const sites = new SurfaceSites(game.ugRoot as unknown as THREE.Scene, sitePlan, vegetation.colliders, q.shadows);
     game.under.sites = sites;
     const caves = new CaveView(scene, game, clock, q.shadows);
+    // impostors (PC on Medium and High only: Quest, phones and Low keep the 3D levels as they were): the far palms and
+    // jungle trees as pictures (render/impostor.ts), so the whole island's trees can stay in view. Baked a few seconds
+    // after loading, so they never hold up the start. Settings > Graphics > Far trees switches them off.
+    {
+        const impOk = !headset && !input.touch && (q.tier === "high" || q.tier === "medium");
+        const apply = () => void vegetation.setImpostors(impOk && getPref("castaway.impostors") !== "0", q.tier === "high" ? 190 : 140, 720, q.tier === "high" ? 128 : 96);
+        setTimeout(apply, 3000);
+        const box = document.getElementById("g-imp") as HTMLInputElement | null;
+        if (box) {
+            box.closest("label")?.classList.toggle("hidden", !impOk);
+            box.checked = getPref("castaway.impostors") !== "0";
+            box.addEventListener("change", () => { setPref("castaway.impostors", box.checked ? "1" : "0"); apply(); });
+        }
+    }
     // first steps for a new player (a card on the HUD; gone once done or closed)
     const goals = new Goals({
         count: (id) => game.inv.count(id as never),

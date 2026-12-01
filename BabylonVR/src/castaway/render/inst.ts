@@ -20,9 +20,12 @@ export class Inst {
     readonly mesh: Mesh;
     readonly array: Float32Array;
     far: Mesh | null = null;
+    /** the furthest level (PC only): one picture per tree (render/impostor.ts), on the same instance buffer */
+    imp: Mesh | null = null;
     private n: number;
     private shown = true;
     private farShown = false;
+    private impShown = false;
     readonly instanceMatrix = { set needsUpdate(_v: boolean) { /* replaced in constructor */ } };
 
     constructor(
@@ -75,6 +78,10 @@ export class Inst {
             this.far.thinInstanceCount = v;
             this.far.setEnabled(this.farShown && v > 0);
         }
+        if (this.imp) {
+            this.imp.thinInstanceCount = v;
+            this.imp.setEnabled(this.impShown && v > 0);
+        }
     }
     get visible() { return this.shown; }
     set visible(v: boolean) {
@@ -87,6 +94,23 @@ export class Inst {
         if (!this.far || v === this.farShown) return;
         this.farShown = v;
         this.far.setEnabled(v && this.n > 0);
+    }
+
+    get impVisible() { return this.impShown; }
+    set impVisible(v: boolean) {
+        if (!this.imp || v === this.impShown) return;
+        this.impShown = v;
+        this.imp.setEnabled(v && this.n > 0);
+    }
+    /** the impostor level: `quad` drawn with this tree tile's own instances */
+    setImpostor(quad: Mesh | null): void {
+        this.imp?.dispose();
+        this.imp = quad;
+        this.impShown = false;
+        if (!quad) return;
+        quad.thinInstanceSetBuffer("matrix", this.array, 16, false);
+        quad.thinInstanceCount = this.n;
+        quad.setEnabled(false);
     }
 
     setMatrixAt(i: number, m: THREE.Matrix4): void {
@@ -103,5 +127,6 @@ export class Inst {
     private flush(): void {
         this.mesh.thinInstanceBufferUpdated("matrix");
         if (this.far) this.far.thinInstanceBufferUpdated("matrix");
+        if (this.imp) this.imp.thinInstanceBufferUpdated("matrix");
     }
 }

@@ -8,6 +8,7 @@ import { meshFromThree } from "../render/geometry";
 import { Inst } from "../render/inst";
 import { foliageMaterial, rockMaterial } from "../render/materials";
 import { GrassLodPlugin, GrassMode } from "../render/grassLod";
+import { bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
 import { leafTexture } from "../render/leaves";
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
@@ -257,6 +258,12 @@ export class Vegetation {
     readonly plantSlots: { kind: "palm" | "tree"; node: ResNode; used: boolean; set: (x: number, y: number, z: number, rot: number, scale: number) => void; clear: () => void }[] = [];
     private seat: { m: Inst; i: number; mat: THREE.Matrix4; x: number; z: number; g0: number; y0: number; decor: boolean; hidden: boolean }[] = [];
     private cullable: { mesh: Inst; c: THREE.Vector3; r: number; far: boolean; lod: number }[] = [];
+    /** the trees that get impostors on PC (see enableImpostors): their full shapes and each tile's mesh, by kind */
+    private impKinds = new Map<string, { geos: THREE.BufferGeometry[]; mat: PBRMaterial; tiles: { inst: Inst; gi: number }[]; clear: [number, number, number] }>();
+    /** where impostors take over from the light 3D copies, and how far they reach (0: impostors off) */
+    private impFrom = 0;
+    private impTo = 0;
+    private impBusy = false;
     private cullAt = { x: 1e9, z: 1e9 };
     private drawScale = 1;
     /** template meshes (no instances) for felled trees to clone */
@@ -310,8 +317,48 @@ export class Vegetation {
             if (!t.far) { t.mesh.visible = d < lim; continue; }
             const lod = Math.min(lim, t.lod * hi);
             t.mesh.visible = d < lod;
-            t.mesh.farVisible = d >= lod && d < lim;
+            // (with impostors: the light copy only out to impFrom, then the pictures, much further than the 3D trees went)
+            if (t.mesh.imp && this.impTo > 0) {
+                const from = Math.max(lod, this.impFrom);
+                t.mesh.farVisible = d >= lod && d < from;
+                t.mesh.impVisible = d >= from && d < this.impTo;
+            } else {
+                t.mesh.farVisible = d >= lod && d < lim;
+                t.mesh.impVisible = false;
+            }
         }
+    }
+
+    /**
+     * Impostors for the far palms and jungle trees (PC on Medium and High: main.ts decides). Each tree shape is baked
+     * once (render/impostor.ts), then every tile of trees gets a picture level sharing its instances: the light 3D copy
+     * out to `from` metres, pictures from there to `to`. Off again with `on` false (the 3D levels as before).
+     */
+    async setImpostors(on: boolean, from: number, to: number, tile: number) {
+        if (!on) { this.impTo = 0; this.cullAt.x = 1e9; return; }
+        this.impFrom = from;
+        if (!this.impBusy && [...this.impKinds.values()].some((k) => k.tiles.some((t) => !t.inst.imp))) {
+            this.impBusy = true;
+            try {
+                for (const [name, k] of this.impKinds) {
+                    const bakes = [];
+                    for (const g of k.geos) bakes.push(await bakeImpostor(this.scene, g, tile, k.clear));
+                    const quads = bakes.map((b, gi) => {
+                        const q = impostorQuad(`${name}${gi}_imp`, b, this.scene);
+                        q.material = impostorMaterial(this.scene, `${name}${gi}_impMat`, b, k.mat);
+                        q.setEnabled(false);
+                        return q;
+                    });
+                    for (const t of k.tiles) {
+                        const q = quads[t.gi].clone(`${name}${t.gi}_imp_t`)!;
+                        q.makeGeometryUnique();
+                        t.inst.setImpostor(q);
+                    }
+                }
+            } finally { this.impBusy = false; }
+        }
+        this.impTo = to;
+        this.cullAt.x = 1e9;
     }
 
     /** a plain copy of a tree's geometry (for the felling animation) */
@@ -404,6 +451,8 @@ export class Vegetation {
                 }
                 mesh.refreshBounds();
                 this.cullable.push({ mesh, c, r: r + 12, far: !!farSrc, lod });
+                const kind = this.impKinds.get(name);
+                if (kind) kind.tiles.push({ inst: mesh, gi });
             });
             return refs;
         };
@@ -421,6 +470,7 @@ export class Vegetation {
 
         // ---- palms
         const palmGeos = [11, 23, 37].map((s) => buildPalm(s, leaflets));
+        this.impKinds.set("palm", { geos: palmGeos, mat: palmMat, tiles: [], clear: [0.12, 0.3, 0.05] });
         reseed(101);
         const palms = scatter(CANON.palms, rnd, 4.5, 300, (x, z, h, s) => {
             if (h < 1.6 || h > 13 || s > 0.5 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
@@ -431,6 +481,7 @@ export class Vegetation {
 
         // ---- jungle trees
         const treeGeos = [5, 17].map((s) => buildJungleTree(s));
+        this.impKinds.set("jungle", { geos: treeGeos, mat: treeMat, tiles: [], clear: [0.06, 0.18, 0.04] });
         reseed(202);
         const trees = scatter(CANON.trees, rnd, 6.5, 300, (x, z, h, s) => {
             if (h < 6 || h > 36 || s > 0.62 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;

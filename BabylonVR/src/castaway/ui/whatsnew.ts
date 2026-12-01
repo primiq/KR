@@ -6,6 +6,13 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-18", title: "See the whole island (PC)",
+        items: [
+            "On a PC at Medium or High quality, far away palms and jungle trees are now drawn as lifelike pictures of themselves, lit by the same sun, moon and sky as the real trees. They cost almost nothing to draw, so the whole island's trees stay in view: from the far beach, the hilltop or a raft out at sea, the island no longer thins out in the distance.",
+            "Up close nothing changes: you only ever touch the real trees. Settings > Graphics > Far trees switches it off. Headsets, phones, tablets and Low quality are unchanged.",
+        ],
+    },
+    {
         date: "2026-12-17", title: "A better-looking island, and first steps for newcomers",
         items: [
             "The ground under the grass is now a proper green lawn instead of dark soil, so the meadows and the jungle floor look lush by day and no longer glow oddly at night.",
