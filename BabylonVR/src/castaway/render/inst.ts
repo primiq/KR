@@ -1,4 +1,4 @@
-import { type Material, type Mesh, type Scene } from "@babylonjs/core";
+import { BoundingInfo, type Material, type Mesh, type Scene, Vector3, VertexBuffer } from "@babylonjs/core";
 import type * as THREE from "three";
 import { meshFromThree } from "./geometry";
 
@@ -98,20 +98,36 @@ export class Inst {
 
     get impVisible() { return this.impShown; }
     set impVisible(v: boolean) {
-        if (!this.imp || v === this.impShown) return;
+        if ((!this.imp && !this.group) || v === this.impShown) return;
         this.impShown = v;
-        this.imp.setEnabled(v && this.n > 0);
+        if (this.group) this.group.show(this, v);
+        else this.imp!.setEnabled(v && this.n > 0);
     }
-    /** the impostor level: `quad` drawn with this tree tile's own instances */
-    setImpostor(quad: Mesh | null): void {
+    /** this tile's trees drawn by one shared picture mesh with every other tile of the same shape (see ImpGroup) */
+    group: ImpGroup | null = null;
+    setImpGroup(g: ImpGroup): void { this.group = g; this.impShown = false; g.add(this); }
+    /** the impostor level: `quad` drawn with this tree tile's own instances. `billboard`: it turns to face the camera
+     *  (render/impostor.ts), so its bounds are a cube round the square, and off-screen tiles are skipped like any mesh */
+    setImpostor(quad: Mesh | null, billboard = false): void {
         this.imp?.dispose();
         this.imp = quad;
         this.impShown = false;
         if (!quad) return;
         quad.thinInstanceSetBuffer("matrix", this.array, 16, false);
         quad.thinInstanceCount = this.n;
+        if (billboard) {
+            const p = quad.getVerticesData(VertexBuffer.PositionKind)!;
+            let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z = 0;
+            for (let i = 0; i < p.length; i += 3) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); z = p[i + 2]; }
+            const cx = (x0 + x1) / 2, h = (x1 - x0) / 2;
+            quad.alwaysSelectAsActiveMesh = false;
+            quad.rawBoundingInfo = new BoundingInfo(new Vector3(cx - h, y0, z - h), new Vector3(cx + h, y1, z + h));
+            quad.thinInstanceRefreshBoundingInfo(false);
+            this.impBounds = true;
+        }
         quad.setEnabled(false);
     }
+    private impBounds = false;
 
     setMatrixAt(i: number, m: THREE.Matrix4): void {
         this.array.set(m.elements, i * 16);
@@ -123,10 +139,60 @@ export class Inst {
     refreshBounds(): void {
         this.mesh.thinInstanceRefreshBoundingInfo(false);
         if (this.far) this.far.thinInstanceRefreshBoundingInfo(false);
+        if (this.imp && this.impBounds) this.imp.thinInstanceRefreshBoundingInfo(false);
     }
     private flush(): void {
         this.mesh.thinInstanceBufferUpdated("matrix");
         if (this.far) this.far.thinInstanceBufferUpdated("matrix");
         if (this.imp) this.imp.thinInstanceBufferUpdated("matrix");
+        if (this.group && this.impShown) this.group.show(this, true);
     }
+}
+
+/**
+ * One picture mesh (render/impostor.ts) for every tile of one tree shape: a single draw call however many tiles show.
+ * Each tile has its own block of the shared instance buffer: its trees' matrices when it shows pictures, zeros (nothing
+ * drawn) when not. Blocks are copied only when a tile switches, or when its trees change (felled, shaken, regrown).
+ */
+export class ImpGroup {
+    private arr = new Float32Array(16);
+    private at = new Map<Inst, number>();
+    private used = 0;
+    private shown = 0;
+    private dirtyBuf = false;
+    constructor(readonly mesh: Mesh) {
+        mesh.alwaysSelectAsActiveMesh = true;
+        mesh.thinInstanceSetBuffer("matrix", this.arr, 16, false);
+        mesh.thinInstanceCount = 0;
+        mesh.setEnabled(false);
+        mesh.getScene().onBeforeRenderObservable.add(() => {
+            if (!this.dirtyBuf) return;
+            this.dirtyBuf = false;
+            this.mesh.thinInstanceBufferUpdated("matrix");
+        });
+    }
+    add(t: Inst) {
+        if (this.at.has(t)) return;
+        const need = (this.used + t.cap) * 16;
+        if (need > this.arr.length) {
+            const a = new Float32Array(Math.max(need, this.arr.length * 2));
+            a.set(this.arr);
+            this.arr = a;
+            this.mesh.thinInstanceSetBuffer("matrix", this.arr, 16, false);
+        }
+        this.at.set(t, this.used);
+        this.used += t.cap;
+        this.mesh.thinInstanceCount = this.used;
+    }
+    show(t: Inst, v: boolean) {
+        const o = this.at.get(t);
+        if (o === undefined) return;
+        if (v) this.arr.set(t.array.subarray(0, t.cap * 16), o * 16);
+        else this.arr.fill(0, o * 16, (o + t.cap) * 16);
+        this.dirtyBuf = true;
+        // (shown tiles counted, so the mesh is off entirely when none are)
+        if (v !== this.isShown(t)) { this.flags.set(t, v); this.shown += v ? 1 : -1; this.mesh.setEnabled(this.shown > 0); }
+    }
+    private flags = new Map<Inst, boolean>();
+    private isShown(t: Inst) { return this.flags.get(t) ?? false; }
 }

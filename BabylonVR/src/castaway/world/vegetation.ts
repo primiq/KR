@@ -6,7 +6,7 @@ import { Noise2D, mulberry32, smoothstep as sstep } from "../core/noise";
 import type { Quality } from "../core/quality";
 import type { ResNode } from "../game/nodes";
 import { meshFromThree } from "../render/geometry";
-import { Inst } from "../render/inst";
+import { ImpGroup, Inst } from "../render/inst";
 import { foliageMaterial, rockMaterial } from "../render/materials";
 import { GrassLodPlugin, GrassMode } from "../render/grassLod";
 import { bakeCard, bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
@@ -266,12 +266,15 @@ export class Vegetation {
     private impKinds = new Map<string, { geos: THREE.BufferGeometry[]; mat: PBRMaterial; tiles: { inst: Inst; gi: number }[]; clear: [number, number, number];
         /** pixels per view; where its pictures start and end (m; `from` 0: the shared tree distances); a leaf texture */
         tile?: number; from?: number; to?: number; tex?: BaseTexture | null; gain?: number; cut?: number;
+        /** its own `to` stands even past the shared reach (the islets' palms: few, and seen from far out at sea) */
+        reach?: boolean;
         /** the baked squares, once made (tiles built later, like the islets', get theirs straight away) */
-        quads?: Mesh[] }>();
+        quads?: Mesh[]; groups?: ImpGroup[] }>();
     /** where impostors take over from the light 3D copies, and how far they reach (0: impostors off) */
     private impFrom = 0;
     private impTo = 0;
     private impBusy = false;
+    private impLite = false;
     private cullAt = { x: 1e9, z: 1e9 };
     private drawScale = 1;
     /** template meshes (no instances) for felled trees to clone */
@@ -326,9 +329,9 @@ export class Vegetation {
             const lod = Math.min(lim, t.lod * hi);
             t.mesh.visible = d < lod;
             // (with impostors: the light copy only out to impFrom, then the pictures, much further than the 3D trees went)
-            if (t.mesh.imp && this.impTo > 0) {
+            if ((t.mesh.imp || t.mesh.group) && this.impTo > 0) {
                 const k = t.kind ? this.impKinds.get(t.kind) : undefined;
-                const from = Math.max(lod, k?.from || this.impFrom), to = k?.to || this.impTo;
+                const from = Math.max(lod, k?.from || this.impFrom), to = k?.to ? (k.reach ? k.to : Math.min(k.to, this.impTo)) : this.impTo;
                 t.mesh.farVisible = d >= lod && d < from;
                 t.mesh.impVisible = d >= from && d < to;
             } else {
@@ -343,7 +346,10 @@ export class Vegetation {
      * once (render/impostor.ts), then every tile of trees gets a picture level sharing its instances: the light 3D copy
      * out to `from` metres, pictures from there to `to`. Off again with `on` false (the 3D levels as before).
      */
-    async setImpostors(on: boolean, from: number, to: number, tile: number) {
+    /** `lite` (phones, tablets, headsets, Low): smaller pictures, and grass cards of 4 tufts so the near grass can stay single
+     *  tufts (the same density either side of the hand-over, at no extra cost close up) */
+    async setImpostors(on: boolean, from: number, to: number, tile: number, lite = false) {
+        this.impLite = lite;
         if (!on) { this.impTo = 0; this.cullAt.x = 1e9; this.grassCards = false; this.setGrassDetail(this.grassLevel); return; }
         this.impFrom = from;
         if (!this.impBusy && [...this.impKinds.values()].some((k) => !k.quads)) {
@@ -352,7 +358,10 @@ export class Vegetation {
                 for (const [name, k] of this.impKinds) {
                     if (k.quads) continue;
                     const bakes = [];
-                    for (const g of k.geos) bakes.push(await bakeImpostor(this.scene, g, k.tile ?? tile, k.clear, k.tex));
+                    // (a kind's own picture size is for the full 128 px setting: scaled with it)
+                    const px = k.tile ? Math.max(32, Math.round((k.tile * tile) / 128 / 16) * 16) : tile;
+                    // (one shape per frame: on a headset or a phone a long stall would be felt)
+                    for (const g of k.geos) { bakes.push(await bakeImpostor(this.scene, g, px, k.clear, k.tex)); await new Promise((r) => requestAnimationFrame(() => r(null))); }
                     const quads = bakes.map((b, gi) => {
                         const q = impostorQuad(`${name}${gi}_imp`, b, this.scene);
                         q.material = impostorMaterial(this.scene, `${name}${gi}_impMat`, b, k.mat, k.gain, k.cut);
@@ -360,12 +369,9 @@ export class Vegetation {
                         return q;
                     });
                     k.quads = quads;
-                    for (const t of k.tiles) {
-                        if (t.inst.imp) continue;
-                        const q = quads[t.gi].clone(`${name}${t.gi}_imp_t`)!;
-                        q.makeGeometryUnique();
-                        t.inst.setImpostor(q);
-                    }
+                    // (one picture mesh per shape for all its tiles: one draw call each, see ImpGroup)
+                    k.groups = quads.map((q) => new ImpGroup(q));
+                    for (const t of k.tiles) if (!t.inst.group) t.inst.setImpGroup(k.groups[t.gi]);
                 }
                 await this.makeGrassCards();
             } finally { this.impBusy = false; }
@@ -384,7 +390,10 @@ export class Vegetation {
     private async makeGrassCards() {
         const tuft = buildGrassTuft(false), parts: THREE.BufferGeometry[] = [];
         const rr = mulberry32(4242);
-        for (let k = 0; k < 12; k++) {
+        // (each ring's cells are twice the size of the one inside it: four times fewer tufts, so a card holds four times
+        //  what a near spot does; lite: one near tuft (as before) and cards of 4)
+        const nearN = this.impLite ? 1 : 3;
+        for (let k = 0; k < nearN * 4; k++) {
             const a = rr() * Math.PI * 2, d = Math.sqrt(rr()) * 0.55, s = 0.8 + rr() * 0.45;
             const g = tuft.clone();
             g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rr() * 6.28), new THREE.Vector3(s, s, s)));
@@ -398,7 +407,7 @@ export class Vegetation {
             for (let k = 0; k < c.count; k++) c.setXYZ(k, c.getX(k) * 0.72, c.getY(k) * 0.86, c.getZ(k) * 0.8);
         }
         const HW = 0.72, HT = 0.8;
-        const tex = await bakeCard(this.scene, clump, HW, HT, 512, 256, [0.3, 0.45, 0.1]);
+        const tex = await bakeCard(this.scene, clump, HW, HT, this.impLite ? 256 : 512, this.impLite ? 128 : 256, [0.3, 0.45, 0.1]);
         // (the picture holds the vertex colours as they are, already linear: not an sRGB photo to be converted)
         tex.gammaSpace = false;
         // two crossed cards, their normals up like the tufts' (so the light falls on them the same way), the tops swaying
@@ -431,6 +440,7 @@ export class Vegetation {
         const nearClump = mergeGeometries(near3)!;
         for (const t of this.tiers) {
             if (t.level < 1) {
+                if (nearN === 1) continue;
                 for (const m of [t.mesh, t.keep]) {
                     if (!m || m.imp) continue;
                     const q = meshFromThree(`${m.mesh.name}_x3`, nearClump, this.scene);
@@ -555,7 +565,7 @@ export class Vegetation {
                 const kind = this.impKinds.get(name);
                 if (kind) {
                     kind.tiles.push({ inst: mesh, gi });
-                    if (kind.quads) { const q = kind.quads[gi].clone(`${name}${gi}_imp_t`)!; q.makeGeometryUnique(); mesh.setImpostor(q); }
+                    if (kind.groups) mesh.setImpGroup(kind.groups[gi]);
                 }
             });
             return refs;
@@ -959,7 +969,7 @@ export class Vegetation {
             };
             const ISLET_BUILD = 1000;
             // (PC impostors: the islets' palms seen from the sea as pictures, out to where they are built)
-            this.impKinds.set("isletPalm", { geos: [palmGeos[0]], mat: palmMat, tiles: [], clear: [0.12, 0.3, 0.05], from: 0, to: ISLET_BUILD });
+            this.impKinds.set("isletPalm", { geos: [palmGeos[0]], mat: palmMat, tiles: [], clear: [0.12, 0.3, 0.05], from: 0, to: ISLET_BUILD, reach: true });
             this.buildIslets = (px: number, pz: number) => {
                 // (the nearest one not made yet, one per call: no stall)
                 let best: (typeof lazy)[number] | null = null, bd = ISLET_BUILD;

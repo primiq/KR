@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-19", title: "The whole island on phones and headsets too",
+        items: [
+            "Phones, tablets and VR headsets now get the far trees, bushes and islet palms as pictures too (smaller ones, made for them): from the hilltop or a boat the island is covered in trees instead of thinning out to a bare hill.",
+            "Their grass is fuller as well: beyond the grass at your feet, each tuft is a small clump, at about the same cost.",
+            "Settings > Graphics > Far trees switches it off on any device.",
+        ],
+    },
+    {
         date: "2026-12-18", title: "See the whole island, and lusher meadows (PC)",
         items: [
             "On a PC at Medium or High quality, far away palms and jungle trees are now drawn as lifelike pictures of themselves, lit by the same sun, moon and sky as the real trees. They cost almost nothing to draw, so the whole island's trees stay in view: from the far beach, the hilltop or a raft out at sea, the island no longer thins out in the distance.",

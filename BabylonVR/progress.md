@@ -70,6 +70,14 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Impostors on every device**: `setImpostors(on, from, to, tile, lite)`; main.ts: PC Medium/High full (190/140 to
+  720 m, 128/96 px), everything else lite (from `treeCull` to 450 m, 64 px trees, kinds' own sizes scaled by tile/128,
+  near grass stays single tufts and the cards hold 4 tufts, 256 x 128 card picture); baked one shape per frame, 6 s
+  after loading. `ImpGroup` (render/inst.ts): one picture mesh per tree shape for all its tiles (blocks of a shared
+  instance buffer, copied in or zeroed as tiles switch, recopied on a tile's flush), so a whole-island view is 13 draw
+  calls, not 82 to 150. Measured on a phone (Low): from the hill +16 draws, about +2 k triangles; in the meadow 27 k
+  fewer triangles. Atlases about 27 MB in lite. `reach` on a kind keeps its own `to` past the shared one (islets).
+
 - **Impostors, round 2 (PC)**: the near grass ring (level 0) gets a 3-tuft clump as its `Inst.imp` (real geometry, same
   material and LOD plugin), so its density matches the cards (cells double per ring: 4x fewer instances, 12-tuft
   cards = 3 tufts here); clumps are 12 tufts now. `bakeImpostor` takes a texture (leaf cards: alpha cut and sRGB
