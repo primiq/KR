@@ -11,6 +11,7 @@ export const UPDATES: Update[] = [
             "Phones, tablets and VR headsets now get the far trees, bushes and islet palms as pictures too (smaller ones, made for them): from the hilltop or a boat the island is covered in trees instead of thinning out to a bare hill.",
             "Their grass is fuller as well: beyond the grass at your feet, each tuft is a small clump, at about the same cost.",
             "Settings > Graphics > Far trees switches it off on any device.",
+            "Fixed: grass no longer pops up in patches as you walk. Out to 40 m it is now all real grass, the same everywhere, and where the far grass takes over it fades in blade by blade instead of switching at once.",
         ],
     },
     {

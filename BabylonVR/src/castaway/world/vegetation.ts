@@ -392,7 +392,7 @@ export class Vegetation {
         const rr = mulberry32(4242);
         // (each ring's cells are twice the size of the one inside it: four times fewer tufts, so a card holds four times
         //  what a near spot does; lite: one near tuft (as before) and cards of 4)
-        const nearN = this.impLite ? 1 : 3;
+        const nearN = this.impLite ? 1 : 2;
         for (let k = 0; k < nearN * 4; k++) {
             const a = rr() * Math.PI * 2, d = Math.sqrt(rr()) * 0.55, s = 0.8 + rr() * 0.45;
             const g = tuft.clone();
@@ -426,13 +426,12 @@ export class Vegetation {
         card.setAttribute("sway", new THREE.Float32BufferAttribute(S, 1));
         card.setAttribute("flutter", new THREE.Float32BufferAttribute(Fl, 1));
         card.setIndex(I);
-        // the near ring: real 3D tufts still (you walk through them), but three to an instance, so it is just as thick as
-        // the cards beyond it (each ring's cells are twice the size of the one inside: four times fewer instances, so
-        // 12 tufts in a card match 3 here) and nothing changes where one hands over to the other
+        // the near ring: real 3D tufts still (you walk through them), `nearN` to an instance, so the whole meadow has one
+        // density (each ring's cells are twice the size of the one inside: four times fewer instances, four times the tufts)
         const near3: THREE.BufferGeometry[] = [];
         const nr = mulberry32(777);
-        for (let k = 0; k < 3; k++) {
-            const a = (k / 3) * Math.PI * 2 + nr() * 0.8, d = k === 0 ? 0 : 0.14 + nr() * 0.12, s = 0.85 + nr() * 0.3;
+        for (let k = 0; k < nearN; k++) {
+            const a = (k / nearN) * Math.PI * 2 + nr() * 0.8, d = k === 0 ? 0 : 0.14 + nr() * 0.12, s = 0.85 + nr() * 0.3;
             const g = tuft.clone();
             g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), nr() * 6.28), new THREE.Vector3(s, s, s)));
             near3.push(g);
@@ -444,6 +443,29 @@ export class Vegetation {
                 for (const m of [t.mesh, t.keep]) {
                     if (!m || m.imp) continue;
                     const q = meshFromThree(`${m.mesh.name}_x3`, nearClump, this.scene);
+                    q.material = m.mesh.material;
+                    q.isPickable = false;
+                    q.alwaysSelectAsActiveMesh = true;
+                    m.setImpostor(q);
+                }
+                continue;
+            }
+            // the middle ring: real grass as well, clumps of the lighter tufts spread over each (four times bigger) cell, as
+            // thick as the near ring and looking just like it, so nothing changes as grass comes closer. (A baked card read
+            // as a separate patch of turf from a few metres, and every one crossing the line read as turf popping up.)
+            // The cards are for the far ring only, where a clump is a few pixels across.
+            if (t.level === 1 && t.level < this.tiers.length - 1) {
+                const far = buildGrassTuft(true), mid: THREE.BufferGeometry[] = [], mr = mulberry32(991);
+                for (let k = 0; k < nearN * 4; k++) {
+                    const a = mr() * Math.PI * 2, d = Math.sqrt(mr()) * t.cell * 0.5, sc = 0.85 + mr() * 0.3;
+                    const g = far.clone();
+                    g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), mr() * 6.28), new THREE.Vector3(sc, sc, sc)));
+                    mid.push(g);
+                }
+                const midClump = mergeGeometries(mid)!;
+                for (const m of [t.mesh, t.keep]) {
+                    if (!m || m.imp) continue;
+                    const q = meshFromThree(`${m.mesh.name}_clump`, midClump, this.scene);
                     q.material = m.mesh.material;
                     q.isPickable = false;
                     q.alwaysSelectAsActiveMesh = true;

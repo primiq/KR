@@ -29,24 +29,48 @@ export class GrassLodPlugin extends MaterialPluginBase {
         ub.updateFloat("grassTall", this.tall);
     }
     override getCustomCode(shaderType: string): { [point: string]: string } | null {
+        if (shaderType === "fragment") return {
+            CUSTOM_FRAGMENT_DEFINITIONS: "#ifdef GRASSLOD\nvarying float vGrassFade;\n#endif\n",
+            // the hand-over between two rings is a cross-fade, not a swap: over a band before the line the outgoing tuft (or
+            // clump) dissolves pixel by pixel while the incoming one appears in exactly the pixels it leaves (the same
+            // dither, opposite sides of the same fraction). Without it, every clump crossing the line changed at once:
+            // with the cards (a near clump of 3 tufts becoming a picture of 12) that read as turf popping up everywhere.
+            CUSTOM_FRAGMENT_MAIN_BEGIN: `#ifdef GRASSLOD
+{
+    float gDith = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    if (vGrassFade >= 0.0 ? gDith >= vGrassFade : gDith < -vGrassFade - 1.0) discard;
+}
+#endif
+`,
+        };
         if (shaderType !== "vertex") return null;
         return {
+            CUSTOM_VERTEX_DEFINITIONS: "#ifdef GRASSLOD\nvarying float vGrassFade;\n#endif\n",
             CUSTOM_VERTEX_UPDATE_WORLDPOS: `
 #ifdef GRASSLOD
 {
     vec3 gO = finalWorld[3].xyz;
     float gD = distance(gO.xz, vEyePosition.xz);
     float r0 = grassRing.x, r1 = grassRing.y, rf = grassRing.z, mode = grassRing.w;
-    // this ring takes over exactly where the ring inside it lets go (the same sum on the same tuft, so never a gap or a double)
-    float k = gD >= r0 ? 1.0 : 0.0;
+    // the cross-fade bands: the last fifth before a ring's inner line (it fades in) and its outer line (its keepers fade
+    // out). Both sides of a line work it out from the same tuft and the same distance, so they always add up to one.
+    float bIn = r0 * 0.2, bOut = r1 * 0.2;
+    float k = (r0 <= 0.0 || gD >= r0 - bIn) ? 1.0 : 0.0;
+    // vGrassFade: >= 0, drawn where the dither is below it; < 0, drawn where it is at or above (-fade - 1): the fade-in
+    float fade = 1.0;
+    // (incoming: drawn where the dither is at or above the outgoing keeper's own fraction, (r0 - gD) / band)
+    if (r0 > 0.0 && gD < r0) fade = -((r0 - gD) / bIn) - 1.0;
     if (mode < 0.5 || mode > 1.5) {
         // thinning out: each tuft has its own point in the band where it shrinks away, over a good stretch of the band
         float share = 1.0 - smoothstep(mode > 1.5 ? r1 * 0.75 : r1 * 0.6, r1, gD);
         float gH = fract(sin(dot(floor(gO.xz * 8.0), vec2(12.9898, 78.233))) * 43758.5453) * 0.6 + 0.2;
         k *= smoothstep(gH - 0.2, gH + 0.2, share);
     } else {
+        // a keeper: drawn to its ring's outer line, fading out over the last stretch while the next ring fades in
         k *= gD < r1 ? 1.0 : 0.0;
+        if (gD > r1 - bOut) fade = (r1 - gD) / bOut;
     }
+    vGrassFade = fade;
     float grow = 1.6 * smoothstep(8.0, rf, gD);
     vec3 gk = vec3(k * (1.0 + grow), k * (1.0 + grow * grassTall), k * (1.0 + grow));
     worldPos.xyz = gO + (worldPos.xyz - gO) * gk;

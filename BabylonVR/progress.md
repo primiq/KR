@@ -70,6 +70,14 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Grass popping fixed**: the near ring (3-tuft clumps) handed over at 16 m to baked cards of 12 tufts, which read as
+  separate turf patches; each one crossing the line swapped at once. Now the middle ring (level 1) is real grass too:
+  clumps of `nearN * 4` light tufts spread over its cell (`t.cell * 0.5`), same material; cards only in the far ring.
+  `nearN` 2 on PC (1 lite). GrassLodPlugin cross-fades every hand-over over the last 20% before the line: a fragment
+  dither (interleaved gradient noise on gl_FragCoord), the outgoing keeper drawn where dither < (r1 - d) / band, the
+  incoming ring where dither >= the same value (varying `vGrassFade`, negative for fade-in). Grass on PC High about
+  485 k triangles (150 k with single tufts), Medium 188 k; phones unchanged.
+
 - **Impostors on every device**: `setImpostors(on, from, to, tile, lite)`; main.ts: PC Medium/High full (190/140 to
   720 m, 128/96 px), everything else lite (from `treeCull` to 450 m, 64 px trees, kinds' own sizes scaled by tile/128,
   near grass stays single tufts and the cards hold 4 tufts, 256 x 128 card picture); baked one shape per frame, 6 s
