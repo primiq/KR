@@ -12,6 +12,9 @@ import { type Material, MaterialPluginBase, type MaterialDefines, ShaderLanguage
 export const GrassMode = { Thin: 0, Keep: 1, Last: 2 } as const;
 
 export class GrassLodPlugin extends MaterialPluginBase {
+    /** the outer rings draw clumps (vegetation.ts makeGrassCards): each of their spots stands for the four of the ring
+     *  inside, so that ring does not thin out towards its edge any more; all of it cross-fades into the clumps instead */
+    static clumps = false;
     /** r0: where this ring starts (0: at your feet); r1: where it ends; rf: the outer edge of the last ring */
     /** `tall`: how much of the growth with distance goes into height (1: all of it; grass cards, wide already: little) */
     constructor(material: Material, private readonly r0: number, private readonly r1: number, private readonly rf: number, private readonly mode: number, private readonly tall = 1) {
@@ -22,11 +25,12 @@ export class GrassLodPlugin extends MaterialPluginBase {
     override getClassName(): string { return "GrassLodPlugin"; }
     override isCompatible(shaderLanguage: ShaderLanguage): boolean { return shaderLanguage === ShaderLanguage.GLSL; }
     override getUniforms() {
-        return { ubo: [{ name: "grassRing", size: 4, type: "vec4" }, { name: "grassTall", size: 1, type: "float" }], vertex: "#ifdef GRASSLOD\nuniform vec4 grassRing;\nuniform float grassTall;\n#endif\n" };
+        return { ubo: [{ name: "grassRing", size: 4, type: "vec4" }, { name: "grassTall", size: 1, type: "float" }, { name: "grassClump", size: 1, type: "float" }], vertex: "#ifdef GRASSLOD\nuniform vec4 grassRing;\nuniform float grassTall;\nuniform float grassClump;\n#endif\n" };
     }
     override bindForSubMesh(ub: UniformBuffer): void {
         ub.updateFloat4("grassRing", this.r0, this.r1, this.rf, this.mode);
         ub.updateFloat("grassTall", this.tall);
+        ub.updateFloat("grassClump", GrassLodPlugin.clumps ? 1 : 0);
     }
     override getCustomCode(shaderType: string): { [point: string]: string } | null {
         if (shaderType === "fragment") return {
@@ -60,7 +64,11 @@ export class GrassLodPlugin extends MaterialPluginBase {
     float fade = 1.0;
     // (incoming: drawn where the dither is at or above the outgoing keeper's own fraction, (r0 - gD) / band)
     if (r0 > 0.0 && gD < r0) fade = -((r0 - gD) / bIn) - 1.0;
-    if (mode < 0.5 || mode > 1.5) {
+    if (grassClump > 0.5 && mode < 0.5) {
+        // (clumps beyond: every tuft of this ring carries on to its outer line and fades out there like a keeper)
+        k *= gD < r1 ? 1.0 : 0.0;
+        if (gD > r1 - bOut) fade = (r1 - gD) / bOut;
+    } else if (mode < 0.5 || mode > 1.5) {
         // thinning out: each tuft has its own point in the band where it shrinks away, over a good stretch of the band
         float share = 1.0 - smoothstep(mode > 1.5 ? r1 * 0.75 : r1 * 0.6, r1, gD);
         float gH = fract(sin(dot(floor(gO.xz * 8.0), vec2(12.9898, 78.233))) * 43758.5453) * 0.6 + 0.2;
@@ -71,7 +79,8 @@ export class GrassLodPlugin extends MaterialPluginBase {
         if (gD > r1 - bOut) fade = (r1 - gD) / bOut;
     }
     vGrassFade = fade;
-    float grow = 1.6 * smoothstep(8.0, rf, gD);
+    // (bigger with distance, so a sparser far ring still reads as a meadow; with clumps it is not sparser, so less)
+    float grow = (grassClump > 0.5 ? 0.5 : 1.6) * smoothstep(8.0, rf, gD);
     vec3 gk = vec3(k * (1.0 + grow), k * (1.0 + grow * grassTall), k * (1.0 + grow));
     worldPos.xyz = gO + (worldPos.xyz - gO) * gk;
 }

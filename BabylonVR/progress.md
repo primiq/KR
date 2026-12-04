@@ -70,6 +70,11 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Mobile grass popping fixed**: in lite mode (phones, headsets, PC Low) the rings are small (10/22/36 m). Ring 0 in Thin
+  mode shrank 3 of 4 tufts away between 6 and 10 m, then ring 1 restored the density, so tufts shrank and regrew all
+  the time while walking; the 22 m cards were also too close. Now lite uses real clumps (`nearN*4` light tufts) in every
+  ring beyond 0, and with `GrassLodPlugin.clumps` on, Thin-mode tufts carry to r1 and dither-fade like keepers instead of
+  shrinking, with distance growth cut from 1.6 to 0.5. Mobile grass triangles 39k to 69k (462k total).
 - **Grass popping fixed**: the near ring (3-tuft clumps) handed over at 16 m to baked cards of 12 tufts, which read as
   separate turf patches; each one crossing the line swapped at once. Now the middle ring (level 1) is real grass too:
   clumps of `nearN * 4` light tufts spread over its cell (`t.cell * 0.5`), same material; cards only in the far ring.

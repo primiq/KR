@@ -12,6 +12,7 @@ export const UPDATES: Update[] = [
             "Their grass is fuller as well: beyond the grass at your feet, each tuft is a small clump, at about the same cost.",
             "Settings > Graphics > Far trees switches it off on any device.",
             "Fixed: grass no longer pops up in patches as you walk. Out to 40 m it is now all real grass, the same everywhere, and where the far grass takes over it fades in blade by blade instead of switching at once.",
+            "Fixed on phones and headsets too: the grass no longer thins out near you and fills back in a few steps away, so walking through a meadow it just stays put.",
         ],
     },
     {

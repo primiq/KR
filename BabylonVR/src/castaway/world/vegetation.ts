@@ -350,7 +350,7 @@ export class Vegetation {
      *  tufts (the same density either side of the hand-over, at no extra cost close up) */
     async setImpostors(on: boolean, from: number, to: number, tile: number, lite = false) {
         this.impLite = lite;
-        if (!on) { this.impTo = 0; this.cullAt.x = 1e9; this.grassCards = false; this.setGrassDetail(this.grassLevel); return; }
+        if (!on) { this.impTo = 0; this.cullAt.x = 1e9; this.grassCards = false; GrassLodPlugin.clumps = false; this.setGrassDetail(this.grassLevel); return; }
         this.impFrom = from;
         if (!this.impBusy && [...this.impKinds.values()].some((k) => !k.quads)) {
             this.impBusy = true;
@@ -378,6 +378,7 @@ export class Vegetation {
         }
         this.impTo = to;
         this.grassCards = true;
+        GrassLodPlugin.clumps = true;
         this.setGrassDetail(this.grassLevel);
         this.cullAt.x = 1e9;
     }
@@ -454,7 +455,9 @@ export class Vegetation {
             // thick as the near ring and looking just like it, so nothing changes as grass comes closer. (A baked card read
             // as a separate patch of turf from a few metres, and every one crossing the line read as turf popping up.)
             // The cards are for the far ring only, where a clump is a few pixels across.
-            if (t.level === 1 && t.level < this.tiers.length - 1) {
+            // (phones, tablets, headsets: every ring real grass, the cards too close there to pass for meadow; cheap, the
+            //  far ring there holds only a couple of hundred clumps)
+            if (t.level >= 1 && (this.impLite || t.level < this.tiers.length - 1)) {
                 const far = buildGrassTuft(true), mid: THREE.BufferGeometry[] = [], mr = mulberry32(991);
                 for (let k = 0; k < nearN * 4; k++) {
                     const a = mr() * Math.PI * 2, d = Math.sqrt(mr()) * t.cell * 0.5, sc = 0.85 + mr() * 0.3;
