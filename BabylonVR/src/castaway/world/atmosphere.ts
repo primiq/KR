@@ -56,8 +56,12 @@ export class Atmosphere {
      * is the sky fill light flaring; and the sky lighting is re-captured less often (a stall each time on a headset).
      */
     private lean = false;
+    /** re-capture the sky lighting less often (phones and headsets: each one is a short stall there) */
+    private slowSky = false;
+    beSlowSky() { this.slowSky = true; }
     beLean() {
         this.lean = true;
+        this.slowSky = true;
         this.moon.setEnabled(false);
         this.flashLight.setEnabled(false);
     }
@@ -332,10 +336,10 @@ export class Atmosphere {
                 this.scene.fogColor = Color3.Lerp(this.scene.fogColor, water, k);
             }
         }
-        if (Math.abs(ov + this.gloom - this.lastOvercast) > 0.15) { this.lastOvercast = ov + this.gloom; force = true; }
+        if (Math.abs(ov + this.gloom - this.lastOvercast) > (this.slowSky ? 0.35 : 0.15)) { this.lastOvercast = ov + this.gloom; force = true; }
         // re-capture the sky lighting every ~20 game minutes (or straight away when time jumps)
         const step = Math.abs(this.hour - this.lastCapture);
-        if ((force || step > (this.lean ? 1.5 : 0.33)) && !this.capturing) void this.capture();
+        if ((force || step > (this.slowSky ? 1.5 : 0.33)) && !this.capturing) void this.capture();
     }
 
     /**
@@ -347,6 +351,7 @@ export class Atmosphere {
         if (Math.abs(ip.exposure - e) > 0.012) ip.exposure = e;
     }
 
+    private keepFilter: unknown[] = [];
     private async capture() {
         this.capturing = true;
         this.lastCapture = this.hour;
@@ -354,7 +359,14 @@ export class Atmosphere {
             const cube = this.env;
             cube.render();
             cube.sphericalPolynomial = await CubeMapToSphericalPolynomialTools.ConvertCubeMapTextureToSphericalPolynomial(cube as unknown as BaseTexture);
-            await new HDRFiltering(this.scene.getEngine()).prefilter(cube as unknown as BaseTexture);
+            // (Babylon's filter builds its shader for each run and throws it away after: a fresh compile every time, the
+            // stutter every few seconds on phones. A second copy of that shader is kept here, never disposed, so each run
+            // finds it already compiled.)
+            // (and 64 samples a pixel, Babylon's real-time quality, not the 4096 of its offline default: the sky is a soft
+            // gradient, and at 4096 every capture was a long stall on a phone, every few seconds while a storm blew up)
+            const f = new HDRFiltering(this.scene.getEngine(), { quality: this.slowSky ? 64 : 256 }), key = cube.gammaSpace ? 1 : 0;
+            this.keepFilter[key] ??= (f as unknown as { _createEffect(t: BaseTexture): unknown })._createEffect(cube as unknown as BaseTexture);
+            await f.prefilter(cube as unknown as BaseTexture);
         } catch (e) {
             console.warn("sky capture failed", e);
         }

@@ -927,18 +927,29 @@ export class VRPanel {
         this.boardOff.copyFrom(this.board.position.subtract(this.drawnHead()));
     }
 
-    update(_dt: number) {
-        this.followHead(_dt);
+    private wristBars = [NaN, NaN, NaN, NaN];
+    /** the wrist's vitals and hotbar */
+    private updateWrist() {
         const g = this.game, hud = g.hud, s = g.stats;
-        // wrist
-        const vals = [s.health, s.hunger, s.thirst, s.stamina];
-        vals.forEach((v, i) => { this.vit[i].fill.width = `${Math.max(0, Math.min(100, v))}%`; });
+        [s.health, s.hunger, s.thirst, s.stamina].forEach((v, i) => {
+            const r = Math.round(Math.max(0, Math.min(100, v)));
+            if (r !== this.wristBars[i]) { this.wristBars[i] = r; this.vit[i].fill.width = `${r}%`; }
+        });
         for (let i = 0; i < this.hot.length; i++) {
             const it = g.inv.slots[i];
             this.fill(this.hot[i], it?.id, it?.count ?? 0);
             this.hot[i].root.color = i === hud.selected ? SEL : "#ffffff55";
             this.hot[i].root.thickness = i === hud.selected ? 8 : 3;
         }
+    }
+
+    update(_dt: number) {
+        this.followHead(_dt);
+        const g = this.game, hud = g.hud, s = g.stats;
+        // the wrist only while it shows (off a headset it never does): any change redraws the whole 2048 x 1280 panel and
+        // sends it to the GPU again, which on phones happened every frame as hunger and thirst ticked down (a stutter);
+        // so the bars also move in whole percents
+        if (this.wrist.isEnabled()) this.updateWrist();
         const p = hud.buildText ? `${hud.buildText}\n${hud.buildKeys}` : hud.promptName ? `${hud.promptName}${hud.promptHint ? "\n" + hud.promptHint : ""}` : "";
         if (this.prompt.text !== p) this.prompt.text = p;
         const now = performance.now();

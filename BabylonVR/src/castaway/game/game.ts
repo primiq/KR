@@ -402,6 +402,8 @@ export class Game {
         this.subs.shake = (a) => this.player.shake(a);
         this.deepSea = new DeepSea(this.natureRoot);
         this.openSea = new OpenSea(this.natureRoot, this.deepSea, o.vegetation.colliders);
+        o.vegetation.groundShown = (x, z) => this.openSea.shows(x, z);
+        this.openSea.onChange = () => o.vegetation.recull();
         this.gulls = new Gulls(this.natureRoot);
         this.penguins = new Penguins(this.natureRoot);
         this.penguins.chirp = (x, z, v) => this.sfx.at(x, heightAt(x, z) + 0.6, z, () => this.sfx.squawk(1, v > 0.9));

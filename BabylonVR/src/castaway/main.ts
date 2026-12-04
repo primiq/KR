@@ -599,6 +599,7 @@ async function main() {
     $("dev-storm").addEventListener("click", () => { $("dev-note").textContent = devTools.storm() ? "A sandstorm is blowing over the desert." : "No sandstorm now."; });
     $("settings-open").addEventListener("click", devLabel);
     if (headset) clock.beLean();
+    else if (input.touch) clock.beSlowSky();
     if (params.has("hour")) clock.hour = parseFloat(params.get("hour")!);
     progress(0.82, "Washing the castaway ashore…");
     await nextFrame();

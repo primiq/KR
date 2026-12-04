@@ -313,6 +313,12 @@ export class Vegetation {
         for (const m of dirty) m.instanceMatrix.needsUpdate = true;
     }
 
+    /** (set by the game) whether an islet's ground is drawn at (x, z): its palms, boulders and ore show only with it,
+     *  or from the main island a far islet's palm pictures would hang over empty sea */
+    groundShown: ((x: number, z: number) => boolean) | null = null;
+    /** cull again on the next update (something it depends on changed) */
+    recull() { this.cullAt.x = 1e9; }
+
     setDrawScale(k: number) {
         if (k !== this.drawScale) { this.drawScale = k; this.cullAt.x = 1e9; }
     }
@@ -325,6 +331,7 @@ export class Vegetation {
         const lim = this.q.treeCull * this.drawScale, hi = (this.q.name === "high" ? 1.5 : 1) * this.drawScale;
         for (const t of this.cullable) {
             const d = Math.hypot(t.c.x - px, t.c.z - pz) - t.r;
+            if (t.kind?.startsWith("islet") && this.groundShown && !this.groundShown(t.c.x, t.c.z)) { t.mesh.visible = false; t.mesh.farVisible = false; t.mesh.impVisible = false; continue; }
             if (!t.far) { t.mesh.visible = d < lim; continue; }
             const lod = Math.min(lim, t.lod * hi);
             t.mesh.visible = d < lod;

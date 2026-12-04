@@ -98,6 +98,14 @@ export class OpenSea {
     this.floor.set(`${i},${j}`, m);
   }
 
+  /** whether an islet's ground is built near (x, z): its trees and rocks only show with it (see Vegetation.groundShown) */
+  shows(x: number, z: number): boolean {
+    for (const b of this.built.values()) if (b.f.kind === "islet" && Math.hypot(b.f.x - x, b.f.z - z) < b.f.r * 2 + 40) return true;
+    return false;
+  }
+  /** called when an islet is built or taken down */
+  onChange: (() => void) | null = null;
+
   /** how many are built just now (for tests) */
   get count() { return this.built.size; }
 
@@ -107,6 +115,7 @@ export class OpenSea {
     for (const c of b.cols) this.colliders?.remove(c);
     for (const g of b.geos) g.dispose();
     this.built.delete(b.f.id);
+    if (b.f.kind === "islet") this.onChange?.();
   }
 
   private build(f: SeaFeature) {
@@ -114,6 +123,7 @@ export class OpenSea {
     if (f.kind === "islet") this.islet(f, b); else this.wreck(f, b);
     this.group.add(g);
     this.built.set(f.id, b);
+    if (f.kind === "islet") this.onChange?.();
   }
 
   // ------------------------------------------------------------------ an islet

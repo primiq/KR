@@ -70,6 +70,18 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Mobile stutter and floating islet palms**: profiled a walk in an emulated iPhone (scratch scripts: per-call timers on
+  game systems, GPU upload counters, a log of runtime shader compiles). Causes found: (1) `Atmosphere.capture` re-filtered
+  the sky cube with `HDRFiltering` at its default 4096 samples and built its shader afresh every run (Babylon disposes it
+  after each prefilter); captures were forced by every 0.15 change in overcast + gloom, so every ~6 s as a storm built.
+  Now a second copy of the filter effect is kept (`keepFilter`) so the cache always hits, quality is 64 (phones and
+  headsets, `beSlowSky`) or 256 (PC), and slow-sky devices re-capture every 1.5 h or on a 0.35 weather change.
+  (2) `VRPanel.update` set the wrist vitals bar widths every frame on every device, so the 2048x1280 wrist GUI was
+  redrawn and uploaded every frame on phones; now the wrist only updates while enabled, in whole percents. (3) Islet
+  palm impostors reached 1000 m but `OpenSea` builds islet ground only within 650 m from the main island; islet kinds
+  are now hidden unless `OpenSea.shows(x, z)`, recull on islet build/drop (`onChange`). Seen but left: idle particle
+  systems call zero-length buffer updates each frame (negligible); a GlowLayer compiles 5 shaders the first time it is
+  made (one-off).
 - **Mobile grass popping fixed**: in lite mode (phones, headsets, PC Low) the rings are small (10/22/36 m). Ring 0 in Thin
   mode shrank 3 of 4 tufts away between 6 and 10 m, then ring 1 restored the density, so tufts shrank and regrew all
   the time while walking; the 22 m cards were also too close. Now lite uses real clumps (`nearN*4` light tufts) in every

@@ -6,6 +6,13 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-20", title: "Smoother on phones, and no floating palms",
+        items: [
+            "Fixed: on phones the game no longer hitches every few seconds. The sky's light was being re-measured far too often and far too thoroughly, most of all while clouds rolled in, and the headset's wrist panel was quietly redrawn every frame even on phones, where it never shows.",
+            "Fixed: palm trees on a far islet no longer hang over empty sea. An islet's trees and rocks now show only once the islet itself is drawn.",
+        ],
+    },
+    {
         date: "2026-12-19", title: "The whole island on phones and headsets too",
         items: [
             "Phones, tablets and VR headsets now get the far trees, bushes and islet palms as pictures too (smaller ones, made for them): from the hilltop or a boat the island is covered in trees instead of thinning out to a bare hill.",
