@@ -1,4 +1,5 @@
 import { type Material, MaterialPluginBase, type MaterialDefines, type Scene, ShaderLanguage, type UniformBuffer } from "@babylonjs/core";
+import { VELOCITY_FIX } from "../castaway/render/velocity";
 
 /**
  * Material plugin that sways vegetation in the wind. Displacement grows with height above the
@@ -64,7 +65,7 @@ export class WindPlugin extends MaterialPluginBase {
     vPositionW = worldPos.xyz;
 }
 #endif
-`,
+${VELOCITY_FIX}`,
         };
     }
 }

@@ -21,14 +21,15 @@ export interface Quality {
     bloom: boolean;
     ao: boolean;
     /** smoothing the jagged edges: off; FXAA (a cheap blur along the edges); 4x multisampling; max (8x multisampling plus
-     *  FXAA over it, which also smooths what multisampling cannot: the cut-out edges of grass and leaves) */
+     *  FXAA over it, which also smooths what multisampling cannot: the cut-out edges of grass and leaves); TAA (frames blended
+     *  over time: also steadies the far grass, fronds and tree pictures that shimmer as you move; flat screens only) */
     aa: Antialias;
     /** how far and how thick the grass is (its own tier) */
     grassTier: "high" | "medium" | "low";
 }
 
-export type Antialias = "off" | "fxaa" | "msaa" | "max";
-export const AA_NAMES: Record<Antialias, string> = { off: "off", fxaa: "FXAA", msaa: "MSAA 4x", max: "max (8x + FXAA)" };
+export type Antialias = "off" | "fxaa" | "msaa" | "max" | "taa";
+export const AA_NAMES: Record<Antialias, string> = { off: "off", fxaa: "FXAA", msaa: "MSAA 4x", max: "max (8x + FXAA)", taa: "TAA (steadiest)" };
 
 /** the graphics menu's own choices, over the preset (each one left out follows the preset) */
 export interface GfxCustom { shadows?: boolean; reflect?: boolean; bloom?: boolean; ao?: boolean; res?: number; grass?: "high" | "medium" | "low"; aa?: Antialias }
@@ -44,10 +45,10 @@ export function pickQuality(pref = "auto", custom: GfxCustom = {}): Quality {
     const q = new URLSearchParams(location.search).get("quality");
     if (q === "low" || q === "medium" || q === "high") name = q;
     const base: Quality = name === "high"
-        ? { name, tier: "high", shadows: true, terrainSegments: 384, bushes: 1400, grass: 9000, treeCull: 260, palmDetail: 1, scale: 1, reflect: true, bloom: true, ao: true, grassTier: "high", aa: "max" }
+        ? { name, tier: "high", shadows: true, terrainSegments: 384, bushes: 1400, grass: 9000, treeCull: 260, palmDetail: 1, scale: 1, reflect: true, bloom: true, ao: true, grassTier: "high", aa: "taa" }
         : name === "medium"
-            ? { name, tier: "medium", shadows: true, terrainSegments: 256, bushes: 900, grass: 4500, treeCull: 170, palmDetail: 0.7, scale: 1, reflect: true, bloom: true, ao: false, grassTier: "medium", aa: "fxaa" }
-            : { name, tier: "mobile", shadows: false, terrainSegments: 192, bushes: 500, grass: 1800, treeCull: 120, palmDetail: 0.5, scale: 1, reflect: false, bloom: false, ao: false, grassTier: "low", aa: "fxaa" };
+            ? { name, tier: "medium", shadows: true, terrainSegments: 256, bushes: 900, grass: 4500, treeCull: 170, palmDetail: 0.7, scale: 1, reflect: true, bloom: true, ao: false, grassTier: "medium", aa: "taa" }
+            : { name, tier: "mobile", shadows: false, terrainSegments: 192, bushes: 500, grass: 1800, treeCull: 120, palmDetail: 0.5, scale: 1, reflect: false, bloom: false, ao: false, grassTier: "low", aa: "taa" };
     if (custom.shadows !== undefined) base.shadows = custom.shadows;
     if (custom.reflect !== undefined) base.reflect = custom.reflect;
     if (custom.bloom !== undefined) base.bloom = custom.bloom;

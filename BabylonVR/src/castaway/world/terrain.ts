@@ -7,6 +7,7 @@ import { lerp, smoothstep } from "../core/noise";
 import type { Quality } from "../core/quality";
 import { heightAt, rockiness, TERRAIN_SIZE } from "./island";
 import { POOL_GLSL, POOL_RECTS, poolRectsTexture } from "../game/building";
+import { surfaceWet } from "../render/materials";
 
 /** Tiles per side: a building site only rebuilds the few tiles it touches, and tiles off-screen are culled. */
 const TILES = 8;
@@ -89,7 +90,7 @@ export class Terrain {
         m.AddAttribute("rocky");
         m.Vertex_Definitions("attribute float rocky; varying float vRocky;");
         m.Vertex_MainEnd("vRocky = rocky;");
-        m.Fragment_Definitions("varying float vRocky;" + POOL_GLSL);
+        m.Fragment_Definitions("varying float vRocky; float terrRough = 0.92;" + POOL_GLSL);
         m.AddUniform("grassSampler", "sampler2D", null as never);
         m.AddUniform("rockSampler", "sampler2D", null as never);
         m.AddUniform("texReady", "float", 0);
@@ -97,6 +98,7 @@ export class Terrain {
         m.AddUniform("sunDirW", "vec3", null as never);
         m.AddUniform("poolTex", "sampler2D", null as never);
         m.AddUniform("poolN", "float", 0);
+        m.AddUniform("rainWet", "float", 0);
         m.Fragment_Custom_Albedo(`
             // (no ground inside a pool's basin: its tiled walls and floor are there instead)
             if (poolN > 0.5 && inPool(vPositionW)) discard;
@@ -128,14 +130,25 @@ export class Terrain {
             vec3 col = mix(sand, green, grassMask);
             float rockMask = max(smoothstep(0.26, 0.46, slope + nB * 0.05), clamp(vRocky + nB * 0.12, 0.0, 1.0));
             col = mix(col, rockC, rockMask);
+            // how rough each surface is: dry sand dull, the sea-washed strip glossy, the grass and the forest floor in
+            // between, bare rock smoother than either; rain then darkens what soaks it up and leaves a film of water on
+            // top, gathering into shiny puddles where the ground is flat
+            float dryR = mix(mix(0.96, mix(0.82, 0.88, jungleMask), grassMask), 0.7 + 0.1 * nB, rockMask);
+            dryR = mix(dryR, 0.3, wet);
+            float soak = rainWet * step(0.0, hgt) * (1.0 - wet);
+            float porous = mix(mix(1.0, 0.3, grassMask), 0.8, rockMask);
+            col *= 1.0 - 0.35 * soak * porous;
+            float pud = smoothstep(0.55, 0.85, nA * 0.5 + 0.5 + nB * 0.25) * smoothstep(0.06, 0.0, slope) * (1.0 - grassMask);
+            float wetR2 = mix(mix(0.4, 0.68, grassMask), 0.22, rockMask);
+            terrRough = mix(dryR, min(dryR, mix(wetR2, 0.08, pud)), soak);
+            col *= 1.0 - 0.15 * soak * pud;
             // underwater: red is absorbed first, then green, so the shelf fades to turquoise and blue
             float below = max(-hgt, 0.0);
             col *= exp(-vec3(0.5, 0.16, 0.08) * below);
             surfaceAlbedo = col;
         `);
         m.Fragment_Custom_MetallicRoughness(`
-            float wetR = 1.0 - smoothstep(0.2, 1.2, vPositionW.y);
-            metallicRoughness.g = mix(metallicRoughness.g, 0.45, wetR);
+            metallicRoughness.g = terrRough;
         `);
         m.Fragment_Before_FragColor(`
             if (vPositionW.y < 0.05 && vPositionW.y > -10.0) {
@@ -162,6 +175,7 @@ export class Terrain {
             if (this.rock) e.setTexture("rockSampler", this.rock);
             e.setTexture("poolTex", poolRectsTexture(this.scene));
             e.setFloat("poolN", POOL_RECTS.n);
+            e.setFloat("rainWet", surfaceWet.v);
         });
         return m;
     }

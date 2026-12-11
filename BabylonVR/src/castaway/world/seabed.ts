@@ -12,6 +12,7 @@ import { NOISE_GLSL } from "../render/materials";
 import type { Atmosphere } from "./atmosphere";
 import { heightAt, slopeAt } from "./island";
 import { mulberry32 } from "../core/noise";
+import { VELOCITY_FIX } from "../render/velocity";
 
 const TILE = 20;
 type Kind = "rock" | "boulder" | "kelp" | "grass" | "coral" | "fan" | "brain" | "urchin" | "star" | "shell";
@@ -157,7 +158,7 @@ float sbPh = worldPos.x * 0.35 + worldPos.z * 0.27;
 float sbS = sin(sbTime * 0.9 + sbPh) * 0.7 + sin(sbTime * 1.7 + sbPh * 1.9) * 0.3;
 worldPos.xyz += vec3(sbS * sbW * ${this.amp.toFixed(3)}, 0.0, sin(sbTime * 1.1 + sbPh * 1.3) * sbW * ${(this.amp * 0.7).toFixed(3)});
 #endif
-`,
+${VELOCITY_FIX}`,
             };
         }
         if (shaderType !== "fragment") return null;

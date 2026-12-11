@@ -1,4 +1,5 @@
 import { type Material, MaterialPluginBase, type MaterialDefines, type Scene, ShaderLanguage, type UniformBuffer, Vector4 } from "@babylonjs/core";
+import { VELOCITY_FIX } from "./velocity";
 
 /** Shared clock and inputs for every foliage material. */
 export const Wind = {
@@ -124,6 +125,18 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
 }
 #endif
 `,
+                // leaves are waxy and a little glossy, bark is dry and dull: the light skims off a frond and sinks into a trunk
+                CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: `
+#ifdef FOLIAGE
+{
+    float folRough = 0.62;
+#if defined(FOLIAGE_BARK) && defined(VERTEXCOLOR)
+    folRough = mix(0.62, 0.93, smoothstep(0.0, 0.05, vColor.r - vColor.g));
+#endif
+    metallicRoughness.g = folRough;
+}
+#endif
+`,
             };
         }
         if (shaderType !== "vertex") return null;
@@ -178,7 +191,7 @@ vec3 folPushOne(vec3 p, vec4 u, float give) {
     vPositionW = o;
 }
 #endif
-`,
+${VELOCITY_FIX}`,
         };
     }
 }

@@ -16,6 +16,7 @@ import {
     Texture,
     Color4,
     DefaultRenderingPipeline,
+    TAARenderingPipeline,
     Engine,
     ColorCurves,
     Effect,
@@ -24,6 +25,7 @@ import {
     Mesh,
     MeshBuilder,
     StandardMaterial,
+    PBRMaterial,
     Quaternion,
     Scene,
     SSAO2RenderingPipeline,
@@ -32,7 +34,7 @@ import {
     type WebXRDefaultExperience,
     GlowLayer,
     VertexData,
-    type AbstractMesh,
+    AbstractMesh,
 } from "@babylonjs/core";
 /** the game is leaving the page on purpose (a reload for new graphics, joining a friend): no "Leave site?" question */
 let leaving = false;
@@ -75,6 +77,7 @@ import { Museum } from "./campaign/museum";
 import { FPGorilla } from "./campaign/gorilla";
 import { Mosquito, setListener } from "./campaign/mosquito";
 import { lightRoom, ThreeMirror } from "./render/mirror";
+import { ScreenStillPlugin } from "./render/velocity";
 import { toneMapOwnShaders } from "./render/headsetTone";
 import { F_LOUNGE, StructureManager } from "./game/structures";
 import { isProbablyHeadset } from "../config";
@@ -944,15 +947,60 @@ async function main() {
     // ---- post processing (flat screens; the headset gets a lighter chain)
     // (none in a headset: each eye would be drawn to a texture and copied again. The tone mapping, colour grading and the
     //  comfort vignette are worked out in the materials themselves instead)
+    // TAA (temporal anti-aliasing, flat screens): each frame is drawn from a slightly shifted point inside the pixel and
+    // blended with the frames before, moved by how each pixel moved (the prepass's motion vectors; the material plugins
+    // that move vertices put theirs right, render/velocity.ts). Far grass, fronds and the far trees' pictures stop
+    // shimmering as you walk, which no single-frame smoothing can do. It runs first, on the scene's own colours, before
+    // bloom and the tone mapping; so it is made before the main chain, and the chain is attached again after it whenever
+    // it is switched back on (a pipeline switched on goes to the end of the camera's list).
+    const taa = headset || SAFE ? null : new TAARenderingPipeline("taa", scene, [camera]);
+    if (taa && !taa.isSupported) { taa.dispose(); }
+    const taaOk = !!taa && taa.isSupported;
+    if (taa && taaOk) {
+        taa.samples = 8;
+        // (how much of each new frame goes in: Babylon's 0.05 kept so much of the past that thin grass washed out to a green
+        // haze, worst on a phone's smaller screen; 0.15 to 0.2 still smooths the edges and steadies the shimmer)
+        taa.factor = input.touch ? 0.2 : 0.15;
+        taa.disableOnCameraMove = false;
+        taa.reprojectHistory = true;
+        // (the history kept within the colours round each pixel this frame: no ghost trails behind things that move by
+        // themselves, like the sea, which writes no motion of its own)
+        taa.clampHistory = true;
+        taa.isEnabled = false;
+        // (your own hands and what they hold move with the camera: no motion on the screen, which their materials are told,
+        // render/velocity.ts; else their edges trailed a pale rim as you turned)
+        let n = 0;
+        const still = new WeakSet<Material>();
+        scene.onBeforeRenderObservable.add(() => {
+            if (++n % 30 || !taa.isEnabled) return;
+            for (const m of scene.meshes) {
+                const mat = m.material;
+                if (!mat || still.has(mat) || !(m.metadata as { viewModel?: boolean } | null)?.viewModel) continue;
+                still.add(mat);
+                if (mat instanceof PBRMaterial || mat instanceof StandardMaterial) new ScreenStillPlugin(mat);
+            }
+        });
+    }
     const pipeline = headset ? null : new DefaultRenderingPipeline("castawayPipeline", true, scene, [camera]);
     // smoothing the edges (Graphics tab): multisampling for the geometry's edges, FXAA for what it cannot reach (the
-    // cut-out edges of grass and leaves), or both. (8 samples where the GPU has them, else as many as it has)
+    // cut-out edges of grass and leaves), or both; or TAA. (8 samples where the GPU has them, else as many as it has)
     function setAA(aa: Antialias) {
         if (!pipeline) return;
         if (SAFE) aa = "off";
+        if (aa === "taa" && !taaOk) aa = "fxaa";
         const most = engine.getCaps().maxMSAASamples || 4;
         pipeline.samples = aa === "max" ? Math.min(8, most) : aa === "msaa" ? Math.min(4, most) : 1;
         pipeline.fxaaEnabled = aa === "fxaa" || aa === "max";
+        if (taa && taaOk && taa.isEnabled !== (aa === "taa")) {
+            const pm = scene.postProcessRenderPipelineManager;
+            taa.isEnabled = aa === "taa";
+            // (keep TAA first: the main chain and the ambient occlusion go back on after it)
+            if (aa === "taa") for (const name of ["castawayPipeline", "ssao"]) {
+                if (!pm.supportedPipelines.some((p) => p._name === name)) continue;
+                pm.detachCamerasFromRenderPipeline(name, camera);
+                pm.attachCamerasToRenderPipeline(name, camera);
+            }
+        }
     }
     if (pipeline) {
         setAA(q.aa);
@@ -962,7 +1010,7 @@ async function main() {
         pipeline.bloomKernel = 64;
         // (a touch of sharpening on high, gentler with the edges smoothed: sharpening brings the jaggies back)
         pipeline.sharpenEnabled = q.name === "high";
-        if (pipeline.sharpenEnabled) pipeline.sharpen.edgeAmount = q.aa === "max" ? 0.1 : 0.2;
+        if (pipeline.sharpenEnabled) pipeline.sharpen.edgeAmount = q.aa === "max" || q.aa === "taa" ? 0.1 : 0.2;
         pipeline.imageProcessing.vignetteEnabled = true;
         pipeline.imageProcessing.vignetteWeight = 1.4;
     } else {
@@ -994,7 +1042,7 @@ async function main() {
             if (rebuild) return false;
             if (nq.scale !== cur.scale) { engine.setHardwareScalingLevel(nq.scale / Math.min(window.devicePixelRatio || 1, nq.name === "high" ? 2 : nq.name === "medium" ? 1.25 : 1)); engine.resize(); }
             if (pipeline) pipeline.bloomEnabled = nq.bloom;
-            if (nq.aa !== cur.aa) { setAA(nq.aa); if (pipeline?.sharpenEnabled) pipeline.sharpen.edgeAmount = nq.aa === "max" ? 0.1 : 0.2; }
+            if (nq.aa !== cur.aa) { setAA(nq.aa); if (pipeline?.sharpenEnabled) pipeline.sharpen.edgeAmount = nq.aa === "max" || nq.aa === "taa" ? 0.1 : 0.2; }
             if (nq.ao !== cur.ao) setAO(nq.ao);
             gfxNow.reflect = nq.reflect;
             if (nq.shadows !== cur.shadows) sun.shadowEnabled = nq.shadows;
@@ -1313,6 +1361,26 @@ async function main() {
         syncCasters();
     });
     engine.runRenderLoop(() => scene.render());
+    // ---- less CPU per frame (the WebGL counterpart of WebGPU's snapshot rendering, which needs WebGPU: Quest's browser
+    //      has no WebGPU for headsets). Most of the ~1500 meshes are thin-instance hosts at the origin that never move (the
+    //      vegetation tiles and their far copies and pictures, the mirror's buckets, the grass): their world matrices are
+    //      frozen, so the frame stops re-checking each one, and they are culled by their bounding sphere alone. A sweep
+    //      every couple of seconds catches the ones made since (islets, new buckets). A host that is ever moved, parented or
+    //      turned is left alone.
+    {
+        let n = 0;
+        const still = (m: AbstractMesh) => !m.parent && m.position.x === 0 && m.position.y === 0 && m.position.z === 0
+            && m.scaling.x === 1 && m.scaling.y === 1 && m.scaling.z === 1 && m.billboardMode === 0
+            && (m.rotationQuaternion ? m.rotationQuaternion.w === 1 : m.rotation.x === 0 && m.rotation.y === 0 && m.rotation.z === 0);
+        scene.onAfterRenderObservable.add(() => {
+            if (++n % 120) return;
+            for (const m of scene.meshes) {
+                if (m.isWorldMatrixFrozen || !(m as Mesh).hasThinInstances || !still(m)) continue;
+                m.freezeWorldMatrix();
+                m.cullingStrategy = AbstractMesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY;
+            }
+        });
+    }
 
     // ---- shaders: the first frames compile hundreds of them (a long freeze with nothing on screen): it happens here instead,
     //      behind the loading bar, while the render loop draws under it and the bar follows how many meshes are ready

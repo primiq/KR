@@ -16,6 +16,9 @@ float cNoise(vec3 x) {
 float cHash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 `;
 
+/** 0..1 how wet the rain has left everything out of doors (weather.ts sets it): the ground and rocks darken and shine */
+export const surfaceWet = { v: 0 };
+
 const cache = new Map<string, unknown>();
 function once<T>(key: string, make: () => T): T {
     if (!cache.has(key)) cache.set(key, make());
@@ -35,6 +38,12 @@ export function foliageMaterial(scene: Scene, name: string, amp: number, push = 
             // (no translucency: Babylon's adds the same light to every surface whatever its colour, so it greened the palm trunks
             //  and washed out the leaves; Castaway's foliage has none either)
             new FoliagePlugin(m, amp, push, storm, name === "palm" || name === "jungle", name === "jungle");
+            // a soft waxy sheen on the leaves: a pale green-white lift at grazing angles, the light catching the fronds'
+            // edges and a meadow seen against the sun (the trunks get it too, but their rough bark spreads it thin)
+            m.sheen.isEnabled = true;
+            m.sheen.intensity = 0.45;
+            m.sheen.color = new Color3(0.86, 1.0, 0.72);
+            m.sheen.roughness = 0.5;
         }
         return m;
     });
@@ -68,6 +77,7 @@ export function rockMaterial(scene: Scene, ore = false, local = false): PBRCusto
         m.roughness = ore ? 0.6 : 0.82;
         m.AddUniform("rockTex", "sampler2D", null as never);
         m.AddUniform("rockReady", "float", 0);
+        m.AddUniform("rockWet", "float", 0);
         m.Fragment_Definitions((local ? "varying vec3 vLocP; varying vec3 vLocN;\n" : "") + NOISE_GLSL + `
 float rockVein(vec3 wp) {
     // seams running through the rock, and nuggets where they swell
@@ -114,19 +124,23 @@ float rockVein(vec3 wp) {
             col = mix(col, vec3(0.62, 0.64, 0.42) * (0.8 + n2 * 0.3), lichen * 0.4);`}
             float moss = smoothstep(0.7, 0.96, nW.y) * smoothstep(-0.2, 0.5, n1 + wp.y * 0.05);
             col = mix(col, vec3(0.11, 0.2, 0.024) * (0.8 + n2 * 0.3), moss * ${ore ? "0.4" : "0.75"});
-            // dark and wet where the sea reaches
+            // dark and wet where the sea reaches, and all over after rain
             col *= 0.55 + smoothstep(0.0, 1.0, wp.y) * 0.45;
+            col *= 1.0 - 0.38 * rockWet;
             surfaceAlbedo = col;
         `);
         m.Fragment_Custom_MetallicRoughness(ore ? `
             float veinM = rockVein(vPositionW);
             metallicRoughness.r = veinM * 0.85;
             metallicRoughness.g = mix(0.78, 0.2 + 0.12 * (cNoise(vPositionW * 9.0) * 0.5 + 0.5), veinM);
+            metallicRoughness.g = mix(metallicRoughness.g, min(metallicRoughness.g, 0.3), rockWet);
         ` : `
             // quartz grains glint, the wet foot of the rock shines; the rest is matt
             float q = smoothstep(0.55, 0.72, cNoise(${local ? "vLocP" : "vPositionW"} * 31.0 + 11.0));
             float wetR = ${local ? "0.0" : "1.0 - smoothstep(0.0, 1.0, vPositionW.y)"};
             metallicRoughness.g = mix(mix(0.82, 0.32, q), 0.3, wetR);
+            // (rain: a film of water over the whole stone, glossier still in its hollows)
+            metallicRoughness.g = mix(metallicRoughness.g, mix(0.16, 0.3, smoothstep(-0.4, 0.6, cNoise(${local ? "vLocP" : "vPositionW"} * 2.3))), rockWet);
         `);
         if (ore) {
             // tiny crystals in the veins: a pin-prick of light that comes and goes as you move
@@ -144,6 +158,7 @@ float rockVein(vec3 wp) {
             const e = m.getEffect();
             if (!e) return;
             e.setFloat("rockReady", rockTex?.color.isReady() ? 1 : 0);
+            e.setFloat("rockWet", local ? 0 : surfaceWet.v);
             if (rockTex) e.setTexture("rockTex", rockTex.color);
         });
         void rockTextures(scene).then((t) => {

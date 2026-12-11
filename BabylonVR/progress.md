@@ -70,6 +70,24 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **TAA, WebGL draw savings, materials pass**: (1) `TAARenderingPipeline` ("taa") is the new default `aa` on every flat
+  screen preset (`quality.ts`, `"taa"` added to `Antialias`, the `#g-aa` select and the VR panel list); headsets have no
+  post pipeline, so none there. `reprojectHistory` + `clampHistory` need correct prepass velocity, so every vertex plugin
+  that moves `worldPos` (seabed, grassLod, impostor, foliage, forest wind) appends `VELOCITY_FIX` from
+  `render/velocity.ts` (the velocity is computed before `CUSTOM_VERTEX_UPDATE_WORLDPOS`). The first-person hands and held
+  items (`metadata.viewModel`, CPU skinned in world space) get `ScreenStillPlugin` (zero screen velocity); excluding them
+  from the prepass smeared worse. `factor` 0.2 on touch, 0.15 on PC (0.05 washed out thin grass). Enabling the pipeline
+  appends it to the camera, so `setAA` re-attaches castawayPipeline and ssao after it to keep TAA first. Fallback to FXAA
+  if unsupported. (2) Snapshot rendering is WebGPU only and the game is WebGL (Quest XR needs it), so instead thin
+  instance hosts at identity get `freezeWorldMatrix` + bounding-sphere culling (main.ts, every 120 frames); measured gain
+  is small (activeEval 2.36 to 2.25 ms on an emulated phone). Material `freeze()` was rejected: it skips plugin and
+  light uniform binds (day/night, wind). (3) `surfaceWet` (render/materials.ts) is set by `Weather.apply` from `wet`.
+  Terrain: per-surface roughness via a global `terrRough` written in the albedo block (dry sand 0.96, washed strip 0.3,
+  grass 0.82, jungle 0.88, rock 0.7), rain darkens by porosity and drops roughness, puddles (0.08) only on flat non-grass
+  ground. Rocks darken and gloss with `rockWet` (not the raft-local variant). Foliage: `sheen` 0.45 pale green, and
+  FoliagePlugin sets roughness 0.62 for leaves and 0.93 for bark (vertex colour test). Checked on PC High and an emulated
+  iPhone, dry and with `weather.wet = 1`.
+
 - **Mobile stutter and floating islet palms**: profiled a walk in an emulated iPhone (scratch scripts: per-call timers on
   game systems, GPU upload counters, a log of runtime shader compiles). Causes found: (1) `Atmosphere.capture` re-filtered
   the sky cube with `HDRFiltering` at its default 4096 samples and built its shader afresh every run (Babylon disposes it

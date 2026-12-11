@@ -1,4 +1,5 @@
 import { type Material, MaterialPluginBase, type MaterialDefines, ShaderLanguage, type UniformBuffer } from "@babylonjs/core";
+import { VELOCITY_FIX } from "./velocity";
 
 /**
  * The grass rings' level of detail, worked out per frame on the GPU from the camera's real distance to each tuft.
@@ -85,7 +86,7 @@ export class GrassLodPlugin extends MaterialPluginBase {
     worldPos.xyz = gO + (worldPos.xyz - gO) * gk;
 }
 #endif
-`,
+${VELOCITY_FIX}`,
         };
     }
 }

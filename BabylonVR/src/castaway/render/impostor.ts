@@ -15,6 +15,7 @@ import {
     type Scene, ShaderLanguage, ShaderMaterial, type SubMesh, type UniformBuffer, VertexBuffer, VertexData, type AbstractEngine,
 } from "@babylonjs/core";
 import * as THREE from "three";
+import { VELOCITY_FIX } from "./velocity";
 
 /** views across and down the grid */
 export const IMP_N = 8;
@@ -227,7 +228,7 @@ varying vec3 vImpAz;
     vImpAx = ax; vImpAz = az;
 }
 #endif
-`,
+${VELOCITY_FIX}`,
         };
         if (shaderType !== "fragment") return null;
         return {

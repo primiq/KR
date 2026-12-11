@@ -6,6 +6,16 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-21", title: "Steadier picture, rain-soaked ground and glossy leaves",
+        items: [
+            "Steadier distant detail on PCs and phones: a new smoothing (TAA) blends each frame with the last, so far grass, fronds and the far-off tree pictures no longer shimmer and crawl as you walk. It is the new default; Settings > Graphics > Smooth edges still offers FXAA and the others if you prefer them. Headsets keep their own smoothing.",
+            "Surfaces now differ in how they catch the light: dry sand is dull, the strip the waves wash is glossy, the grass and forest floor sit in between and bare rock is smoother still.",
+            "After rain the island looks wet: sand and rock darken, a film of water makes them shine, puddles gleam on flat sand and rock, and the boulders turn glossy. It all dries out slowly once the sun is back.",
+            "Leaves have a soft waxy sheen: fronds and grass catch the light at their edges, while the bark on the trunks stays dry and dull.",
+            "Slightly less work for the computer each frame: the grass, flowers and other scenery that never moves is no longer re-checked every frame.",
+        ],
+    },
+    {
         date: "2026-12-20", title: "Smoother on phones, and no floating palms",
         items: [
             "Fixed: on phones the game no longer hitches every few seconds. The sky's light was being re-measured far too often and far too thoroughly, most of all while clouds rolled in, and the headset's wrist panel was quietly redrawn every frame even on phones, where it never shows.",

@@ -5,6 +5,7 @@
 // shower on a sunny day a rainbow stands opposite the sun for a while.
 import { Color3, Constants, Effect, Mesh, MeshBuilder, type Scene, ShaderMaterial, StandardMaterial, Vector2, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
 import { Wind } from "../render/foliage";
+import { surfaceWet } from "../render/materials";
 import type { Atmosphere } from "./atmosphere";
 
 export type WeatherKind = 0 | 1 | 2; // clear, rain, storm
@@ -293,6 +294,7 @@ export class Weather {
         this.ocean.roughness = this.rough;
         this.atmo.overcast = this.overcast;
         this.atmo.wet = this.wet;
+        surfaceWet.v = this.wet;
     }
 
     /** a bolt somewhere out there: a jagged line from the clouds down to the sea or the island, drawn for a moment */
