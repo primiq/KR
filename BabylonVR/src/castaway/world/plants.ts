@@ -146,19 +146,27 @@ export function buildBush(seed: number, mode: 'plain' | 'berry' | 'bare' = 'plai
   const rnd = mulberry32(seed);
   const b = new GeoBuilder();
   const W = 0.7 + rnd() * 0.25, Hc = 0.55 + rnd() * 0.15, cy = 0.62 + rnd() * 0.1;   // crown half-width, half-height, centre height
-  const greens: [THREE.Color, THREE.Color][] = [[hex('#2a5a1c'), hex('#79b040')], [hex('#30621a'), hex('#8cba3a')], [hex('#245226'), hex('#68a444')], [hex('#386a1e'), hex('#9cc04a')]];
+  // (inner and outer leaf colour per card; one bush in three leans yellow-green, one in four blue-green, so a hillside of
+  //  them is not all one colour)
+  const tint = rnd();
+  const greens: [THREE.Color, THREE.Color][] = (tint < 0.33
+    ? [[hex('#3e6e1a'), hex('#a8cc4c')], [hex('#46741c'), hex('#b8d456')], [hex('#386a20'), hex('#98c248')], [hex('#4c7a1e'), hex('#c4d860')]]
+    : tint < 0.58
+      ? [[hex('#2a6430'), hex('#78c070')], [hex('#2e6a2c'), hex('#86c868')], [hex('#245e34'), hex('#6cb878')], [hex('#336e2a'), hex('#94cc64')]]
+      : [[hex('#346c22'), hex('#8cc44c')], [hex('#3a7220'), hex('#9ccc48')], [hex('#2e6628'), hex('#80bc54')], [hex('#42762a'), hex('#acd058')]]);
   const bark0 = hex('#4a3420'), bark1 = hex('#6a4a2c');
   for (let i = 0; i < 4; i++) {
     const a = rnd() * Math.PI * 2, lean = 0.25 + rnd() * 0.2;
     if (!far) addTrunk(b, { H: cy + 0.1, r0: 0.035, r1: 0.015, lean, leanAng: a, rings: 2, radial: 3, c0: bark0, c1: bark1, bulge: 0, swayAmp: 0.2, band: 0.3 });
   }
   // the dark heart of the bush, so you never see through the gaps between the cards
-  addBlob(b, new THREE.Vector3(0, cy, 0), Math.min(W, Hc) * 0.78, hex('#14300e'), hex('#25501a'), { lump: 0.2, upBias: 0.2, sway: 0.35, flutter: 0.2, squash: Hc / W, seed, coarse: true });
+  addBlob(b, new THREE.Vector3(0, cy, 0), Math.min(W, Hc) * 0.78, hex('#1e4214'), hex('#3a6a22'), { lump: 0.2, upBias: 0.2, sway: 0.35, flutter: 0.2, squash: Hc / W, seed, coarse: true });
   const centre = new THREE.Vector3(0, cy, 0);
   // a leaf card: two crossed quads at c, facing out from the crown (normals point out from it, so the crown shades as a whole)
   const card = (c: THREE.Vector3, size: number, g: [THREE.Color, THREE.Color], sway: number) => {
     const out = c.clone().sub(centre); out.y *= W / Hc; out.normalize();
-    const n = out.clone().lerp(new THREE.Vector3(0, 1, 0), 0.25).normalize();
+    // (leant towards the sky: the crown reads as one soft rounded mass, lit on top, and the lower cards are not lost in black)
+    const n = out.clone().lerp(new THREE.Vector3(0, 1, 0), 0.42).normalize();
     const tilt = new THREE.Vector3(0, 1, 0).addScaledVector(out, 0.6).normalize();
     for (let k = 0; k < 2; k++) {
       const ang = rnd() * Math.PI + k * Math.PI / 2;

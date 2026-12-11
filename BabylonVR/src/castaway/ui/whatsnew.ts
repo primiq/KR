@@ -6,17 +6,26 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-23", title: "Leafy green bushes, and sunlight through the leaves",
+        items: [
+            "Bushes are green and leafy again instead of dark round blobs: half their leaves were lit from the wrong side and came out almost black.",
+            "Bushes come in more shades too: some yellow-green, some blue-green, so a hillside of them is not all one colour.",
+            "Look towards the sun and the leaves glow: palm fronds, tree crowns, bushes and grass light up green-gold as the sunlight shines through them, most of all in the low evening and morning sun. Trunks stay solid.",
+            "Fixed: meadows no longer turn a frosty white when you face a low sun. (The leaf sheen from the last update did that, so it is gone, and that also makes PCs a little faster.)",
+        ],
+    },
+    {
         date: "2026-12-22", title: "No more flicker",
         items: [
             "Fixed: grass, trees and everything else no longer flicker lighter, darker and reddish as you move, and the game runs at its old speed again. The new edge smoothing that caused it is switched off for now; the smoothing you had before is back.",
         ],
     },
     {
-        date: "2026-12-21", title: "Rain-soaked ground and glossy leaves",
+        date: "2026-12-21", title: "Rain-soaked ground",
         items: [
             "Surfaces now differ in how they catch the light: dry sand is dull, the strip the waves wash is glossy, the grass and forest floor sit in between and bare rock is smoother still.",
             "After rain the island looks wet: sand and rock darken, a film of water makes them shine, puddles gleam on flat sand and rock, and the boulders turn glossy. It all dries out slowly once the sun is back.",
-            "Leaves have a soft waxy sheen: fronds and grass catch the light at their edges, while the bark on the trunks stays dry and dull.",
+            "Leaves are a little glossier than before, while the bark on the trunks stays dry and dull.",
             "Slightly less work for the computer each frame: the grass, flowers and other scenery that never moves is no longer re-checked every frame.",
         ],
     },

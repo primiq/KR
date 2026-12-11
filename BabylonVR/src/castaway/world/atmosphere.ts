@@ -1,3 +1,4 @@
+import { Wind } from "../render/foliage";
 import { type BaseTexture, Color3, HemisphericLight, Scene, CubeMapToSphericalPolynomialTools, DirectionalLight, HDRFiltering, Mesh, MeshBuilder, StandardMaterial, VertexData, type RenderTargetTexture, type ShaderMaterial, Vector3 } from "@babylonjs/core";
 import type { SkyMaterial } from "@babylonjs/materials";
 import { lerp, smoothstep } from "../core/noise";
@@ -228,6 +229,7 @@ export class Atmosphere {
         if (this.ug) {
             this.sun.intensity = 0;
             if (this.sun.isEnabled()) this.sun.setEnabled(false);
+            Wind.sunCol.set(0, 0, 0, 0);
             this.moon.intensity = 0;
             this.scene.environmentIntensity = 0;
             this.caveFill.intensity = 0.3;
@@ -289,6 +291,12 @@ export class Atmosphere {
                 this.sun.intensity = this.moon.intensity;
             }
             this.caveFill.intensity += this.flash * 1.6;
+        }
+        // light through the leaves (FoliagePlugin): only the sun's, at a little over half its strength
+        {
+            const d = this.sun.direction, c = this.sun.diffuse, k = (sy > -0.02 ? 0.6 : 0) * this.sun.intensity;
+            Wind.sunDir.set(-d.x, -d.y, -d.z, 0);
+            Wind.sunCol.set(c.r * k, c.g * k, c.b * k, 0);
         }
         // ---- the horizon: one colour the far sea, the bottom of the sky and the haze over distant land all fade into (towards
         //      the sun and away from it), so there is no seam where the sea ends; a storm greys it over

@@ -70,6 +70,17 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Bushes and leaf light**: bushes rendered near black. Isolated in a test page (scratch `bdiag.cjs`, a bush's pixels
+  with each factor switched off): `twoSidedLighting` flipped the outward crown normals of back-facing leaf cards into
+  the bush (18,34,17 to 124,146,73 when off); SSAO on PC High darkens them further (left as is). `bushMat.twoSidedLighting
+  = false` (vegetation.ts). `buildBush` (plants.ts): brighter greens in three tints per bush (yellow, blue, plain green;
+  one extra `rnd()` draw, so shapes changed), a lighter core, card normals leant 0.42 to the sky. Sheen removed from
+  `foliageMaterial`: on grass against a low sun it turned meadows frosty white (A/B in scratch `sun.cjs`), and it cost
+  about 6 ms per frame on PC High in the emulator. New: light through leaves in FoliagePlugin
+  (`CUSTOM_FRAGMENT_BEFORE_FOG`, albedo x sun colour x pow(dot(view, sun), 4) x an edge-on term, not on bark), fed by
+  `Wind.sunDir` / `Wind.sunCol` from `Atmosphere` (0.6 x sun intensity, zero at night and underground); no
+  measurable cost.
+
 - **TAA switched off**: the player saw grass and trees flicker lighter/darker/red while moving, and the game was slow.
   Reproduced headless (scratch `flick.cjs`: frames stepped by hand while moving): with TAA the mean brightness jumped
   about 2 levels frame to frame with colour-tinted differences on grass and trees and a darker, softer image; without it

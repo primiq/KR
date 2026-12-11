@@ -10,6 +10,9 @@ export const Wind = {
     push: [0, 1, 2, 3].map(() => new Vector4(0, -1e4, 0, 0.01)),
     /** the last tree hit: (x, z, time, strength) */
     shake: new Vector4(0, 0, -100, 0),
+    /** the sun for light shining through leaves: (direction towards the sun, 0) and (colour x strength, 0); atmosphere sets it */
+    sunDir: new Vector4(0, 1, 0, 0),
+    sunCol: new Vector4(0, 0, 0, 0),
 };
 let driven: Scene | null = null;
 export function driveWind(scene: Scene) {
@@ -67,7 +70,10 @@ export class FoliagePlugin extends MaterialPluginBase {
                 { name: "folPush1", size: 4, type: "vec4" },
                 { name: "folPush2", size: 4, type: "vec4" },
                 { name: "folPush3", size: 4, type: "vec4" },
+                { name: "folSun", size: 4, type: "vec4" },
+                { name: "folSunC", size: 4, type: "vec4" },
             ],
+            fragment: "#ifdef FOLIAGE\nuniform vec4 folSun;\nuniform vec4 folSunC;\n#endif\n",
             vertex: "#ifdef FOLIAGE\nuniform vec4 folA;\nuniform vec4 folShake;\nuniform vec4 folPush0;\nuniform vec4 folPush1;\nuniform vec4 folPush2;\nuniform vec4 folPush3;\n#endif\n",
         };
     }
@@ -81,6 +87,9 @@ export class FoliagePlugin extends MaterialPluginBase {
         ub.updateFloat4("folPush1", p[1].x, p[1].y, p[1].z, p[1].w);
         ub.updateFloat4("folPush2", p[2].x, p[2].y, p[2].z, p[2].w);
         ub.updateFloat4("folPush3", p[3].x, p[3].y, p[3].z, p[3].w);
+        const sd = Wind.sunDir, sc = Wind.sunCol;
+        ub.updateFloat4("folSun", sd.x, sd.y, sd.z, 0);
+        ub.updateFloat4("folSunC", sc.x, sc.y, sc.z, 0);
     }
 
     override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
@@ -122,6 +131,22 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
         bc = mix(bc, bc * vec3(0.55, 0.6, 0.45), foot * 0.85);
         surfaceAlbedo = mix(surfaceAlbedo, bc, barkK);
     }
+}
+#endif
+`,
+                // sunlight shining through the leaves: looking towards the sun, a frond, a canopy, a bush or the grass glows
+                // green-gold, most at its thin edges and where it faces away from the sun (the bark stays solid)
+                CUSTOM_FRAGMENT_BEFORE_FOG: `
+#ifdef FOLIAGE
+{
+    float leafK = 1.0;
+#if defined(FOLIAGE_BARK) && defined(VERTEXCOLOR)
+    leafK = 1.0 - smoothstep(0.0, 0.05, vColor.r - vColor.g);
+#endif
+    vec3 folV = normalize(vEyePosition.xyz - vPositionW);
+    float folBack = pow(max(dot(-folV, folSun.xyz), 0.0), 4.0);
+    float folWrap = 0.35 + 0.65 * (1.0 - abs(dot(normalize(vNormalW), folSun.xyz)));
+    finalColor.rgb += surfaceAlbedo * folSunC.rgb * (folBack * folWrap * leafK);
 }
 #endif
 `,

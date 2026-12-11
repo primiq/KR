@@ -38,12 +38,8 @@ export function foliageMaterial(scene: Scene, name: string, amp: number, push = 
             // (no translucency: Babylon's adds the same light to every surface whatever its colour, so it greened the palm trunks
             //  and washed out the leaves; Castaway's foliage has none either)
             new FoliagePlugin(m, amp, push, storm, name === "palm" || name === "jungle", name === "jungle");
-            // a soft waxy sheen on the leaves: a pale green-white lift at grazing angles, the light catching the fronds'
-            // edges and a meadow seen against the sun (the trunks get it too, but their rough bark spreads it thin)
-            m.sheen.isEnabled = true;
-            m.sheen.intensity = 0.45;
-            m.sheen.color = new Color3(0.86, 1.0, 0.72);
-            m.sheen.roughness = 0.5;
+            // (no sheen: on thin grass blades seen against a low sun it turned whole meadows frosty white. The light through
+            //  the leaves, FoliagePlugin, gives the glow instead)
         }
         return m;
     });

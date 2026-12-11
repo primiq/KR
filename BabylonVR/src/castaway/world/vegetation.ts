@@ -537,6 +537,9 @@ export class Vegetation {
         bushMat.useAlphaFromAlbedoTexture = true;
         bushMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
         bushMat.alphaCutOff = 0.4;
+        // (each card's normal points out of the crown, so it lights as part of one round bush: seen from behind, two-sided
+        //  lighting flipped it to point into the bush and half the cards went black)
+        bushMat.twoSidedLighting = false;
         const stumpMat = foliageMaterial(scene, "stump", 0);
 
         /** Instances a list of placements across geometry variants; returns one ref per placement. */
