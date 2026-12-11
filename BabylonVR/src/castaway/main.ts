@@ -953,7 +953,10 @@ async function main() {
     // shimmering as you walk, which no single-frame smoothing can do. It runs first, on the scene's own colours, before
     // bloom and the tone mapping; so it is made before the main chain, and the chain is attached again after it whenever
     // it is switched back on (a pipeline switched on goes to the end of the camera's list).
-    const taa = headset || SAFE ? null : new TAARenderingPipeline("taa", scene, [camera]);
+    // TAA is switched off: on real GPUs it made grass and trees flicker in colour while moving and cost a whole extra
+    // geometry pass (the prepass for motion vectors). Kept wired up behind TAA_ON for a later attempt.
+    const TAA_ON = false as boolean;
+    const taa = headset || SAFE || !TAA_ON ? null : new TAARenderingPipeline("taa", scene, [camera]);
     if (taa && !taa.isSupported) { taa.dispose(); }
     const taaOk = !!taa && taa.isSupported;
     if (taa && taaOk) {

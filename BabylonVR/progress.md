@@ -70,6 +70,14 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **TAA switched off**: the player saw grass and trees flicker lighter/darker/red while moving, and the game was slow.
+  Reproduced headless (scratch `flick.cjs`: frames stepped by hand while moving): with TAA the mean brightness jumped
+  about 2 levels frame to frame with colour-tinted differences on grass and trees and a darker, softer image; without it
+  the change was smooth. TAA also forced the prepass (an extra geometry pass) on phones. `TAA_ON = false` in main.ts
+  (pipeline never created, prepass off on phones again), presets back to max / fxaa / fxaa, a saved "taa" choice falls
+  back to the preset, the option is gone from the menu and VR panel. `VELOCITY_FIX` and `ScreenStillPlugin` stay (they
+  only act when a prepass with velocity is on, which SSAO2 does not request). Leaf sheen measured: no clear cost.
+
 - **TAA, WebGL draw savings, materials pass**: (1) `TAARenderingPipeline` ("taa") is the new default `aa` on every flat
   screen preset (`quality.ts`, `"taa"` added to `Antialias`, the `#g-aa` select and the VR panel list); headsets have no
   post pipeline, so none there. `reprojectHistory` + `clampHistory` need correct prepass velocity, so every vertex plugin

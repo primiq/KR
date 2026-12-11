@@ -681,7 +681,7 @@ export class VRPanel {
         btn(r3, 690, () => `Resolution: ${Math.round((1 / eff().scale) * 100)}%`, () => { const cur = Math.round((1 / eff().scale) * 100) / 100; g().custom.res = RES[(RES.findIndex((v) => Math.abs(v - cur) < 0.02) + 1) % RES.length]; });
         btn(r3, 690, () => `Grass: ${GN[eff().grassTier]}`, () => { g().custom.grass = GRASS[(GRASS.indexOf(eff().grassTier) + 1) % 3]; });
         const r35 = row();
-        const AAS: Antialias[] = ["off", "fxaa", "msaa", "max", "taa"];
+        const AAS: Antialias[] = ["off", "fxaa", "msaa", "max"];
         btn(r35, 1380, () => `Smooth edges (anti-aliasing): ${AA_NAMES[eff().aa]}`, () => { g().custom.aa = AAS[(AAS.indexOf(eff().aa) + 1) % AAS.length]; });
         const r4 = row();
         btn(r4, 500, () => "Back to the preset", () => { g().custom = {}; });

@@ -6,9 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
-        date: "2026-12-21", title: "Steadier picture, rain-soaked ground and glossy leaves",
+        date: "2026-12-22", title: "No more flicker",
         items: [
-            "Steadier distant detail on PCs and phones: a new smoothing (TAA) blends each frame with the last, so far grass, fronds and the far-off tree pictures no longer shimmer and crawl as you walk. It is the new default; Settings > Graphics > Smooth edges still offers FXAA and the others if you prefer them. Headsets keep their own smoothing.",
+            "Fixed: grass, trees and everything else no longer flicker lighter, darker and reddish as you move, and the game runs at its old speed again. The new edge smoothing that caused it is switched off for now; the smoothing you had before is back.",
+        ],
+    },
+    {
+        date: "2026-12-21", title: "Rain-soaked ground and glossy leaves",
+        items: [
             "Surfaces now differ in how they catch the light: dry sand is dull, the strip the waves wash is glossy, the grass and forest floor sit in between and bare rock is smoother still.",
             "After rain the island looks wet: sand and rock darken, a film of water makes them shine, puddles gleam on flat sand and rock, and the boulders turn glossy. It all dries out slowly once the sun is back.",
             "Leaves have a soft waxy sheen: fronds and grass catch the light at their edges, while the bark on the trunks stays dry and dull.",
