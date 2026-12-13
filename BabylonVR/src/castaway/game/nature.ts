@@ -316,72 +316,104 @@ export class Birds {
 }
 
 // ------------------------------------------------------------------------------------------------ flamingos
-// Flocks of flamingos wade in the shallows by day: they stalk slowly through ankle-deep water, stop to feed (head down in the water),
-// rest on one leg, and when you come too close the whole flock runs a few steps and takes off on slow wingbeats, legs trailing,
-// to settle in other shallows further along the shore. Local to each player, like the small birds.
-type FlState = 'wade' | 'feed' | 'rest' | 'preen' | 'stretch' | 'fly';
+// Flocks of flamingos wade in the shallows by day, as flocks: they drift slowly along together, most of them feeding with the head
+// upside down in the water and sweeping, a few resting on one leg with the head laid back on the body, preening, now and then one
+// stretching its wings. Come near and the whole flock grows wary: necks up straight, heads turning, honking, walking away from you.
+// Come closer (or run at them) and they take off one after another: a run across the water on beating wings, then off with the
+// neck stretched out ahead and the legs trailing, to come down legs first further along the shore, braking with spread wings and a
+// few running steps. Local to each player, like the small birds.
+type FlState = 'wade' | 'feed' | 'rest' | 'preen' | 'stretch' | 'alert' | 'fly';
 interface Flamingo {
   x: number; y: number; z: number; yaw: number; st: FlState;
-  t: number; tx: number; tz: number; flock: number; fx: number; fy: number; fz: number; ty: number; dur: number; flap: number; s: number;
-  /** the pose, eased towards each state's: neck (lower, upper, turn), legs (hip, knee: left, right), wings open 0..1, step phase */
-  n1: number; n2: number; ny: number; hip: [number, number]; knee: [number, number]; wing: number; phase: number; side: number; moving: number;
+  /** time left in this state (flying: time since it set off, negative while it waits its turn) */
+  t: number; tx: number; tz: number; flock: number;
+  /** flight: from, lift-off point, to, the flight's length (s), and its own place in the flock (offset) */
+  fx: number; fy: number; fz: number; lx: number; lz: number; ty: number; dur: number; ox: number; oz: number;
+  flap: number; s: number;
+  /** the pose, eased towards each state's: body pitch, neck (lower, middle, upper, turn), head (pitch, turn), legs (hip, ankle:
+   *  left, right), wings open 0..1, step phase, which leg it rests on, how much it is walking 0..1 */
+  pitch: number; nA: number; nB: number; nC: number; ny: number; hd: number; hy: number;
+  hip: [number, number]; knee: [number, number]; wing: number; phase: number; side: number; moving: number;
 }
+interface FlFlock { id: number; cx: number; cz: number; gx: number; gz: number; head: number; moveT: number; alert: number; ax: number; az: number; calmT: number }
 const FL_CAP = 30;
+/** neck segment lengths (lower, middle, upper), the leg's two halves, the body's centre above the feet */
+const NA = 0.28, NB = 0.28, NC = 0.22, LEG = 0.46, BODY_Y = 0.99;
+/** the take-off run (s) and the landing run (s) */
+const RUN = 1.1, LAND = 0.7;
 
 /** a flamingo in parts, each drawn as one instanced mesh for the whole flock (pivots at their joints) */
 function flamingoParts() {
-  const pink = '#f48aa8', deep = '#e0607e', pale = '#fbc2cf', leg = '#e8728c';
-  // the body, its pivot in the middle (head towards -z); a paler breast and a dark-tipped tail
+  const pink = '#f7a8ba', deep = '#ee6f90', pale = '#fbcbd5', black = '#1c1317', leg = '#ea7f99', foot = '#de6684';
+  // the body (head towards -z), pivot in its middle: a long egg, a paler breast, the folded wings along the back (deeper pink
+  // coverts, the black flight feathers showing at the rear) and a short tapered tail
   const torso = new Mesher();
-  torso.sph(0.2, pink, 0, 0, 0, 0.75, 0.62, 1.15, 12);
-  torso.sph(0.13, pale, 0, -0.02, -0.12, 0.85, 0.7, 0.8, 9);
-  torso.sph(0.12, deep, 0, 0.03, 0.2, 0.7, 0.5, 0.9, 8);
-  torso.sph(0.06, '#2a1d22', 0, 0.02, 0.29, 0.8, 0.4, 0.8, 6);
-  // the lower neck, from the chest up; the upper neck with the head on it, from the bend
-  const neck1 = new Mesher();
-  neck1.cyl(0.028, 0.038, 0.3, pink, 0, 0.15, 0, 1, 1, 7);
-  neck1.sph(0.03, pink, 0, 0.3, 0, 1, 1, 1, 6);
-  const neck2 = new Mesher();
-  neck2.cyl(0.025, 0.029, 0.26, pink, 0, 0.13, 0, 1, 1, 7);
-  neck2.sph(0.055, pale, 0, 0.27, -0.03, 0.9, 0.9, 1.2, 8);                          // head
-  neck2.cyl(0.018, 0.026, 0.12, '#f3e6dc', 0, 0.23, -0.1, 1, 1, 6, 1.9);            // the bent beak
-  neck2.cyl(0.012, 0.018, 0.05, '#1a1a1a', 0, 0.19, -0.16, 1, 1, 5, 2.6);           // its black tip
-  for (const sd of [-1, 1]) neck2.sph(0.011, '#1a1a1a', sd * 0.04, 0.29, -0.06, 1, 1, 1, 5);
-  // a leg: the thigh from the hip to the backward "knee" (the ankle), and the shin and foot below it
+  torso.sph(0.19, pink, 0, 0, 0, 0.78, 0.66, 1.3, 14);
+  torso.sph(0.14, pale, 0, -0.035, -0.1, 0.82, 0.68, 0.95, 10);
+  for (const sd of [-1, 1]) {
+    torso.sph(0.15, deep, sd * 0.062, 0.045, 0.04, 0.58, 0.5, 1.4, 10);
+    torso.sph(0.075, black, sd * 0.05, 0.06, 0.25, 0.5, 0.32, 1.55, 8);
+  }
+  torso.cyl(0.018, 0.085, 0.17, pink, 0, 0.03, 0.3, 1, 0.7, 8, Math.PI / 2);
+  // three neck segments, each from its lower joint up (a ball at the top hides the joint)
+  const seg = (L: number, r0: number, r1: number) => { const m = new Mesher(); m.cyl(r1, r0, L, pink, 0, L / 2, 0, 1, 1, 8); m.sph(r1 * 1.05, pink, 0, L, 0, 1, 1, 1, 7); return m.build(false); };
+  const neckA = seg(NA, 0.036, 0.029), neckB = seg(NB, 0.029, 0.025), neckC = seg(NC, 0.025, 0.023);
+  // the head (pivot where it meets the neck, looking along -z): pale, yellow eyes, and the bill: a pale base running forward, then
+  // bent sharply down, its outer half black
+  const head = new Mesher();
+  head.sph(0.046, pale, 0, 0.025, -0.02, 0.85, 0.9, 1.25, 10);
+  head.cyl(0.017, 0.024, 0.075, '#f2e4d8', 0, 0.019, -0.1, 1, 0.85, 7, -1.75);
+  head.cyl(0.007, 0.016, 0.08, black, 0, -0.012, -0.155, 1, 0.8, 7, -2.6);
+  for (const sd of [-1, 1]) head.sph(0.0095, '#f2c23a', sd * 0.034, 0.035, -0.04, 1, 1, 1, 6);
+  // a leg: from the hip to the backward-bending joint (the ankle), then the shin and the webbed foot
   const legU = new Mesher();
-  legU.cyl(0.014, 0.016, 0.44, leg, 0, -0.22, 0, 1, 1, 6);
-  legU.sph(0.022, deep, 0, -0.44, 0, 1, 1, 1, 6);
+  legU.sph(0.034, pink, 0, -0.02, 0, 1, 1.3, 1, 7);
+  legU.cyl(0.013, 0.015, LEG, leg, 0, -LEG / 2, 0, 1, 1, 6);
+  legU.sph(0.021, foot, 0, -LEG, 0, 1, 1, 1, 6);
   const legL = new Mesher();
-  legL.cyl(0.011, 0.013, 0.42, leg, 0, -0.21, 0, 1, 1, 6);
-  legL.box(0.075, 0.014, 0.11, deep, 0, -0.42, -0.04);
-  // a wing: feathered outline, pink coverts and black flight feathers at the tip and trailing edge (span along +x)
+  legL.cyl(0.011, 0.012, LEG, leg, 0, -LEG / 2, 0, 1, 1, 6);
+  legL.sph(0.05, foot, 0, -LEG - 0.005, -0.035, 0.75, 0.14, 1.25, 8);
+  // a spread wing (span along +x, about 0.7 m): pink coverts, then the black flight feathers at the tip and along the trailing edge
   const wingM = new Mesher();
-  const shape = (pts: number[][]) => { const sh = new THREE.Shape(); sh.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) sh.lineTo(q[0], q[1]); return new THREE.ShapeGeometry(sh).rotateX(Math.PI / 2); };
-  wingM.add(shape([[0, -0.07], [0.16, -0.1], [0.36, -0.07], [0.48, -0.02], [0.44, 0.04], [0.32, 0.07], [0.2, 0.11], [0.06, 0.12], [0, 0.1]]), pink);
-  wingM.add(shape([[0.34, -0.065], [0.5, -0.04], [0.62, 0.0], [0.6, 0.03], [0.5, 0.05], [0.44, 0.06], [0.4, 0.04]]).translate(0, 0.002, 0), '#1e1418');
-  wingM.add(shape([[0.06, 0.1], [0.2, 0.1], [0.34, 0.06], [0.44, 0.05], [0.4, 0.1], [0.24, 0.15], [0.08, 0.15]]).translate(0, -0.002, 0), '#2a1d22');
-  const built = { torso: torso.build(false), neck1: neck1.build(false), neck2: neck2.build(false), legU: legU.build(false), legL: legL.build(false), wing: wingM.build(false) };
+  const shape = (pts: number[][]) => { const sh = new THREE.Shape(); sh.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) sh.lineTo(q[0], q[1]); return new THREE.ShapeGeometry(sh).rotateX(Math.PI / 2).scale(1.15, 1, 1.15); };
+  wingM.add(shape([[0, -0.07], [0.16, -0.1], [0.36, -0.07], [0.48, -0.02], [0.44, 0.04], [0.32, 0.07], [0.2, 0.11], [0.06, 0.12], [0, 0.1]]), '#f38aa4');
+  wingM.add(shape([[0, -0.04], [0.14, -0.06], [0.3, -0.04], [0.3, 0.02], [0.14, 0.05], [0, 0.04]]).translate(0, -0.001, 0), pale);
+  wingM.add(shape([[0.34, -0.065], [0.5, -0.04], [0.62, 0.0], [0.6, 0.03], [0.5, 0.05], [0.44, 0.06], [0.4, 0.04]]).translate(0, 0.002, 0), black);
+  wingM.add(shape([[0.06, 0.1], [0.2, 0.1], [0.34, 0.06], [0.44, 0.05], [0.4, 0.1], [0.24, 0.15], [0.08, 0.15]]).translate(0, -0.002, 0), black);
+  const built = { torso: torso.build(false), neckA, neckB, neckC, head: head.build(false), legU: legU.build(false), legL: legL.build(false), wing: wingM.build(false) };
   (built.wing.material as THREE.Material).side = THREE.DoubleSide;
   return built;
 }
 
-const _fq = new THREE.Quaternion(), _fq2 = new THREE.Quaternion(), _fe = new THREE.Euler(), _fm = new THREE.Matrix4(), _fm2 = new THREE.Matrix4(), _fv = new THREE.Vector3(), _fs = new THREE.Vector3(1, 1, 1);
-const _fz = new THREE.Vector3(0, 0, 1);
+const _fq = new THREE.Quaternion(), _fq2 = new THREE.Quaternion(), _fv = new THREE.Vector3(), _fs = new THREE.Vector3(1, 1, 1);
+const _fx = new THREE.Vector3(1, 0, 0), _fy = new THREE.Vector3(0, 1, 0), _fz = new THREE.Vector3(0, 0, 1);
 const _foldQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.35, -1.4, 0, 'YXZ'));
+const _M = new THREE.Matrix4(), _T = new THREE.Matrix4(), _A = new THREE.Matrix4(), _B = new THREE.Matrix4(), _C = new THREE.Matrix4(), _H = new THREE.Matrix4(),
+  _U = new THREE.Matrix4(), _W = new THREE.Matrix4(), _L = new THREE.Matrix4(), _O = new THREE.Matrix4(), _MX = new THREE.Matrix4().makeScale(-1, 1, 1);
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+const smooth = (k: number) => k * k * (3 - 2 * k);
+/** a local joint: move to (x, y, z), then turn about x by `rx` (and about y by `ry` first) */
+function joint(out: THREE.Matrix4, x: number, y: number, z: number, rx: number, ry = 0) {
+  _fq.setFromAxisAngle(_fy, ry).multiply(_fq2.setFromAxisAngle(_fx, rx));
+  return out.compose(_fv.set(x, y, z), _fq, _fs.set(1, 1, 1));
+}
 
 export class Flamingos {
   readonly group = new THREE.Group();
   private list: Flamingo[] = [];
-  private parts: Record<'torso' | 'neck1' | 'neck2' | 'legU' | 'legL' | 'wing', THREE.InstancedMesh>;
+  private flocks = new Map<number, FlFlock>();
+  private parts: Record<'torso' | 'neckA' | 'neckB' | 'neckC' | 'head' | 'legU' | 'legL' | 'wing', THREE.InstancedMesh>;
   private spawnT = 3;
-  private flocks = 0;
+  private nFlock = 0;
   sound: ((kind: 'honk' | 'flap', vol: number) => void) | null = null;
 
   constructor() {
     const b = flamingoParts();
     const inst = (m: THREE.Mesh, n: number) => { const im = new THREE.InstancedMesh(m.geometry, m.material as THREE.Material, n); im.count = 0; im.frustumCulled = false; this.group.add(im); return im; };
-    this.parts = { torso: inst(b.torso, FL_CAP), neck1: inst(b.neck1, FL_CAP), neck2: inst(b.neck2, FL_CAP), legU: inst(b.legU, FL_CAP * 2), legL: inst(b.legL, FL_CAP * 2), wing: inst(b.wing, FL_CAP * 2) };
+    this.parts = {
+      torso: inst(b.torso, FL_CAP), neckA: inst(b.neckA, FL_CAP), neckB: inst(b.neckB, FL_CAP), neckC: inst(b.neckC, FL_CAP), head: inst(b.head, FL_CAP),
+      legU: inst(b.legU, FL_CAP * 2), legL: inst(b.legL, FL_CAP * 2), wing: inst(b.wing, FL_CAP * 2),
+    };
   }
 
   /** ankle-deep water, flat enough to wade in */
@@ -396,180 +428,322 @@ export class Flamingos {
     return null;
   }
 
+  private newBird(x: number, y: number, z: number, flock: number, yaw: number): Flamingo {
+    return {
+      x, y, z, yaw, st: 'feed', t: Math.random() * 6, tx: x, tz: z, flock, fx: x, fy: y, fz: z, lx: x, lz: z, ty: y, dur: 1,
+      ox: (Math.random() - 0.5) * 6, oz: (Math.random() - 0.5) * 6, flap: Math.random() * 6, s: 0.92 + Math.random() * 0.16,
+      pitch: 0, nA: -0.35, nB: 0.8, nC: -0.7, ny: 0, hd: 0.26, hy: 0, hip: [0, 0], knee: [0, 0], wing: 0, phase: Math.random() * 6,
+      side: Math.random() < 0.5 ? -1 : 1, moving: 0,
+    };
+  }
+
   private spawnFlock(px: number, pz: number) {
     const c = this.findShallows(px, pz, 25, 80); if (!c) return;
-    const f = ++this.flocks, n = 5 + Math.floor(Math.random() * 7);
+    const id = ++this.nFlock, n = 6 + Math.floor(Math.random() * 8), head = Math.random() * Math.PI * 2;
+    this.flocks.set(id, { id, cx: c.x, cz: c.z, gx: c.x, gz: c.z, head, moveT: 2, alert: 0, ax: 0, az: 0, calmT: 0 });
     for (let i = 0; i < n && this.list.length < FL_CAP; i++) {
       for (let k = 0; k < 8; k++) {
         const x = c.x + (Math.random() - 0.5) * 7, z = c.z + (Math.random() - 0.5) * 7, h = this.shallow(x, z);
         if (h === null) continue;
-        this.list.push({ x, y: h, z, yaw: Math.random() * 6.28, st: 'wade', t: Math.random() * 4, tx: x, tz: z, flock: f, fx: x, fy: h, fz: z, ty: h, dur: 1, flap: Math.random() * 6, s: 0.92 + Math.random() * 0.16,
-          n1: 0.12, n2: -0.25, ny: 0, hip: [0, 0], knee: [0, 0], wing: 0, phase: Math.random() * 6, side: Math.random() < 0.5 ? -1 : 1, moving: 0 });
+        const b = this.newBird(x, h, z, id, head + (Math.random() - 0.5) * 1.2);
+        b.ox = x - c.x; b.oz = z - c.z;
+        this.list.push(b);
         break;
       }
     }
   }
 
-  private flyOff(b: Flamingo, ax: number, az: number) {
-    const dest = this.findShallows(b.x, b.z, 45, 90, Math.atan2(b.z - az, b.x - ax));
-    const flock = this.list.filter((q) => q.flock === b.flock && q.st !== 'fly');
-    for (const q of flock) {
-      if (!dest) { q.t = -99; continue; }        // nowhere to go: they leave (removed below)
-      const tx = dest.x + (Math.random() - 0.5) * 7, tz = dest.z + (Math.random() - 0.5) * 7, h = this.shallow(tx, tz) ?? heightAt(tx, tz);
+  /** the flock takes off, one bird after another, and flies off away from (ax, az) to shallows further along */
+  private flyOff(fl: FlFlock, ax: number, az: number) {
+    const birds = this.list.filter((q) => q.flock === fl.id && q.st !== 'fly');
+    const dest = this.findShallows(fl.cx, fl.cz, 45, 95, Math.atan2(fl.cz - az, fl.cx - ax));
+    if (dest) { fl.cx = fl.gx = dest.x; fl.cz = fl.gz = dest.z; }
+    fl.alert = 0;
+    birds.forEach((q, i) => {
+      if (!dest) { q.t = -99; return; }        // nowhere to go: they leave (removed below)
+      const tx = dest.x + q.ox, tz = dest.z + q.oz, h = this.shallow(tx, tz) ?? heightAt(tx, tz);
+      // the run: straight away from the danger, a little spread
+      const away = Math.atan2(q.z - az, q.x - ax) + (Math.random() - 0.5) * 0.5;
       q.st = 'fly'; q.fx = q.x; q.fy = q.y; q.fz = q.z; q.tx = tx; q.tz = tz; q.ty = Math.max(h, -0.55);
-      q.t = -Math.random() * 0.6; q.dur = Math.hypot(tx - q.x, tz - q.z) / 7 + 1;
-    }
+      q.lx = q.x + Math.cos(away) * 3.6; q.lz = q.z + Math.sin(away) * 3.6;
+      q.yaw = Math.atan2(-Math.cos(away), -Math.sin(away));
+      q.t = -(i / birds.length) * 1.4 - Math.random() * 0.3;
+      q.dur = Math.hypot(tx - q.lx, tz - q.lz) / 7.5 + 1.5;
+      q.flap = Math.random();
+    });
   }
 
-  /** a few steps somewhere nearby in the shallows */
-  private stroll(b: Flamingo, far = 1) {
+  /** where a calm bird of the flock goes next: its own place round the flock's (slowly drifting) centre */
+  private place(b: Flamingo, fl: FlFlock) {
     for (let k = 0; k < 6; k++) {
-      const a = b.yaw + (Math.random() - 0.5) * 2.6, l = (1 + Math.random() * 3) * far, x = b.x - Math.sin(a) * l, z = b.z - Math.cos(a) * l;
+      const x = fl.gx + b.ox + (Math.random() - 0.5) * 1.5, z = fl.gz + b.oz + (Math.random() - 0.5) * 1.5;
       if (this.shallow(x, z) !== null) { b.tx = x; b.tz = z; return; }
     }
+    b.tx = b.x; b.tz = b.z;
   }
 
   update(dt: number, me: { x: number; z: number }, threats: { x: number; z: number; fast: boolean }[], hour: number, active: boolean) {
     const day = hour > 6 && hour < 19;
-    if (!active || !day) { if (this.list.length && (!active || this.list.every((b) => b.st !== 'fly'))) this.list = []; this.draw(); return; }
+    if (!active || !day) {
+      if (this.list.length && (!active || this.list.every((b) => b.st !== 'fly'))) { this.list = []; this.flocks.clear(); }
+      this.draw(); return;
+    }
     const sdt = Math.min(dt, 0.1);
     this.spawnT -= sdt;
     if (this.spawnT <= 0) {
       this.spawnT = 4;
       this.list = this.list.filter((b) => b.t > -50 && Math.hypot(b.x - me.x, b.z - me.z) < 130);
+      for (const id of [...this.flocks.keys()]) if (!this.list.some((b) => b.flock === id)) this.flocks.delete(id);
       if (this.list.length < 8) this.spawnFlock(me.x, me.z);
     }
-    for (const b of this.list) {
-      b.flap += sdt;
-      if (b.st === 'fly') {
-        b.t += sdt;
-        if (b.t >= 0) {
-          const k = Math.min(1, b.t / b.dur), e = k * k * (3 - 2 * k);
-          const nx = b.fx + (b.tx - b.fx) * e, nz = b.fz + (b.tz - b.fz) * e;
-          if (Math.hypot(nx - b.x, nz - b.z) > 1e-4) b.yaw = Math.atan2(-(nx - b.x), -(nz - b.z));
-          b.x = nx; b.z = nz; b.y = b.fy + (b.ty - b.fy) * e + Math.sin(k * Math.PI) * Math.min(14, 3 + b.dur * 1.4);
-          if (k >= 1) { b.st = 'wade'; b.y = b.ty; b.t = 2 + Math.random() * 3; b.tx = b.x; b.tz = b.z; }
-        }
-        this.pose(b, sdt);
+    // ---- each flock: drifts slowly along the shallows, and watches for danger
+    for (const fl of this.flocks.values()) {
+      const birds = this.list.filter((b) => b.flock === fl.id && b.st !== 'fly');
+      if (!birds.length) continue;
+      let cx = 0, cz = 0;
+      for (const b of birds) { cx += b.x; cz += b.z; }
+      fl.cx = cx / birds.length; fl.cz = cz / birds.length;
+      // the nearest danger, and how close is too close (walking, or running at them)
+      let near = Infinity, nx = 0, nz = 0, fast = false;
+      for (const q of threats) { const d = Math.hypot(q.x - fl.cx, q.z - fl.cz); if (d < near) { near = d; nx = q.x; nz = q.z; fast = q.fast; } }
+      const edge = Math.min(...birds.map((b) => Math.hypot(nx - b.x, nz - b.z)));
+      if (edge < (fast ? 13 : 7.5)) {
+        const v = Math.max(0, 1 - Math.hypot(fl.cx - me.x, fl.cz - me.z) / 55);
+        this.sound?.('honk', v * 0.7); this.sound?.('flap', v);
+        this.flyOff(fl, nx, nz);
         continue;
       }
-      for (const q of threats) {
-        if (Math.hypot(q.x - b.x, q.z - b.z) < (q.fast ? 16 : 9)) {
-          const v = Math.max(0, 1 - Math.hypot(b.x - me.x, b.z - me.z) / 50);
-          this.sound?.('honk', v * 0.6); this.sound?.('flap', v);
-          this.flyOff(b, q.x, q.z); break;
+      if (edge < (fast ? 24 : 15)) {
+        // wary: heads up, honking, walking off away from it together
+        if (fl.alert <= 0) { this.sound?.('honk', Math.max(0, 1 - Math.hypot(fl.cx - me.x, fl.cz - me.z) / 50) * 0.5); }
+        fl.alert = 6; fl.ax = nx; fl.az = nz;
+        const a = Math.atan2(fl.cz - nz, fl.cx - nx);
+        const go = this.findShallows(fl.cx, fl.cz, 5, 9, a);
+        if (go) { fl.gx = go.x; fl.gz = go.z; }
+      } else if (fl.alert > 0) {
+        fl.alert -= sdt;
+        if (fl.alert <= 0) for (const b of birds) { b.st = 'wade'; b.t = 1 + Math.random() * 3; }
+      }
+      // calm: every so often the flock drifts on a few metres, in roughly the way it was going
+      if (fl.alert <= 0) {
+        fl.moveT -= sdt;
+        if (fl.moveT <= 0) {
+          fl.moveT = 9 + Math.random() * 12;
+          fl.head += (Math.random() - 0.5) * 1.4;
+          let go = this.findShallows(fl.cx, fl.cz, 3, 7, fl.head);
+          if (!go) { fl.head += Math.PI; go = this.findShallows(fl.cx, fl.cz, 3, 7, fl.head); }
+          if (go) { fl.gx = go.x; fl.gz = go.z; }
         }
       }
-      if ((b.st as string) === 'fly') { this.pose(b, sdt); continue; }
-      b.t -= sdt;
-      if (b.t <= 0) {
-        // left alone: mostly strolling about the shallows and feeding as it goes, now and then a rest on one leg, a preen,
-        // a good stretch of the wings
-        const r = Math.random();
-        if (r < 0.42) { this.stroll(b); b.st = 'wade'; b.t = 3 + Math.random() * 5; }
-        else if (r < 0.72) { this.stroll(b, 0.5); b.st = 'feed'; b.t = 4 + Math.random() * 6; }
-        else if (r < 0.84) { b.st = 'rest'; b.t = 7 + Math.random() * 10; b.side = Math.random() < 0.5 ? -1 : 1; b.tx = b.x; b.tz = b.z; }
-        else if (r < 0.94) { b.st = 'preen'; b.t = 2.5 + Math.random() * 3; b.side = Math.random() < 0.5 ? -1 : 1; b.tx = b.x; b.tz = b.z; }
-        else { b.st = 'stretch'; b.t = 2.2; b.flap = 0; b.tx = b.x; b.tz = b.z; }
-        if (Math.random() < 0.08) this.sound?.('honk', Math.max(0, 1 - Math.hypot(b.x - me.x, b.z - me.z) / 45) * 0.35);
+    }
+
+    for (const b of this.list) {
+      b.flap += sdt;
+      if (b.st === 'fly') { this.flight(b, sdt); this.pose(b, sdt); continue; }
+      const fl = this.flocks.get(b.flock);
+      const wary = !!fl && fl.alert > 0;
+      if (wary && b.st !== 'alert') { b.st = 'alert'; b.t = 99; b.side = Math.random() < 0.5 ? -1 : 1; }
+      if (wary) {
+        // walking off with the others, head up and turning
+        if (Math.hypot(b.tx - (fl!.gx + b.ox * 0.6), b.tz - (fl!.gz + b.oz * 0.6)) > 1.5) {
+          const x = fl!.gx + b.ox * 0.6, z = fl!.gz + b.oz * 0.6;
+          if (this.shallow(x, z) !== null) { b.tx = x; b.tz = z; }
+        }
+        if (Math.random() < sdt * 0.12) this.sound?.('honk', Math.max(0, 1 - Math.hypot(b.x - me.x, b.z - me.z) / 45) * 0.3);
+      } else {
+        b.t -= sdt;
+        if (b.t <= 0) {
+          // left alone: mostly feeding as the flock drifts, some just wading along, now and then a rest on one leg (more of it
+          // in the heat of the day), a preen, a good stretch of the wings
+          const midday = hour > 11 && hour < 15 ? 0.12 : 0;
+          const r = Math.random();
+          if (fl) this.place(b, fl);
+          if (r < 0.5 - midday) { b.st = 'feed'; b.t = 6 + Math.random() * 9; }
+          else if (r < 0.72 - midday) { b.st = 'wade'; b.t = 3 + Math.random() * 4; }
+          else if (r < 0.86) { b.st = 'rest'; b.t = 10 + Math.random() * 14; b.side = Math.random() < 0.5 ? -1 : 1; b.tx = b.x; b.tz = b.z; }
+          else if (r < 0.95) { b.st = 'preen'; b.t = 3 + Math.random() * 4; b.side = Math.random() < 0.5 ? -1 : 1; b.tx = b.x; b.tz = b.z; }
+          else { b.st = 'stretch'; b.t = 2.4; b.flap = 0; b.tx = b.x; b.tz = b.z; }
+          if (Math.random() < 0.06) this.sound?.('honk', Math.max(0, 1 - Math.hypot(b.x - me.x, b.z - me.z) / 45) * 0.3);
+        } else if (fl && (b.st === 'feed' || b.st === 'wade') && Math.hypot(b.tx - b.x, b.tz - b.z) < 0.1) this.place(b, fl);
       }
-      // walking (wading at a stately pace, slower while feeding)
-      const dx = b.tx - b.x, dz = b.tz - b.z, l = Math.hypot(dx, dz);
-      const speed = b.st === 'wade' ? 0.42 : b.st === 'feed' ? 0.14 : 0;
-      if (l > 0.05 && speed > 0) {
-        const s = Math.min(l, speed * sdt);
-        b.x += (dx / l) * s; b.z += (dz / l) * s;
+      // walking: a stately wade, slower while feeding, brisk when wary; a little room kept from the others
+      let dx = b.tx - b.x, dz = b.tz - b.z;
+      for (const o of this.list) {
+        if (o === b || o.st === 'fly') continue;
+        const ex = b.x - o.x, ez = b.z - o.z, d = Math.hypot(ex, ez);
+        if (d < 0.8 && d > 1e-3) { dx += (ex / d) * (0.8 - d) * 2; dz += (ez / d) * (0.8 - d) * 2; }
+      }
+      const l = Math.hypot(dx, dz);
+      const speed = b.st === 'wade' ? 0.4 : b.st === 'feed' ? 0.13 : b.st === 'alert' ? 0.75 : 0;
+      if (l > 0.08 && speed > 0) {
+        const step = Math.min(l, speed * sdt), nx = b.x + (dx / l) * step, nz = b.z + (dz / l) * step;
+        if (this.shallow(nx, nz) !== null) { b.x = nx; b.z = nz; }
+        // (feeding, it faces where it is going; wary, it faces away from the danger as it goes)
         let dy = Math.atan2(-dx, -dz) - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-        b.yaw += dy * Math.min(1, sdt * 3);
-        b.phase += (s / 0.3) * Math.PI;
+        b.yaw += dy * Math.min(1, sdt * 2.5);
+        b.phase += (step / (b.st === 'alert' ? 0.36 : 0.3)) * Math.PI;
         b.moving = Math.min(1, b.moving + sdt * 4);
-      } else b.moving = Math.max(0, b.moving - sdt * 4);
+      } else {
+        b.moving = Math.max(0, b.moving - sdt * 4);
+        // feeding without walking: it treads, stirring up the mud (marching on the spot)
+        if (b.st === 'feed') b.phase += sdt * 2.2;
+      }
       b.y = this.shallow(b.x, b.z) ?? b.y;
       this.pose(b, sdt);
     }
     this.draw();
   }
 
+  /** a flight: the run across the water, the flight, the landing (b.t: seconds since it set off) */
+  private flight(b: Flamingo, dt: number) {
+    b.t += dt;
+    if (b.t < 0) return;
+    if (b.t < RUN) {
+      // the take-off run: faster and faster across the water, wings beating
+      const k = b.t / RUN, e = k * k;
+      b.x = lerp(b.fx, b.lx, e); b.z = lerp(b.fz, b.lz, e); b.y = b.fy + Math.max(0, k - 0.7) * 1.2;
+      b.phase += dt * (8 + 10 * k);
+      b.moving = 1;
+      return;
+    }
+    const u = b.t - RUN;
+    if (u < b.dur) {
+      const k = u / b.dur, e = smooth(k);
+      const nx = lerp(b.lx, b.tx, e), nz = lerp(b.lz, b.tz, e);
+      if (Math.hypot(nx - b.x, nz - b.z) > 1e-4) {
+        let dy = Math.atan2(-(nx - b.x), -(nz - b.z)) - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        b.yaw += dy * Math.min(1, dt * 3);
+      }
+      b.x = nx; b.z = nz;
+      const peak = Math.min(12, 2.5 + b.dur * 0.9);
+      b.y = lerp(b.fy + 0.36, b.ty, e) + Math.pow(Math.sin(k * Math.PI), 0.7) * peak;
+      b.moving = 0;
+      return;
+    }
+    // touched down: a few running steps, wings still up, slowing to a walk
+    const w = u - b.dur;
+    if (w < LAND) {
+      const k = w / LAND;
+      b.x -= Math.sin(b.yaw) * dt * 3 * (1 - k); b.z -= Math.cos(b.yaw) * dt * 3 * (1 - k);
+      b.y = this.shallow(b.x, b.z) ?? b.ty;
+      b.phase += dt * 14 * (1 - k);
+      b.moving = 1 - k;
+      return;
+    }
+    b.st = 'alert'; b.t = 99; b.tx = b.x; b.tz = b.z; b.y = this.shallow(b.x, b.z) ?? b.ty;
+    const fl = this.flocks.get(b.flock);
+    if (fl) fl.alert = Math.max(fl.alert, 3);
+  }
+
   /** ease the bird's joints towards what it is doing */
   private pose(b: Flamingo, dt: number) {
-    const t = b.flap, k = Math.min(1, dt * 5), mv = b.moving, ph = b.phase;
-    let n1 = 0.12 + 0.03 * Math.sin(t * 0.7), n2 = -0.25, ny = 0.15 * Math.sin(t * 0.31), wing = 0;
+    const t = b.flap, k = Math.min(1, dt * 4), mv = b.moving, ph = b.phase;
+    // standing: the neck in its S (leaning forward from the chest, back, then forward again), the head level
+    let pitch = 0, nA = -0.35 + 0.03 * Math.sin(t * 0.7), nB = 0.8, nC = -0.7, ny = 0.12 * Math.sin(t * 0.31), habs = 0, hy = 0, wing = 0;
     const hip: [number, number] = [0, 0], knee: [number, number] = [0, 0];
-    // a stride: one leg forward as the other goes back, the lifted one's knee bending back; the neck bobs with each step
+    // a stride: one leg forward as the other goes back, the lifted one folding back at the ankle; the neck bobs with each step
     const stepL = Math.sin(ph), stepR = Math.sin(ph + Math.PI);
-    hip[0] = 0.42 * stepL * mv; hip[1] = 0.42 * stepR * mv;
-    knee[0] = -0.9 * Math.max(0, -Math.cos(ph)) * mv; knee[1] = -0.9 * Math.max(0, Math.cos(ph)) * mv;
-    n1 += 0.1 * Math.sin(ph * 2) * mv;
+    hip[0] = 0.38 * stepL * mv; hip[1] = 0.38 * stepR * mv;
+    knee[0] = -1.0 * Math.max(0, -Math.cos(ph)) * mv; knee[1] = -1.0 * Math.max(0, Math.cos(ph)) * mv;
+    nA += 0.08 * Math.sin(ph * 2) * mv;
+    let legK = Math.min(1, dt * 12);
+    const flying = b.st === 'fly' && b.t >= 0;
     switch (b.st) {
       case 'feed':
-        // head right down in the water, sweeping side to side (the body stays level on its legs)
-        n1 = -2.15; n2 = -0.75 + 0.1 * Math.sin(t * 2.3); ny = 0.35 * Math.sin(t * 1.6);
+        // body tipped forward, the neck curved right down, the head upside down in the water, sweeping side to side
+        pitch = -0.5; nA = -1.5; nB = -0.62; nC = -0.42; habs = -3.05; hy = 0.5 * Math.sin(t * 1.7); ny = 0.12 * Math.sin(t * 0.9);
+        if (mv < 0.1) { hip[0] = 0.12 * Math.sin(ph); hip[1] = -hip[0]; knee[0] = -0.5 * Math.max(0, Math.sin(ph)); knee[1] = -0.5 * Math.max(0, -Math.sin(ph)); }
         break;
       case 'rest': {
-        // on one leg, the other tucked up under the body; the head laid back along it
+        // on one leg, the other folded up under the body; the neck laid back in a coil, the head resting on its back
         const i = b.side < 0 ? 0 : 1;
         hip[i] = -0.55; knee[i] = 2.6; hip[1 - i] = 0; knee[1 - i] = 0;
-        n1 = 0.7 + 0.03 * Math.sin(t * 0.9); n2 = 2.25; ny = 0;
+        nA = 0.3 + 0.02 * Math.sin(t * 0.8); nB = 1.75; nC = -0.25; habs = -0.15; ny = 0; legK = k;
         break;
       }
       case 'preen':
-        n1 = 0.45; n2 = 1.5; ny = b.side * 1.3 + 0.2 * Math.sin(t * 6); wing = 0.15;
+        // the neck bent round to the side, the bill working through the feathers of the back and wing
+        nA = 0.25; nB = 1.35; nC = 0.6; ny = b.side * 1.45 + 0.15 * Math.sin(t * 5); habs = 1.2 + 0.35 * Math.sin(t * 7); hy = b.side * 0.4;
+        wing = 0.06 + 0.04 * Math.sin(t * 3);
         break;
       case 'stretch':
-        // wings spread wide and beat slowly a couple of times, neck up
-        wing = Math.min(1, b.flap * 2.5) * Math.min(1, Math.max(0, (2.2 - b.flap) * 2.5)); n1 = 0.35; n2 = 0.1;
+        // wings spread and beaten slowly a couple of times, the neck up
+        wing = Math.min(1, b.flap * 2.5) * Math.min(1, Math.max(0, (2.4 - b.flap) * 2.5)); nA = -0.05; nB = 0.2; nC = -0.2;
+        break;
+      case 'alert':
+        // the neck straight up, tall, the head turning to look about
+        nA = -0.06; nB = 0.1; nC = -0.06; habs = 0; hy = 0.7 * Math.sin(t * 1.3 + b.side) * (0.5 + 0.5 * Math.sin(t * 0.37));
         break;
       case 'fly':
-        if (b.t >= 0) { n1 = -1.45; n2 = 0.05; ny = 0; wing = 1; hip[0] = hip[1] = -1.45; knee[0] = knee[1] = 0; }
+        if (!flying) { nA = -0.06; nB = 0.1; nC = -0.06; break; }   // waiting its turn: on the alert
+        {
+          const u = b.t - RUN;
+          if (u < 0) {
+            // the run: leaning forward, neck out, wings beating hard
+            pitch = -0.25; nA = -1.1; nB = 0.05; nC = 0.05; habs = 0; wing = 1;
+          } else if (u < b.dur) {
+            // flying: the neck stretched out ahead, the legs trailing straight behind; coming in to land the legs swing down,
+            // the body rears up and the wings brake
+            const land = Math.max(0, (u - (b.dur - 1.3)) / 1.3);
+            pitch = 0.35 * land; nA = -1.5 + 0.5 * land; nB = 0; nC = 0; habs = 0; wing = 1;
+            hip[0] = hip[1] = lerp(-1.48, 0.55, smooth(land)); knee[0] = knee[1] = lerp(0, -0.25, land);
+            legK = k;
+          } else {
+            // the landing run
+            pitch = 0.2; nA = -0.6; nB = 0.3; nC = -0.2; habs = 0; wing = 0.8;
+          }
+        }
         break;
     }
-    b.n1 = lerp(b.n1, n1, k); b.n2 = lerp(b.n2, n2, k); b.ny = lerp(b.ny, ny, k);
-    for (let i = 0; i < 2; i++) { b.hip[i] = lerp(b.hip[i], hip[i], b.st === 'wade' || b.st === 'feed' ? Math.min(1, dt * 12) : k); b.knee[i] = lerp(b.knee[i], knee[i], b.st === 'wade' || b.st === 'feed' ? Math.min(1, dt * 12) : k); }
-    b.wing = lerp(b.wing, wing, Math.min(1, dt * 4));
+    b.pitch = lerp(b.pitch, pitch, k);
+    b.nA = lerp(b.nA, nA, k); b.nB = lerp(b.nB, nB, k); b.nC = lerp(b.nC, nC, k); b.ny = lerp(b.ny, ny, k);
+    // (the head is set by where it should point, whatever the neck is doing)
+    b.hd = lerp(b.hd, habs - (pitch + nA + nB + nC), k); b.hy = lerp(b.hy, hy, k);
+    for (let i = 0; i < 2; i++) { b.hip[i] = lerp(b.hip[i], hip[i], legK); b.knee[i] = lerp(b.knee[i], knee[i], legK); }
+    b.wing = lerp(b.wing, wing, Math.min(1, dt * (flying ? 8 : 4)));
   }
 
   private draw() {
     let n = 0;
-    const P = this.parts, M = new THREE.Matrix4(), part = (mesh: THREE.InstancedMesh, i: number, local: THREE.Matrix4) => { _fm2.multiplyMatrices(M, local); mesh.setMatrixAt(i, _fm2); };
+    const P = this.parts;
+    const put = (mesh: THREE.InstancedMesh, i: number, m: THREE.Matrix4) => mesh.setMatrixAt(i, m);
     for (const b of this.list) {
       if (b.t < -50) continue;
       const flying = b.st === 'fly' && b.t >= 0;
-      // the bird: its feet at (x, y, z), facing yaw; flying, a little higher (legs trailing behind it)
-      _fq.setFromAxisAngle(_up, b.yaw);
-      M.compose(_fv.set(b.x, b.y + (flying ? 0.5 : 0), b.z), _fq, _fs.set(b.s, b.s, b.s));
-      // the body bobs a little with each step, and breathes
-      const bob = 0.012 * Math.abs(Math.sin(b.phase)) * b.moving + 0.004 * Math.sin(b.flap * 1.3);
-      part(P.torso, n, _fm.makeTranslation(0, 0.95 + bob, 0));
-      // the neck: from the chest, turned, bent; the upper neck and head from the bend
-      _fe.set(b.n1, b.ny, 0, 'YXZ'); _fq2.setFromEuler(_fe);
-      const n1m = new THREE.Matrix4().compose(_fv.set(0, 1.06 + bob, -0.17), _fq2, _fs.set(1, 1, 1));
-      part(P.neck1, n, n1m);
-      _fe.set(b.n2, 0, 0); _fq2.setFromEuler(_fe);
-      const n2m = n1m.clone().multiply(new THREE.Matrix4().compose(_fv.set(0, 0.3, 0), _fq2, _fs.set(1, 1, 1)));
-      part(P.neck2, n, n2m);
-      // the legs: thigh from the hip, shin from the knee
+      // the bird: its feet at (x, y, z), facing yaw
+      _fq.setFromAxisAngle(_fy, b.yaw);
+      _M.compose(_fv.set(b.x, b.y, b.z), _fq, _fs.set(b.s, b.s, b.s));
+      // the body bobs a little with each step, and breathes; feeding it sinks a little on its legs
+      const bob = 0.012 * Math.abs(Math.sin(b.phase)) * b.moving + 0.004 * Math.sin(b.flap * 1.3) - (b.st === 'feed' ? 0.04 : 0);
+      _T.multiplyMatrices(_M, joint(_O, 0, BODY_Y + bob, 0, b.pitch));
+      put(P.torso, n, _T);
+      // the neck from the front of the chest, in three segments, and the head on it
+      _A.multiplyMatrices(_T, joint(_O, 0, 0.07, -0.2, b.nA, b.ny)); put(P.neckA, n, _A);
+      _B.multiplyMatrices(_A, joint(_O, 0, NA, 0, b.nB)); put(P.neckB, n, _B);
+      _C.multiplyMatrices(_B, joint(_O, 0, NB, 0, b.nC)); put(P.neckC, n, _C);
+      _H.multiplyMatrices(_C, joint(_O, 0, NC, 0, b.hd, b.hy)); put(P.head, n, _H);
+      // the legs: from the hip under the body, the shin from the ankle
       for (let i = 0; i < 2; i++) {
         const sd = i === 0 ? -1 : 1;
-        _fe.set(b.hip[i], 0, 0); _fq2.setFromEuler(_fe);
-        const up = new THREE.Matrix4().compose(_fv.set(sd * 0.06, 0.86 + bob, 0.02), _fq2, _fs.set(1, 1, 1));
-        part(P.legU, n * 2 + i, up);
-        _fe.set(b.knee[i], 0, 0); _fq2.setFromEuler(_fe);
-        part(P.legL, n * 2 + i, up.clone().multiply(new THREE.Matrix4().compose(_fv.set(0, -0.44, 0), _fq2, _fs.set(1, 1, 1))));
+        _U.multiplyMatrices(_M, joint(_O, sd * 0.055, BODY_Y - 0.06 + bob, 0.03, b.hip[i]));
+        put(P.legU, n * 2 + i, _U);
+        _L.multiplyMatrices(_U, joint(_O, 0, -LEG, 0, b.knee[i]));
+        put(P.legL, n * 2 + i, _L);
       }
-      // the wings: folded flat along the sides, or spread and beating (the left one the right one mirrored)
-      const flapA = flying ? Math.sin(b.flap * 7) * 0.8 : b.st === 'stretch' ? Math.sin(b.flap * 3) * 0.45 + 0.2 : 0;
+      // the wings: hidden while folded (the folded wings are part of the body), opening out to spread and beat (slow, deep
+      // beats in flight; the left one is the right one mirrored)
+      const flapA = flying ? Math.sin(b.flap * (b.t < RUN ? 15 : 12)) * 0.75 : b.st === 'stretch' ? Math.sin(b.flap * 3) * 0.45 + 0.2 : 0;
       _fq2.setFromAxisAngle(_fz, flapA);
-      const q = _foldQ.clone().slerp(_fq2, b.wing);
+      const q = _foldQ.clone().slerp(_fq2, b.wing), show = smooth(Math.min(1, b.wing / 0.25));
       for (let i = 0; i < 2; i++) {
         const sd = i === 0 ? -1 : 1;
-        const wm = new THREE.Matrix4().compose(_fv.set(sd * 0.11, 1.0 + bob, -0.06), new THREE.Quaternion(), _fs.set(1, 1, 1));
-        if (sd < 0) wm.multiply(new THREE.Matrix4().makeScale(-1, 1, 1));
-        wm.multiply(new THREE.Matrix4().makeRotationFromQuaternion(q));
-        part(P.wing, n * 2 + i, wm);
+        _W.multiplyMatrices(_T, _O.compose(_fv.set(sd * 0.09, 0.06, -0.04), q, _fs.set(show, show, show)));
+        if (sd < 0) _W.multiply(_MX);
+        put(P.wing, n * 2 + i, _W);
       }
       n++;
     }
-    P.torso.count = P.neck1.count = P.neck2.count = n;
+    P.torso.count = P.neckA.count = P.neckB.count = P.neckC.count = P.head.count = n;
     P.legU.count = P.legL.count = P.wing.count = n * 2;
     for (const m of Object.values(P)) m.instanceMatrix.needsUpdate = true;
   }

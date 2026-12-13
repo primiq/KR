@@ -70,6 +70,16 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Flamingos rewritten** (`game/nature.ts`, class `Flamingos`): new model (egg body with the folded wings and black
+  primaries modelled in, three neck segments `NA/NB/NC` making an S, a separate head with a bent black-tipped bill, legs
+  bending at the ankle; the spread wing parts are scaled to 0 while folded). Poses set body pitch, three neck angles and an
+  absolute head pitch (head stays level whatever the neck does): feed = body tipped, head upside down in the water,
+  sweeping; rest = one leg tucked, neck coiled, head on the back; alert = neck straight up, head turning. Behaviour is per
+  flock (`FlFlock`): a shared goal that drifts a few metres every 9 to 21 s, birds keep their own offset and 0.8 m apart;
+  a threat within 15 m (24 m if fast) makes the flock wary (walks off, honks), within 7.5 m (13 m fast) it takes off one by
+  one: a 1.1 s run on the water, flight with neck out and legs trailing, legs swing down to land, a 0.7 s run-out, then
+  wary for a bit. `draw()` reuses module matrices (no per-frame allocation). Checked by scratch `fl2.cjs` (side views)
+  and `flsim.cjs` (calm 60 s spread 5 m; wary at 15 m, all flying at 8.2 m, landed and feeding again within 30 s).
 - **Menu performance**: the flat-screen menu is the VR board on a fullscreen GUI overlay (`VRPanel.flatUI`, solid,
   over most of the screen) while the whole world kept rendering every frame behind it. Measured (scratch `menu2.cjs`):
   no texture uploads while still, but with the mouse moving the overlay redrew and re-uploaded about every other frame.

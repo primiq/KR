@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-26", title: "Livelier flamingos",
+        items: [
+            "Flamingos have a new look: a longer S-shaped neck, a hooked black-tipped bill, the wings folded neatly along the body, and black flight feathers that show when they open.",
+            "They feed the way real ones do, with the body tipped forward and the head upside down in the water, sweeping it from side to side. They also rest on one leg with the head laid back on the body, preen, and stretch their wings.",
+            "A flock now sticks together and drifts slowly along the shallows. Come near and they get wary: necks up, heads turning, honking as they walk away. Come closer and they run across the water, beating their wings, then fly off with necks stretched out and legs trailing, and land further along the shore.",
+        ],
+    },
+    {
         date: "2026-12-25", title: "A lighter menu",
         items: [
             "The game no longer slows down while the menu is open. The island behind it is drawn less often (the menu covers most of it), and the menu still answers your mouse and fingers straight away.",
