@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-27", title: "Realistic first-person hands",
+        items: [
+            "Your hands and forearms in first person are now a proper, realistic model, with shaped knuckles, fingers and thumbs, in your chosen skin tone.",
+            "They close round everything you hold just like before: tool handles, rocks, coconuts, torches and the rest sit in your grip at the right size.",
+            "The same hands show in VR, wrapped round your controllers.",
+        ],
+    },
+    {
         date: "2026-12-26", title: "Livelier flamingos",
         items: [
             "Flamingos have a new look: a longer S-shaped neck, a hooked black-tipped bill, the wings folded neatly along the body, and black flight feathers that show when they open.",

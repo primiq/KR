@@ -70,6 +70,16 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Realistic first-person arms** (`game/fpArms.ts`, `assets/hands/hands.glb`): the artist's rigged arms
+  (`assets-src/fps-hands.blend`) exported by `scripts/build-hands.py` (needs `pip install bpy`, run with `python -I`):
+  bones renamed to Bora's names, palm bones folded into the hand, the wrist twist bone moved to mid-forearm, upper arms
+  dropped, subdivision level 1 baked, one material. The game reuses Bora's arm code, now general: `armData(mesh, side,
+  unit)` and `makeArm(A, material, parent)` in `net/bora.ts` (Bora's `makeBoraArm` is a thin wrapper). The model is scaled
+  so its knuckle line matches the rig's (0.064 m); fingers and palm are stretched to the rig's joints each frame, so every
+  grip in `GRIPS` fits unchanged. `HandRig.syncArm` makes the arm once loaded and hides the jointed hand, forearm and
+  sleeve (they stay as the puppet). Used for every body, Bora included (his own first-person arm is no longer used;
+  `setViewLook` removed), and for the VR hands (no forearm). Skin tone: `SKIN_REAL`, recoloured by `setViewSkin`.
+  Not meshopt-compressed (see the note in build-bora.mjs about streaked attributes through the mirror).
 - **Flamingos rewritten** (`game/nature.ts`, class `Flamingos`): new model (egg body with the folded wings and black
   primaries modelled in, three neck segments `NA/NB/NC` making an S, a separate head with a bent black-tipped bill, legs
   bending at the ankle; the spread wing parts are scaled to 0 while folded). Poses set body pitch, three neck angles and an

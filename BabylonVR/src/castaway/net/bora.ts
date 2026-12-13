@@ -191,7 +191,7 @@ function garments(body: THREE.SkinnedMesh): Record<string, THREE.BufferGeometry>
 /** the bones of one forearm and hand, in the order the arm's own skeleton has them */
 const ARM_BONES = (s: string) => [`DEF-forearm${s}`, `DEF-forearm${s}001`, `DEF-hand${s}`,
   ...['thumb', 'f_index', 'f_middle', 'f_ring', 'f_pinky'].flatMap((f) => ['01', '02', '03'].map((k) => `DEF-${f}${k}${s}`))];
-interface ArmData {
+export interface ArmData {
   geo: THREE.BufferGeometry;
   names: string[];
   /** each bone's rest in model space (the inverse of its bind matrix), its parent in the arm (-1 for the forearm) */
@@ -203,9 +203,12 @@ interface ArmData {
   /** the forearm's length; each bone's length (to its next bone; the tips as long as 0.8 of the one before); the palm's
    *  length (wrist to the middle finger's root) and width (index to little finger root); all model units */
   fore: number; len: number[]; palm: number; knuckles: number;
+  /** model units to metres */
+  unit: number;
 }
-/** his forearm and hand cut from the body (with weights only on their own bones), and the frames to drive them by */
-function armData(body: THREE.SkinnedMesh, side: 'L' | 'R'): ArmData {
+/** a forearm and hand cut from a body (with weights only on their own bones), and the frames to drive them by. Any model
+ *  whose arm bones carry Bora's names will do (the first-person arms, game/fpArms.ts, are built that way). */
+export function armData(body: THREE.SkinnedMesh, side: 'L' | 'R', unit = SCALE): ArmData {
   const names = ARM_BONES(side), all = body.skeleton.bones.map((b) => b.name);
   const map = new Map(names.map((n, i) => [all.indexOf(n), i]));
   const g = body.geometry, P = g.getAttribute('position'), N = g.getAttribute('normal'), UV = g.getAttribute('uv');
@@ -265,7 +268,7 @@ function armData(body: THREE.SkinnedMesh, side: 'L' | 'R'): ArmData {
   names.forEach((_n, i) => { if (!len[i] && A_TIP(names[i])) len[i] = len[parent[i]] * 0.8; });
   const palmLen = at(`DEF-f_middle01${side}`).distanceTo(at(`DEF-hand${side}`));
   const knuckles = at(`DEF-f_index01${side}`).distanceTo(at(`DEF-f_pinky01${side}`));
-  return { geo, names, rest, inv, parent, frame, frameInv: frame.map((q) => q.clone().invert()), fore, len, palm: palmLen, knuckles };
+  return { geo, names, rest, inv, parent, frame, frameInv: frame.map((q) => q.clone().invert()), fore, len, palm: palmLen, knuckles, unit };
 }
 
 const A_TIP = (n: string) => /03[LR]$/.test(n);
@@ -285,13 +288,19 @@ export interface BoraArm { mesh: THREE.SkinnedMesh; pose(j: HandJoints): void; d
 export function makeBoraArm(left: boolean, look: Look, parent: THREE.Object3D, selfLight = 0): BoraArm | null {
   const A = T?.arms?.[left ? 'L' : 'R'];
   if (!A) return null;
-  const bones = A.names.map((n) => { const b = new THREE.Bone(); b.name = n; b.matrixAutoUpdate = false; parent.add(b); return b; });
-  const sk = new THREE.Skeleton(bones, A.inv);
   const m = mat('arm' + look.skin + selfLight, () => {
     const t = skinFor(look.skin);
     const mm = std('#ffffff', 0.72, { map: t, emissiveMap: t, emissive: new THREE.Color(selfLight, selfLight, selfLight) });
     return mm;
   });
+  return makeArm(A, m, parent);
+}
+
+/** an arm (armData) that follows a hand rig's joints, in `parent` (the rig's unmirrored group) */
+export function makeArm(A: ArmData, m: THREE.Material, parent: THREE.Object3D): BoraArm {
+  const SCALE = A.unit;
+  const bones = A.names.map((n) => { const b = new THREE.Bone(); b.name = n; b.matrixAutoUpdate = false; parent.add(b); return b; });
+  const sk = new THREE.Skeleton(bones, A.inv);
   const mesh = new THREE.SkinnedMesh(A.geo, m);
   mesh.frustumCulled = false; mesh.name = 'boraArm';
   mesh.bind(sk, new THREE.Matrix4());
