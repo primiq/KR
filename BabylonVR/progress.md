@@ -70,6 +70,14 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Menu performance**: the flat-screen menu is the VR board on a fullscreen GUI overlay (`VRPanel.flatUI`, solid,
+  over most of the screen) while the whole world kept rendering every frame behind it. Measured (scratch `menu2.cjs`):
+  no texture uploads while still, but with the mouse moving the overlay redrew and re-uploaded about every other frame.
+  Now the render loop (main.ts) draws the world at ~20 fps while the board is open on a flat screen, and at once on any
+  pointer, wheel or key event; Babylon's `_deltaTime` is set to the real gap before each throttled draw so animations
+  and the wind keep their speed (game logic already clamps dt to 50 ms). Verified with a stubbed render: 61/s closed,
+  20/s open, 61/s with the mouse moving. The overlay's `renderScale` caps its texture at ~2000 px across.
+
 - **Lying felled trees, shadow fade**: (1) A felled tree no longer fades 6 s after landing. `Faller` (resources.ts)
   keeps `node`, `wood` (half the standing tree's `total`), `jolt` and `gone`; it lies until chopped up or until its
   node respawns (`respawnNode` clears it), at most `MAX_LOGS` (40), oldest first. New `Target` `{ type: "log" }` from

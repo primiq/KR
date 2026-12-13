@@ -973,6 +973,11 @@ export class VRPanel {
                 const sc = Math.min((0.94 * W) / 1650, (0.92 * H) / 1125, (1400 * dpr) / (1650 * eng.getHardwareScalingLevel()));
                 const iw = W / sc, ih = H / sc;
                 if (Math.abs(this.flatUI.idealWidth - iw) > 1 || Math.abs(this.flatUI.idealHeight - ih) > 1) { this.flatUI.idealWidth = iw; this.flatUI.idealHeight = ih; }
+                // (the overlay is one texture the size of the screen, redrawn and sent to the GPU whenever anything on it
+                //  changes, a button lighting up under the mouse included: on a big high-DPI screen it is drawn at no more
+                //  than ~2000 pixels across, still sharp, and much cheaper each time)
+                const rs = Math.min(1, 2000 / W);
+                if (Math.abs(this.flatUI.renderScale - rs) > 0.02) this.flatUI.renderScale = rs;
             }
         }
         if (open !== this.board.isEnabled()) {

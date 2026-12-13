@@ -6,6 +6,13 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-25", title: "A lighter menu",
+        items: [
+            "The game no longer slows down while the menu is open. The island behind it is drawn less often (the menu covers most of it), and the menu still answers your mouse and fingers straight away.",
+            "On big high-resolution screens the menu costs less to draw each time a button lights up under the mouse.",
+        ],
+    },
+    {
         date: "2026-12-24", title: "Felled trees stay down, and softer far shadows",
         items: [
             "A tree you fell now stays lying where it landed instead of fading away. Chop the trunk for more wood, about half as much again as felling it gave you, until it is all gone. Aim anywhere along it: the prompt shows how much wood is left.",
