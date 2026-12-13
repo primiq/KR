@@ -393,8 +393,9 @@ export class Player {
         // ---- head bob, step easing and shake (flat screens only: in a headset these make people ill)
         const speed = Math.hypot(this.vel.x, this.vel.z);
         this.bobAmt += ((this.onGround && this.mode === "walk" && !this.vr && !settings.calm ? Math.min(1, speed / 5) : 0) - this.bobAmt) * Math.min(1, 8 * dt);
-        this.bob += speed * dt * 2.2;
-        const bobY = Math.sin(this.bob * 2) * 0.035 * this.bobAmt;
+        // (about three bounces a second at a run: it was four and a half, which with the hands riding on it looked frantic)
+        this.bob += speed * dt * 1.5;
+        const bobY = Math.sin(this.bob * 2) * 0.025 * this.bobAmt;
         if (!this.vr && this.onGround && this.mode === "walk" && this.pos.y - this.lastY > 0.15 && this.pos.y - this.lastY < 1.2) this.stepOffset -= this.pos.y - this.lastY;
         this.lastY = this.pos.y;
         this.stepOffset *= Math.exp(-11 * dt);

@@ -70,6 +70,14 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Hands fix and calmer running**: stretching the new arm model's palm and fingers to the rig's measurements made long
+  spindly fingers (its first segments are about 0.6 of the rig's) and put the thumb's base at the rig's thumb joint, so
+  the thumb disappeared. `ArmData.keep` (set by `game/fpArms.ts`): every hand bone sits at its own rest place under its
+  parent and only takes the rig joint's rotation; the forearm bones are widened (1.3 at the elbow, 1.12 mid) since the
+  rig's forearm is longer than the model's. Bora's arm code path is unchanged when `keep` is off. Run/walk motion: the
+  hands' `bob` rate is `1.1 + speed * 0.55` (was `1.2 + speed * 1.1`), sprint pump `bob * 1.6` with about half the
+  amplitude, walk amplitudes about two thirds; the camera's head bob (`world/player.ts`) runs at `speed * 1.5` (was 2.2)
+  with 0.025 m (was 0.035).
 - **Realistic first-person arms** (`game/fpArms.ts`, `assets/hands/hands.glb`): the artist's rigged arms
   (`assets-src/fps-hands.blend`) exported by `scripts/build-hands.py` (needs `pip install bpy`, run with `python -I`):
   bones renamed to Bora's names, palm bones folded into the hand, the wrist twist bone moved to mid-forearm, upper arms

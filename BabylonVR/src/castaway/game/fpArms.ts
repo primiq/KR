@@ -21,7 +21,7 @@ export function loadFpArms() {
     let body: THREE.SkinnedMesh | null = null;
     gltf.scene.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh && !body) body = o as THREE.SkinnedMesh; });
     if (!body) throw new Error('no skinned mesh');
-    const make = (s: 'L' | 'R') => { const A = armData(body!, s, 1); A.unit = RIG_KNUCKLES / A.knuckles; return A; };
+    const make = (s: 'L' | 'R') => { const A = armData(body!, s, 1); A.unit = RIG_KNUCKLES / A.knuckles; A.keep = true; return A; };
     arms = { L: make('L'), R: make('R') };
   }).catch((e) => { console.error('first-person arms failed to load', e); loading = false; });
 }

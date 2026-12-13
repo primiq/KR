@@ -838,7 +838,8 @@ export class ViewModel {
     this.walkK += (moving - this.walkK) * (1 - Math.exp(-dt * 8));
     const spr = s.sprinting && s.speed > 3 && s.onGround && !s.swimming ? 1 : 0;
     this.sprintK += (spr - this.sprintK) * (1 - Math.exp(-dt * 7));
-    this.bob += dt * (1.2 + s.speed * 1.1);
+    // (the walk and run rhythm: about a stride a second walking, a little quicker running, not the frantic pumping it was)
+    this.bob += dt * (1.1 + s.speed * 0.55);
     this.swimPh += dt * (3.2 + s.speed * 1.4);
     this.drinkT += dt;
     this.drinkK += ((this.drinkWas && !s.swimming ? 1 : 0) - this.drinkK) * (1 - Math.exp(-dt * 7));
@@ -882,20 +883,20 @@ export class ViewModel {
 
     // walk bob: hands alternate
     const ph = this.bob * 2, wk = this.walkK;
-    pr.dy += wk * (0.006 * Math.abs(Math.sin(ph)) + 0.004 * Math.sin(ph));
-    pl.dy += wk * (0.006 * Math.abs(Math.cos(ph)) - 0.004 * Math.sin(ph));
-    pr.dz += wk * 0.012 * Math.sin(ph + 0.4); pl.dz -= wk * 0.012 * Math.sin(ph + 0.4);
-    pr.dx += wk * 0.007 * Math.sin(ph * 0.5); pl.dx += wk * 0.007 * Math.sin(ph * 0.5);
-    pr.fz += wk * 0.03 * Math.sin(ph);
+    pr.dy += wk * (0.004 * Math.abs(Math.sin(ph)) + 0.003 * Math.sin(ph));
+    pl.dy += wk * (0.004 * Math.abs(Math.cos(ph)) - 0.003 * Math.sin(ph));
+    pr.dz += wk * 0.008 * Math.sin(ph + 0.4); pl.dz -= wk * 0.008 * Math.sin(ph + 0.4);
+    pr.dx += wk * 0.005 * Math.sin(ph * 0.5); pl.dx += wk * 0.005 * Math.sin(ph * 0.5);
+    pr.fz += wk * 0.02 * Math.sin(ph);
 
     // sprint: arms pump, tool tilts down/back
     const sk = this.sprintK;
     if (sk > 0.001) {
-      const sp = this.bob * 2.2;
-      pr.dy += -0.04 * sk + 0.025 * sk * Math.cos(sp); pr.dz += 0.01 * sk + 0.05 * sk * Math.sin(sp); pr.dx -= 0.01 * sk;
-      pl.dy += -0.03 * sk - 0.025 * sk * Math.cos(sp); pl.dz += 0.01 * sk - 0.05 * sk * Math.sin(sp);
+      const sp = this.bob * 1.6;
+      pr.dy += -0.04 * sk + 0.012 * sk * Math.cos(sp); pr.dz += 0.01 * sk + 0.024 * sk * Math.sin(sp); pr.dx -= 0.01 * sk;
+      pl.dy += -0.03 * sk - 0.012 * sk * Math.cos(sp); pl.dz += 0.01 * sk - 0.024 * sk * Math.sin(sp);
       pr.fz += -0.3 * sk; pr.fx += -0.2 * sk; pl.fz += -0.2 * sk;
-      pr.ey += 0.04 * sk * Math.sin(sp); pl.ey -= 0.04 * sk * Math.sin(sp);
+      pr.ey += 0.025 * sk * Math.sin(sp); pl.ey -= 0.025 * sk * Math.sin(sp);
       rigDy -= 0.012 * sk; rigRx += 0.03 * sk;
       pr.curl += 0.03 * sk;
     }

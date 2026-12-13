@@ -205,6 +205,9 @@ export interface ArmData {
   fore: number; len: number[]; palm: number; knuckles: number;
   /** model units to metres */
   unit: number;
+  /** keep the model's own hand shape (each bone at its rest place under its parent, only turned like the rig's joint)
+   *  instead of stretching the palm, fingers and thumb to the rig's measurements */
+  keep?: boolean;
 }
 /** a forearm and hand cut from a body (with weights only on their own bones), and the frames to drive them by. Any model
  *  whose arm bones carry Bora's names will do (the first-person arms, game/fpArms.ts, are built that way). */
@@ -333,13 +336,21 @@ export function makeArm(A: ArmData, m: THREE.Material, parent: THREE.Object3D): 
       y.subVectors(W, E).normalize();
       z.set(0, 0, 1).applyQuaternion(wristQ); z.addScaledVector(y, -z.dot(y)).normalize(); x.crossVectors(y, z);
       fq.setFromRotationMatrix(b.makeBasis(x, y, z));
-      put(0, fq, E); put(1, fq, mid.lerpVectors(E, W, 0.5));
+      // (a model kept to its own shape: the rig's forearm is longer than its own, so it is filled out to match, thicker
+      //  towards the elbow)
+      if (A.keep) { put(0, fq, E, sv.set(1.3, 1, 1.3)); put(1, fq, mid.lerpVectors(E, W, 0.5), vb.set(1.12, 1, 1.12)); }
+      else { put(0, fq, E); put(1, fq, mid.lerpVectors(E, W, 0.5)); }
       // (no elbow, in a headset: your body's own arm reaches the wrist, so the forearm folds away into it)
       if (!j.elbow) for (const i of [0, 1]) { world[i].compose(W, Q.copy(fq).multiply(A.frameInv[i]), mid.setScalar(SCALE * 1e-3)); }
       // his hand takes the rig's measurements, so every grip in the game (tuned for the rig's hand) closes his fingers and
       // thumb round the item just as it closes the rig's: the palm as long and wide as the rig's, each finger and thumb
       // segment starting at the rig's joint and as long as the rig's
       const at = (o: THREE.Object3D, v: THREE.Vector3) => o.getWorldPosition(v);
+      if (A.keep) {
+        put(2, wristQ, W);
+        j.fingers.forEach((f, k) => f.forEach((o, s) => { const i = 6 + k * 3 + s; put(i, frameOf(o, G), under(i)); }));
+        put(3, frameOf(j.thumb[0], G), under(3)); put(4, frameOf(j.thumb[1], G), under(4)); put(5, frameOf(j.thumb[1], G), under(5));
+      } else {
       const F = j.fingers, wide = at(F[0][0], va).distanceTo(at(F[3][0], vb)) / (A.knuckles * SCALE);
       const palmL = at(F[1][0], va).distanceTo(W) / (A.palm * SCALE);
       put(2, wristQ, W, sv.set(wide, palmL, wide));
@@ -351,6 +362,7 @@ export function makeArm(A: ArmData, m: THREE.Material, parent: THREE.Object3D): 
       const t0 = at(j.thumb[0], va).distanceTo(at(j.thumb[1], vb));
       seg(3, j.thumb[0], t0); seg(4, j.thumb[1], t0 * 0.83);
       put(5, frameOf(j.thumb[1], G), under(5), sv.set(wide, t0 * 0.6 / (A.len[5] * SCALE), wide));
+      }
       pinv.copy(parent.matrixWorld).invert();
       bones.forEach((bn, i) => { bn.matrix.multiplyMatrices(pinv, world[i]); bn.matrixWorldNeedsUpdate = true; });
       parent.updateMatrixWorld(true);

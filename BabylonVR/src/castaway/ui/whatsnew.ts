@@ -6,6 +6,13 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-28", title: "Better hands, calmer running",
+        items: [
+            "The new first-person hands keep their natural shape now: proper thumbs, fingers the right length, and a fuller forearm. They still close round whatever you hold.",
+            "Walking and running no longer shake your hands about so much: the bob follows a steadier stride and moves about half as far, and the view bounces less too.",
+        ],
+    },
+    {
         date: "2026-12-27", title: "Realistic first-person hands",
         items: [
             "Your hands and forearms in first person are now a proper, realistic model, with shaped knuckles, fingers and thumbs, in your chosen skin tone.",
