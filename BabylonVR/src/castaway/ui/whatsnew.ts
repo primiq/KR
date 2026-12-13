@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-24", title: "Felled trees stay down, and softer far shadows",
+        items: [
+            "A tree you fell now stays lying where it landed instead of fading away. Chop the trunk for more wood, about half as much again as felling it gave you, until it is all gone. Aim anywhere along it: the prompt shows how much wood is left.",
+            "Felled trees are shared with everyone on your island and kept when you save. One clears away by itself once a new tree has grown on its stump, and if too many are lying about, the oldest goes.",
+            "Shadows now fade out softly into the distance instead of stopping at a hard line, so a far tree's shadow no longer shows up as a dark blob on an open hillside.",
+        ],
+    },
+    {
         date: "2026-12-23", title: "Leafy green bushes, and sunlight through the leaves",
         items: [
             "Bushes are green and leafy again instead of dark round blobs: half their leaves were lit from the wrong side and came out almost black.",

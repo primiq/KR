@@ -1,3 +1,5 @@
+// (first: patches Babylon's lighting snippet before anything compiles a shader)
+import "./render/shadowFade";
 import { diagEngine, diagStage, SAFE } from "./ui/diag";
 import { setTelemetry, startTelemetry, telemetryOn, track } from "./net/telemetry";
 import { SAX as SUB_SAX, SAZ as SUB_SAZ } from "./world/sub";

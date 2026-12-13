@@ -50,6 +50,7 @@ export class WorldSync {
 
         // ---- local changes -> events
         resources.onNode = (n, h) => session.sendEvent({ k: "n", i: resources.nodeId(n), l: +n.left.toFixed(2), x: +h.x.toFixed(1), z: +h.z.toFixed(1) });
+        resources.onLog = (i, wood) => session.sendEvent({ k: "lg", i, l: +wood.toFixed(2) });
         resources.pickups.onSpawn = (p) => session.sendEvent({ k: "ps", n: p.nid, id: p.id, c: p.count, d: p.dur, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2) });
         resources.pickups.onRemove = (p) => session.sendEvent({ k: "pr", n: p.nid });
         resources.pickups.onCount = (p) => session.sendEvent({ k: "pc", n: p.nid, c: p.count });
@@ -228,6 +229,7 @@ export class WorldSync {
     detach() {
         const { resources, building, structures } = this.game;
         resources.onNode = null;
+        resources.onLog = null;
         resources.pickups.onSpawn = resources.pickups.onRemove = resources.pickups.onCount = null;
         building.onPlace = building.onRemove = building.onUpgrade = null;
         building.onWindow = null;
@@ -305,6 +307,7 @@ export class WorldSync {
                 r.applyNode(n, e.l, hx, hz);
                 break;
             }
+            case "lg": r.applyLog(e.i, e.l); break;
             case "ps": if (!r.pickups.byId.has(e.n)) r.pickups.spawn(e.id, e.c, e.x, e.y, e.z, e.d ?? undefined, e.n, true); break;
             case "pr": { const p = r.pickups.byId.get(e.n); if (p) r.pickups.remove(p, true); break; }
             case "pc": { const p = r.pickups.byId.get(e.n); if (p) p.count = e.c; break; }

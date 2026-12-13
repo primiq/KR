@@ -70,6 +70,19 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Lying felled trees, shadow fade**: (1) A felled tree no longer fades 6 s after landing. `Faller` (resources.ts)
+  keeps `node`, `wood` (half the standing tree's `total`), `jolt` and `gone`; it lies until chopped up or until its
+  node respawns (`respawnNode` clears it), at most `MAX_LOGS` (40), oldest first. New `Target` `{ type: "log" }` from
+  `logHit` (six spheres along the lying trunk) in `findTarget` and in `touching` (headsets). game.ts: prompt "Fallen
+  tree / palm ... chop it up for wood (N left)", a hit gives wood at the tool's wood rate via `chopLog`, which breaks
+  it up (chips, sawdust, leaves) at 0. Players, skinned animals and stalkers compare distances with logs as with
+  nodes. Sync: event `{ k: "lg", i: node index, l: wood }` (`onLog`, `applyLog`). Saves: a depleted node's row gains
+  `[wood, direction]` (`logState`), and `restoreNode` lays it straight down (`fell(..., lying)`); old saves just have
+  none. A felled palm drops coconuts only for the client that felled it (`local`). (2) Cascaded shadows stopped dead
+  at `shadowMaxZ`; a low sun threw far crowns onto open slopes as blobs with no trunk (player screenshot from a raft).
+  `render/shadowFade.ts`, imported first in main.ts, patches Babylon's `lightFragment` include so a CSM shadow eases
+  to nothing over the last 40% of the range (warns and does nothing if the anchor text changes on a Babylon update).
+
 - **Bushes and leaf light**: bushes rendered near black. Isolated in a test page (scratch `bdiag.cjs`, a bush's pixels
   with each factor switched off): `twoSidedLighting` flipped the outward crown normals of back-facing leaf cards into
   the bush (18,34,17 to 124,146,73 when off); SSAO on PC High darkens them further (left as is). `bushMat.twoSidedLighting

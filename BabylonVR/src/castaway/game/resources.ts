@@ -476,7 +476,8 @@ export type Target =
     | { type: "pickup"; pickup: Pickup; dist: number; point: Vector3 }
     | { type: "spring"; spring: Spring; dist: number; point: Vector3 }
     | { type: "sea"; dist: number; point: Vector3 }
-    | { type: "flower"; hit: FlowerHit; dist: number; point: Vector3 };
+    | { type: "flower"; hit: FlowerHit; dist: number; point: Vector3 }
+    | { type: "log"; log: FallenLog; dist: number; point: Vector3 };
 
 export function raySphere(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, cx: number, cy: number, cz: number, r: number): number {
     const lx = cx - ox, ly = cy - oy, lz = cz - oz;
@@ -495,7 +496,16 @@ interface Faller {
     mesh: Mesh; t: number; base: THREE.Quaternion; scale: THREE.Vector3;
     axis: THREE.Vector3; dx: number; dz: number; x: number; y: number; z: number;
     H: number; final: number; fall: number; impacted: boolean; leafT: number; palm: boolean;
+    /** felled here (a palm drops its coconuts only for the one who felled it, so they are not doubled) */
+    local: boolean;
+    /** the tree it was, the wood still in the trunk lying on the ground, a jolt when it is chopped (seconds since), and
+     *  once it is chopped up or the tree has grown back: seconds into fading away (-1 while it lies there) */
+    node: ResNode; wood: number; woodTotal: number; jolt: number; gone: number;
 }
+/** A felled tree lying on the ground: chop it up for more wood until it is gone (Resources.chopLog). */
+export type FallenLog = Readonly<Pick<Faller, "node" | "wood" | "woodTotal" | "palm">>;
+/** at most this many felled trees lie about at once (the oldest clears away first) */
+const MAX_LOGS = 40;
 interface Wobble { node: ResNode; t: number; ax: number; az: number; k: number; amp: number }
 const _fq = new THREE.Quaternion();
 
@@ -567,6 +577,16 @@ export class Resources {
                 if (d < bd) { bd = d; best = { type: "node", node: n, dist: 0, point: p.clone() }; }
             }
         }
+        // (and a felled tree's trunk lying on the ground)
+        for (const f of this.fallers) {
+            if (f.gone >= 0 || !f.impacted || f.wood <= 0 || Math.hypot(f.x - p.x, f.z - p.z) > f.H + pad + 2) continue;
+            const sn = Math.sin(f.final), cs = Math.cos(f.final);
+            for (let k = 0; k < 6; k++) {
+                const sl = (0.08 + k * 0.15) * f.H, r = k < 4 ? 0.5 : 0.9;
+                const d = Math.hypot(f.x + f.dx * sn * sl - p.x, f.y + cs * sl + 0.25 - p.y, f.z + f.dz * sn * sl - p.z) - r;
+                if (d < bd) { bd = d; best = { type: "log", log: f, dist: 0, point: p.clone() }; }
+            }
+        }
         return best;
     }
 
@@ -583,6 +603,8 @@ export class Resources {
                 if (t >= 0 && t < bt) { bt = t; best = { type: "node", node: n, dist: t, point: new Vector3(ox + dx * t, oy + dy * t, oz + dz * t) }; }
             }
         }
+        const lg = this.logHit(ox, oy, oz, dx, dy, dz, bt, assist);
+        if (lg) { bt = lg.dist; best = lg; }
         for (const p of this.pickups.items) {
             const ex = p.x - ox, ez = p.z - oz;
             if (ex * ex + ez * ez > (reach + 1) * (reach + 1)) continue;
@@ -704,19 +726,23 @@ export class Resources {
     get nodeList() { return this.veg.nodes; }
 
     /** Network snapshot: put a node straight into a state, no effects. */
-    restoreNode(node: ResNode, left: number, respawnIn: number) {
+    restoreNode(node: ResNode, left: number, respawnIn: number, logWood = 0, logDir = 0) {
         node.left = Math.max(0, left);
         if (left <= 0) {
             node.depleted = true;
             node.respawnAt = this.grow + respawnIn;
             node.setDepleted(true);
             this.depleted.add(node);
+            // its felled tree, still lying where it fell
+            if (logWood > 0 && node.fall) this.fell(node, node.x - Math.sin(logDir), node.z - Math.cos(logDir), false, logWood);
         } else if (node.kind === "stone" || node.kind === "ore") node.pose?.(0, 0, 0, 0.58 + 0.42 * (node.left / node.total));
     }
 
     respawnIn(node: ResNode) { return Math.max(1, node.respawnAt - this.grow); }
 
-    private fell(node: ResNode, px: number, pz: number, local = true) {
+    /** `lying`: put it straight down on the ground (a saved or joined world), with that much wood left in it */
+    private fell(node: ResNode, px: number, pz: number, local = true, lying = -1) {
+        this.logOf(node)?.let();
         const f = node.fall!;
         const mesh = this.veg.template(f.geo).clone("felled")!;
         mesh.setEnabled(true);
@@ -737,10 +763,81 @@ export class Resources {
         const crown = H * 0.82;
         const gy = heightAt(node.x + dx * crown, node.z + dz * crown);
         const final = clamp(Math.acos(clamp((gy - node.y + 0.25) / H, -1, 1)), 1.05, 1.62);
-        this.fallers.push({
-            mesh, t: 0, base: quat.clone(), scale: scl.clone(), axis: new THREE.Vector3(dz, 0, -dx), dx, dz,
-            x: node.x, y: node.y, z: node.z, H, final, fall: 1.25 + H * 0.045, impacted: false, leafT: 0, palm: node.kind === "palm" && local,
-        });
+        const fall = 1.25 + H * 0.045, woodTotal = Math.round(node.total * 0.5);
+        const lg: Faller = {
+            mesh, t: lying >= 0 ? fall + 2 : 0, base: quat.clone(), scale: scl.clone(), axis: new THREE.Vector3(dz, 0, -dx), dx, dz,
+            x: node.x, y: node.y, z: node.z, H, final, fall, impacted: lying >= 0, leafT: 0, palm: node.kind === "palm", local,
+            node, wood: lying >= 0 ? Math.min(lying, woodTotal) : woodTotal, woodTotal, jolt: 9, gone: -1,
+        };
+        this.fallers.push(lg);
+        if (lying >= 0) this.pose(lg, lg.final);
+        // too many lying about: the oldest one clears away
+        const lyingNow = this.fallers.filter((g) => g.gone < 0);
+        if (lyingNow.length > MAX_LOGS) lyingNow[0].gone = 0;
+    }
+
+    private pose(f: Faller, ang: number) {
+        _fq.setFromAxisAngle(f.axis, ang).multiply(f.base);
+        f.mesh.rotationQuaternion!.set(_fq.x, _fq.y, _fq.z, _fq.w);
+    }
+
+    /** the felled tree of a node, while it is still lying there (with a helper to clear it away) */
+    private logOf(node: ResNode): { f: Faller; let: () => void } | null {
+        const f = this.fallers.find((g) => g.node === node && g.gone < 0);
+        return f ? { f, let: () => { f.gone = 0; } } : null;
+    }
+
+    /** wood left in a node's felled tree and which way it lies (for saves), or null */
+    logState(node: ResNode): [number, number] | null {
+        const f = this.fallers.find((g) => g.node === node && g.gone < 0 && g.wood > 0);
+        return f ? [Math.ceil(f.wood), +Math.atan2(f.dx, f.dz).toFixed(2)] : null;
+    }
+
+    /** a felled tree lying where it is aimed at along the trunk (spheres from the stump to the crown) */
+    private logHit(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, assist: number): Target | null {
+        let best: Target | null = null, bt = reach;
+        for (const f of this.fallers) {
+            if (f.gone >= 0 || !f.impacted || f.wood <= 0) continue;
+            if (Math.hypot(f.x - ox, f.z - oz) > reach + f.H + 1) continue;
+            const sn = Math.sin(f.final), cs = Math.cos(f.final);
+            for (let k = 0; k < 6; k++) {
+                const s = (0.08 + k * 0.15) * f.H, r = (k < 4 ? 0.5 : 0.9) * assist;
+                const cx = f.x + f.dx * sn * s, cy = f.y + cs * s + 0.25, cz = f.z + f.dz * sn * s;
+                const t = raySphere(ox, oy, oz, dx, dy, dz, cx, cy, cz, r);
+                if (t >= 0 && t < bt) { bt = t; best = { type: "log", log: f, dist: t, point: new Vector3(ox + dx * t, oy + dy * t, oz + dz * t) }; }
+            }
+        }
+        return best;
+    }
+
+    /** someone else chopped a felled tree */
+    onLog: ((nodeIndex: number, wood: number) => void) | null = null;
+
+    /** Chop `amount` of wood off a felled tree; true when that was the last of it (it breaks up and is gone). */
+    chopLog(log: FallenLog, amount: number, remote = false): boolean {
+        const f = log as Faller;
+        if (f.gone >= 0) return true;
+        f.wood = Math.max(0, f.wood - amount);
+        f.jolt = 0;
+        if (!remote) this.onLog?.(this.nodeId(f.node), f.wood);
+        if (f.wood > 0) return false;
+        // the last of it: a shower of chips and a puff of sawdust along the trunk, then it is gone
+        const sn = Math.sin(f.final), cs = Math.cos(f.final);
+        for (const s of [0.2, 0.5, 0.8]) {
+            const p = new Vector3(f.x + f.dx * sn * s * f.H, f.y + cs * s * f.H + 0.3, f.z + f.dz * sn * s * f.H);
+            this.fx.burst(p, [0x8a5e34, 0x6b4426, 0xb08a5a], "wood", 10, 3);
+            this.fx.puff(p, 0.9, 4, 0.9);
+        }
+        this.fx.scatterLeaves(new Vector3(f.x + f.dx * sn * f.H * 0.8, f.y + 1, f.z + f.dz * sn * f.H * 0.8), DRY_LEAF, 16, 1.8);
+        f.gone = 0;
+        return true;
+    }
+
+    /** Network: a felled tree was chopped down to this much wood by someone else. */
+    applyLog(nodeIndex: number, wood: number) {
+        const n = this.nodeAt(nodeIndex);
+        const f = n && this.fallers.find((g) => g.node === n && g.gone < 0);
+        if (f && wood < f.wood) this.chopLog(f, f.wood - wood, true);
     }
 
     /** regrowth time only counts while you are on the main island */
@@ -822,7 +919,7 @@ export class Resources {
                     this.fx.scatterLeaves(new Vector3(ix, iy + 1.2, iz), DRY_LEAF, 30, 2.6);
                     this.fx.burst(new Vector3(ix, iy + 0.3, iz), [0x8a5e34, 0x6b4426], "wood", 10, 3.2);
                     // a palm sheds its coconuts when it hits the ground
-                    if (f.palm) {
+                    if (f.palm && f.local) {
                         for (let k = 0; k < 1 + Math.floor(Math.random() * 3); k++) {
                             const a = Math.random() * 6.283, d = 0.6 + Math.random() * 1.6;
                             const cx = ix + Math.cos(a) * d, cz = iz + Math.sin(a) * d, ch = heightAt(cx, cz);
@@ -833,11 +930,14 @@ export class Resources {
                 }
                 ang = f.final - 0.085 * Math.exp(-6 * u) * Math.abs(Math.sin(u * 13));
             }
-            _fq.setFromAxisAngle(f.axis, ang).multiply(f.base);
-            f.mesh.rotationQuaternion!.set(_fq.x, _fq.y, _fq.z, _fq.w);
-            // a while after it lands it fades away where it lies (at its own size: shrinking looked wrong)
-            if (f.t > f.fall + 6) {
-                const s = Math.max(0, 1 - (f.t - f.fall - 6) / 1.5);
+            // a chop jolts the trunk where it lies
+            if (f.jolt < 0.6) { f.jolt += dt; ang += 0.025 * Math.exp(-9 * f.jolt) * Math.sin(f.jolt * 40); }
+            this.pose(f, ang);
+            // it lies there until it is chopped up (or the tree has grown back): then it fades away where it lies (at its
+            // own size: shrinking looked wrong)
+            if (f.gone >= 0) {
+                f.gone += dt;
+                const s = Math.max(0, 1 - f.gone / 0.9);
                 f.mesh.visibility = s;
                 if (s < 0.98) shadowCasters.delete(f.mesh);
                 if (s <= 0) {
@@ -869,6 +969,7 @@ export class Resources {
 
     respawnNode(n: ResNode) {
         if (!n.depleted) return;
+        this.logOf(n)?.let();
         n.depleted = false;
         n.left = n.total;
         n.setDepleted(false);

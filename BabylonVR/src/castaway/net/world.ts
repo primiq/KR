@@ -20,7 +20,8 @@ export function captureWorld(g: Game) {
     const nodes: number[][] = [];
     r.nodeList.forEach((n, i) => {
         if (n.pool !== undefined) return;
-        if (n.depleted) nodes.push([i, 0, +r.respawnIn(n).toFixed(0)]);
+        // (a felled tree still lying there: the wood left in it and which way it lies)
+        if (n.depleted) nodes.push([i, 0, +r.respawnIn(n).toFixed(0), ...(r.logState(n) ?? [])]);
         else if (n.left < n.total) nodes.push([i, +n.left.toFixed(2), 0]);
     });
     return {
@@ -62,7 +63,7 @@ export function applyWorld(g: Game, snap: any) {
     const r = g.resources;
     r.pickups.clear();
     for (const [nid, id, c, d, x, y, z] of snap.pickups ?? []) r.pickups.spawn(id, c, x, y, z, d ?? undefined, nid, true);
-    for (const [i, left, rin] of snap.nodes ?? []) { const n = r.nodeAt(i); if (n) r.restoreNode(n, left, rin); }
+    for (const [i, left, rin, logWood, logDir] of snap.nodes ?? []) { const n = r.nodeAt(i); if (n) r.restoreNode(n, left, rin, logWood ?? 0, logDir ?? 0); }
     // (the desert's dug sand first: what stands on it is placed on the ground as it is)
     g.under.desert?.restore(snap.sand);
     for (const [t, i, j, a, H, L, d] of snap.pieces ?? []) g.building.placeRemote(t as PieceKind, i, j, a, H, L ?? 0, d ?? 0);

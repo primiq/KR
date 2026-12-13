@@ -1600,6 +1600,13 @@ export class Game {
             }
             case "sea":
                 return this.hud.setPrompt(null);
+            case "log": {
+                const name = t.log.palm ? "Fallen palm" : "Fallen tree", rate = def?.tool?.gather.wood ?? 0;
+                if (!def?.tool) return this.hud.setPrompt(name, "Equip a tool to chop it up", false);
+                if (rate <= 0) return this.hud.setPrompt(name, "This tool can’t chop wood", false);
+                if (t.dist > def.tool.reach) return this.hud.setPrompt(name, "Move closer", false);
+                return this.hud.setPrompt(name, `${click} chop it up for wood (${Math.ceil(t.log.wood)} left)`, true);
+            }
             case "flower": {
                 const f = FLOWERS[t.hit.k], plant = def?.flower !== undefined ? ` &nbsp;·&nbsp; ${click} plant yours here` : "";
                 return this.hud.setPrompt(t.hit.planted ? `${f.name} (planted)` : f.name, key("E", t.hit.planted ? "pick it up" : "pick") + plant, true);
@@ -1710,9 +1717,9 @@ export class Game {
         const t = forced ?? (ug.active ? null : this.resources.findTarget(eye, this.dir, def.tool.reach, this.assist));
         const an = ug.active || forced ? null : this.fauna.raycast(eye, this.dir, def.tool.reach, this.assist);
         // a pickaxe-class swing: mining ore underground, or digging for the way down
-        if (!forced && ug.swing(eye, this.dir, held!.id, t && t.type === "node" ? t.dist : 99, this.assist)) { this.vr.haptic?.(0.6); this.wearHeld(); return; }
+        if (!forced && ug.swing(eye, this.dir, held!.id, t && (t.type === "node" || t.type === "log") ? t.dist : 99, this.assist)) { this.vr.haptic?.(0.6); this.wearHeld(); return; }
         const pl = forced ? null : this.net.rayPlayer?.(eye, this.dir, def.tool.reach) ?? null;
-        if (pl && (!an || pl.dist < an.dist) && (!t || t.type !== "node" || pl.dist < t.dist)) {
+        if (pl && (!an || pl.dist < an.dist) && (!t || (t.type !== "node" && t.type !== "log") || pl.dist < t.dist)) {
             this.net.hitPlayer?.(pl.id, def.tool.dmg * (0.85 + Math.random() * 0.3));
             this.sfx.thwack();
             player.shake(0.35);
@@ -1722,18 +1729,35 @@ export class Game {
             return;
         }
         const sk = ug.active || forced ? null : this.stalkers.raycast(eye, this.dir, def.tool.reach, this.assist);
-        if (sk && (!an || sk.dist < an.dist) && (!t || t.type !== "node" || sk.dist < t.dist)) { this.hitStalker(sk.s); return; }
+        if (sk && (!an || sk.dist < an.dist) && (!t || (t.type !== "node" && t.type !== "log") || sk.dist < t.dist)) { this.hitStalker(sk.s); return; }
         const md = ug.active || forced ? null : this.druids.raycast(eye, this.dir, def.tool.reach);
-        if (md !== null && (!an || md < an.dist) && (!t || t.type !== "node" || md < t.dist)) {
+        if (md !== null && (!an || md < an.dist) && (!t || (t.type !== "node" && t.type !== "log") || md < t.dist)) {
             this.druids.hit(def.tool.dmg, player.pos.x, player.pos.z);
             player.shake(0.3); this.resources.burst(eye.add(this.dir.scale(md)), "leaf", 8); this.vr.haptic?.(0.8);
             this.wearHeld();
             return;
         }
-        if (an && (!t || t.type !== "node" || an.dist < t.dist)) { this.hitAnimal(an.a, def.tool.dmg); return; }
+        if (an && (!t || (t.type !== "node" && t.type !== "log") || an.dist < t.dist)) { this.hitAnimal(an.a, def.tool.dmg); return; }
         if (!t && !forced && this.digWith(held!.id, eye, this.dir, def.tool.reach)) return;
         if (!t) { this.sfx.hit("leaf"); return; }
         this.vr.haptic?.(0.55);
+        // a felled tree lying on the ground: chop it up for more wood until it is gone
+        if (t.type === "log") {
+            const rate = def.tool.gather.wood ?? 0;
+            if (rate <= 0) { this.sfx.denied(); return; }
+            let amount = Math.max(1, Math.round(rate * (0.8 + Math.random() * 0.4)));
+            amount = Math.min(amount, Math.ceil(t.log.wood));
+            const fit = this.inv.canFit("wood", amount);
+            if (fit <= 0) { this.hud.message("Inventory full"); this.sfx.denied(); return; }
+            this.inv.add("wood", fit);
+            this.hud.gain("wood", fit);
+            this.resources.burst(t.point, "wood", 11);
+            this.player.shake(0.22);
+            this.sfx.hit("wood");
+            if (this.resources.chopLog(t.log, fit)) this.sfx.creak();
+            this.wearHeld();
+            return;
+        }
         if (t.type !== "node" || t.node.gather === "berries") { this.sfx.hit("leaf"); return; }
         const n = t.node;
         const gk = n.gather as GatherKind;
