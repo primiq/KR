@@ -1,5 +1,6 @@
 // (first: patches Babylon's lighting snippet before anything compiles a shader)
 import "./render/shadowFade";
+import { MenuBackdrop } from "./render/menuBackdrop";
 import { diagEngine, diagStage, SAFE } from "./ui/diag";
 import { setTelemetry, startTelemetry, telemetryOn, track } from "./net/telemetry";
 import { SAX as SUB_SAX, SAZ as SUB_SAZ } from "./world/sub";
@@ -1365,25 +1366,11 @@ async function main() {
         vegetation.setGrassLight(clock.day);
         syncCasters();
     });
-    // ---- behind the open menu (the board on a flat screen: solid, over most of the screen) the world is drawn 20 times a
-    //      second instead of every frame, which spares the phone or PC most of its work while you sort your bag or read
-    //      the map. Touching, clicking, scrolling, moving the mouse or typing draws straight away, so the menu itself
-    //      answers at full speed. (Game time is capped at 50 ms a step, so the clock, hunger and multiplayer run as before;
-    //      a frame that is not drawn keeps showing the last one.)
-    let menuDrawn = 0, menuPoke = true;
-    const poke = () => { menuPoke = true; };
-    for (const ev of ["pointermove", "pointerdown", "pointerup", "wheel", "keydown"]) window.addEventListener(ev, poke, { passive: true, capture: true });
+    // ---- behind the open menu (the board on a flat screen: solid, over most of the screen) the world is a still picture,
+    //      taken as the menu opens: each frame runs the game but draws only that and the board (render/menuBackdrop.ts)
+    const backdrop = new MenuBackdrop(scene, camera);
     engine.runRenderLoop(() => {
-        if (board.flat && game.hud.inventoryOpen && !vrActive()) {
-            const now = performance.now();
-            if (!menuPoke && now - menuDrawn < 48) return;
-            // (Babylon times animations and the wind from the gap since the last browser frame: make it the gap since the
-            //  last drawn one, so nothing slows down behind the menu)
-            (engine as unknown as { _deltaTime: number })._deltaTime = Math.min(100, now - menuDrawn);
-            menuDrawn = now;
-            menuPoke = false;
-        } else menuPoke = true;
-        scene.render();
+        if (!backdrop.frame(board.flat && game.hud.inventoryOpen && !vrActive(), board.flatLayer)) scene.render();
     });
     // ---- less CPU per frame (the WebGL counterpart of WebGPU's snapshot rendering, which needs WebGPU: Quest's browser
     //      has no WebGPU for headsets). Most of the ~1500 meshes are thin-instance hosts at the origin that never move (the

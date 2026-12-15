@@ -6,6 +6,13 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-29", title: "A fast menu, and thumbs the right way round",
+        items: [
+            "Opening the menu to craft no longer drags the game down. The moment it opens, the island behind it is kept as a still picture, so the game no longer draws the whole world under the menu every frame. Everything keeps running underneath, and the island is back the moment you close it.",
+            "Your first-person hands were turned over, with the thumbs on the far side. Now the thumbs are on your side, wrapped round whatever you hold.",
+        ],
+    },
+    {
         date: "2026-12-28", title: "Better hands, calmer running",
         items: [
             "The new first-person hands keep their natural shape now: proper thumbs, fingers the right length, and a fuller forearm. They still close round whatever you hold.",

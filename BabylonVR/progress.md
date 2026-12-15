@@ -70,6 +70,21 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Menu: the world is a still picture behind it** (`render/menuBackdrop.ts`, replaces the 20 fps throttle in the render
+  loop). On the first frame the flat-screen board is open, the scene is rendered once with the board's layer masked out
+  and the canvas is copied into a DynamicTexture (in `onAfterRenderObservable`, before the browser composites). From then
+  on `MenuBackdrop.frame()` stands in for `scene.render()`: it notifies `onBeforeRenderObservable` (the game update lives
+  there), `onBeforeCameraRenderObservable` (the GUI redraws itself when dirty), draws the backdrop layer and the board's
+  layer straight to the default framebuffer, and notifies `onAfterRenderObservable` (multiplayer sync, the diag render
+  watchdog). Babylon animations and render targets pause meanwhile. Measured in the emulator: 384 draws and 19 ms a frame
+  closed, 3 draws and 3.4 ms open (phone profile 127 draws, 10.7 ms vs 3 draws, 4.1 ms). Tried first: camera layer mask
+  plus `postProcessesEnabled = false`; with the pre-pass renderer the frame only reaches the screen through the
+  post-process chain, so nothing was shown. Remaining cost: a GUI redraw (hover, scroll) re-lays out the visible controls
+  (about 250 on the Craft tab); hand-culling the craft rows was tried and gained nothing (the ScrollViewer already skips
+  rows out of view), so it was reverted.
+- **Hands turned over**: `armData(..., flipPalm)`. The new arms reach along Blender's -Y (Bora's the other way), so the
+  palm normal from the cross product pointed out of the back of the hand and each hand was rolled 180 degrees (thumbs on
+  the far side). `game/fpArms.ts` passes `flipPalm = true`.
 - **Hands fix and calmer running**: stretching the new arm model's palm and fingers to the rig's measurements made long
   spindly fingers (its first segments are about 0.6 of the rig's) and put the thumb's base at the rig's thumb joint, so
   the thumb disappeared. `ArmData.keep` (set by `game/fpArms.ts`): every hand bone sits at its own rest place under its

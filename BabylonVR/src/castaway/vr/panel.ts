@@ -880,6 +880,8 @@ export class VRPanel {
      * filling most of the view, and close (nearer than your own hands, so the mouse or a finger always reaches it).
      */
     flat = false;
+    /** the screen overlay's layer (flat screen), once made */
+    get flatLayer() { return this.flatUI?.layer ?? null; }
     /** the board's controls go onto the screen overlay (flat screen) or back onto the plane (headset) */
     private hostFlat(on: boolean) {
         if (on === this.onFlatUI) return;

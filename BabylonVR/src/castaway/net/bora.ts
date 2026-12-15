@@ -211,7 +211,7 @@ export interface ArmData {
 }
 /** a forearm and hand cut from a body (with weights only on their own bones), and the frames to drive them by. Any model
  *  whose arm bones carry Bora's names will do (the first-person arms, game/fpArms.ts, are built that way). */
-export function armData(body: THREE.SkinnedMesh, side: 'L' | 'R', unit = SCALE): ArmData {
+export function armData(body: THREE.SkinnedMesh, side: 'L' | 'R', unit = SCALE, flipPalm = false): ArmData {
   const names = ARM_BONES(side), all = body.skeleton.bones.map((b) => b.name);
   const map = new Map(names.map((n, i) => [all.indexOf(n), i]));
   const g = body.geometry, P = g.getAttribute('position'), N = g.getAttribute('normal'), UV = g.getAttribute('uv');
@@ -247,7 +247,9 @@ export function armData(body: THREE.SkinnedMesh, side: 'L' | 'R', unit = SCALE):
   const across = at(`DEF-f_index01${side}`).sub(at(`DEF-f_pinky01${side}`));
   const along = at(`DEF-f_middle01${side}`).sub(at(`DEF-hand${side}`));
   // out of the palm: for the right hand thumb x fingers, for the left the other way round
+  // (`flipPalm`: a model whose arms reach the other way, so the same cross product points out of the back of its hand)
   const palm = (side === 'R' ? along.clone().cross(across) : across.clone().cross(along)).normalize();
+  if (flipPalm) palm.negate();
   const parent = names.map((n) => {
     if (n.startsWith('DEF-forearm') && !n.includes('001')) return -1;
     if (n.includes('forearm')) return 0;
