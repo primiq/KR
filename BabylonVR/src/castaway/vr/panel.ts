@@ -1249,16 +1249,16 @@ export class VRPanel {
             chip.thickness = 0;
             chip.paddingRight = "8px";
             const ci = new Image(`cki${r.out}${id}`, iconUrl(id));
-            ci.width = tight ? "32px" : "42px";
-            ci.height = tight ? "32px" : "42px";
-            ci.left = tight ? "6px" : "9px";
+            ci.width = tight ? "32px" : "38px";
+            ci.height = tight ? "32px" : "38px";
+            ci.left = tight ? "6px" : "7px";
             ci.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
             chip.addControl(ci);
             const ct = new TextBlock(`ckt${r.out}${id}`, "");
-            ct.fontSize = tight ? 25 : 30;
+            ct.fontSize = tight ? 25 : 28;
             ct.fontWeight = "bold";
             ct.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-            ct.paddingRight = tight ? "8px" : "12px";
+            ct.paddingRight = tight ? "8px" : "10px";
             chip.addControl(ct);
             chips.addControl(chip);
             costs.push({ id, need, chip, text: ct, tight });
@@ -1303,6 +1303,9 @@ export class VRPanel {
             k.chip.background = enough ? "#3aa58a2e" : "#ff9a8624";
             // (squeezed: what you have only when it is short, else just what it takes, green)
             k.text.text = k.tight && enough ? `${k.need}` : `${Math.min(have, 999)}/${k.need}`;
+            // (long counts a little smaller, so they stay clear of the picture)
+            const n = k.text.text.length;
+            k.text.fontSize = k.tight ? (n > 5 ? 20 : 25) : n > 6 ? 22 : n > 5 ? 25 : 28;
             k.text.color = enough ? GOOD : SHORT;
         });
         c.note.text = near ? r.cost.map(([id]) => costLabel(r, id, ITEMS[id].name)).join(" \u00b7 ") : "\u2692 Needs a workbench nearby";
