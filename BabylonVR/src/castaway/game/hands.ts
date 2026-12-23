@@ -4,6 +4,7 @@ import { flowerGeometry, FLOWERS } from '../world/flowers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ARMOR_TIER_COLOR, ITEMS, type ItemId } from './items';
 import type { BoraArm } from '../net/bora';
+import { barkGeo, flakedGeo, huskGeo, join, paint, pickGeo, ringsGeo, softGeo, stickGeo, stoneGeo, vnoise } from './heldGeo';
 import { fpArmsReady, loadFpArms, makeFpArm } from './fpArms';
 
 export interface ViewState {
@@ -59,31 +60,38 @@ const SK_BASE = new THREE.Color('#c98f66');
 const SKIN_ARM = mat('#c98f66', 0.7, { rim: 0.3 });
 const SKIN_F = mat('#c98f66', 0.7, { rim: 0.3, vc: true });
 /** the realistic arms (game/fpArms.ts) */
-const SKIN_REAL = mat('#c98f66', 0.62, { rim: 0.3 });
+/* (little light of their own: more of it washed out the shading, and pale skin to chalk) */
+const SKIN_REAL = mat('#c98f66', 0.56, { emis: 0.17 });
 /** recolour the first-person hands to the chosen skin */
 export function setViewSkin(hex: string) {
   SK_BASE.set(hex).multiplyScalar(0.96);
   for (const m of [SKIN_ARM, SKIN_F, SKIN_REAL]) { m.color.copy(SK_BASE); m.emissive.copy(SK_BASE); }
+  // (blue sky light bleached the palest tones to grey: a touch of warmth against it, none for the darker ones)
+  const pale = Math.min(1, Math.max(0, (SK_BASE.g - 0.25) / 0.35));
+  SKIN_REAL.color.g *= 1 - 0.1 * pale; SKIN_REAL.color.b *= 1 - 0.24 * pale; SKIN_REAL.emissive.copy(SKIN_REAL.color);
 }
-const WOOD = mat('#8b5e34', 0.85, { rim: 0.12 });
+const WOOD = mat('#8b5e34', 0.8, { emis: 0.2 });
 const WOOD_D = mat('#5f3f22');
-const WOOD_L = mat('#d7b27a');
+const WOOD_L = mat('#d7b27a', 0.85, { emis: 0.2 });
 const LEATHER = mat('#46301f', 0.9);
-const WRAP = mat('#a9854f', 0.95);
-const STONE = mat('#a8a39a', 0.95, { rim: 0.1 });
-const STONE_H = mat('#8d8a83', 0.95, { rim: 0.1 });
-const STEEL = mat('#c9d0d6', 0.28, { metal: 0.55, emis: 0.3, rim: 0.2 });
+const WRAP = mat('#a9854f', 0.95, { emis: 0.2 });
+const STONE = mat('#a39c8f', 0.92, { emis: 0.12 });
+const STONE_P = mat('#b1aca0', 0.92, { emis: 0.12 });
+const STONE_H = mat('#8a857b', 0.8, { emis: 0.12 });
+const BARK = mat('#74533a', 0.95, { emis: 0.16 });
+const COAL = mat('#2b2a2c', 0.45, { emis: 0.1 });
+const STEEL = mat('#c9d0d6', 0.28, { metal: 0.55, emis: 0.2 });
 const DIAMOND_H = mat('#6feeff', 0.12, { metal: 0.2, emis: 0.9, rim: 0.4 });
 const STEEL_EDGE = mat('#f4f8fb', 0.18, { metal: 0.6, emis: 0.5 });
 const IRON = mat('#7b838a', 0.4, { metal: 0.5, emis: 0.28 });
 const VCOL = (() => { const m = mat('#ffffff', 0.9, { vc: true }); m.userData.vcGlow = 0.32; LIVE[LIVE.length - 1].k = 0; return m; })();
 const PAPER_D = mat('#c7bb98', 0.95);
 const BLUE = mat('#3b6fae', 0.8);
-const COCO = mat('#6b4a2c', 0.9, { rim: 0.12 });
-const COCO_R = mat('#8a5528', 0.8, { rim: 0.12 });
+const COCO = mat('#7d5733', 0.92, { emis: 0.16 });
+const COCO_R = mat('#95602f', 0.85, { emis: 0.16 });
 const FLESH = mat('#f2ead6', 0.8);
-const ORE = mat('#6a5b50', 0.95);
-const NUGGET = mat('#e0893f', 0.4, { metal: 0.3, emis: 0.45 });
+const ORE = mat('#77675c', 0.9, { emis: 0.12 });
+const NUGGET = mat('#e0934a', 0.35, { metal: 0.4, emis: 0.25 });
 const CRATE = mat('#7a5230', 0.85, { rim: 0.12 });
 const CLOTH_B = mat('#b8553f', 0.95);
 // castaway sleeve: faded teal
@@ -178,11 +186,16 @@ function rockGeo(r: number, seed: number, sq = 0.8) {
   return g;
 }
 
+const CORD = mat('#b5a066', 0.95, { emis: 0.18 });
+/** one turn of cord round a stick: a little ring, twisted fibres in its shade */
+const cord = (r: number, y: number, w: number, seed = 0) => paint(new THREE.TorusGeometry(r, w, 5, 18).rotateX(Math.PI / 2).rotateY(seed * 1.3).translate(0, y, 0),
+  (x, yy, z) => 0.86 + 0.26 * Math.sin(Math.atan2(z, x) * 22 + (yy - y) / w * 1.6 + seed));
+
 function lashings(y: number, r: number, n = 3) {
   // fibre binding wrapped round the handle just below the head, plus a strap over the head's neck
   const gs: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < n; i++) gs.push(new THREE.CylinderGeometry(r, r, 0.0085, 10, 1, true).translate(0, y + (i - (n - 1) / 2) * 0.0095, 0));
-  return mesh(mergeGeometries(gs)!, mat('#b5a560', 0.95), 6);
+  for (let i = 0; i < n; i++) gs.push(cord(r - 0.002, y + (i - (n - 1) / 2) * 0.0095, 0.0052, i));
+  return mesh(join(gs), CORD, 6);
 }
 
 function shapeGeo(pts: [number, number][], depth: number) {
@@ -193,16 +206,19 @@ function shapeGeo(pts: [number, number][], depth: number) {
 }
 
 function handle(len: number, y0: number, r = 0.0185) {
-  const h = mesh(new THREE.CylinderGeometry(r * 0.9, r * 1.12, len, 8), WOOD, 5); h.position.y = y0 + len / 2;
-  const wrap = mesh(new THREE.CylinderGeometry(r * 1.17, r * 1.17, 0.115, 8), WRAP, 5); wrap.position.y = -0.045;
-  const knob = mesh(new THREE.SphereGeometry(r * 1.25, 8, 6), WOOD, 5); knob.position.y = y0;
+  const h = mesh(stickGeo(r * 1.12, r * 0.9, len, y0, len * 31 + r * 700), WOOD, 5);
+  // the grip: cord wound round it
+  const turns: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 12; i++) turns.push(cord(r * 1.02, -0.098 + i * 0.0097, 0.0056, i));
+  const wrap = mesh(join(turns), WRAP, 5);
+  const knob = mesh(paint(new THREE.SphereGeometry(r * 1.25, 12, 9), (x, y, z) => 0.85 + 0.2 * vnoise(x * 90, y * 60, z * 90)), WOOD, 5); knob.position.y = y0;
   return [h, wrap, knob];
 }
 
 function hatchet(metal: boolean) {
   const g = grp(...handle(0.46, -0.13));
   const pts: [number, number][] = [[-0.024, -0.03], [0.02, -0.036], [0.075, -0.066], [0.118, -0.082], [0.134, -0.02], [0.134, 0.03], [0.118, 0.082], [0.075, 0.07], [0.02, 0.038], [-0.024, 0.032]];
-  const head = mesh(shapeGeo(pts, metal ? 0.022 : 0.03), metal ? STEEL : STONE_H, 5);
+  const head = mesh(metal ? paint(shapeGeo(pts, 0.022), (x, y, z) => 0.84 + 0.1 * vnoise(x * 22, y * 150, z * 40) + 0.12 * Math.min(1, Math.max(0, x * 11 - 0.4))) : flakedGeo(pts, 0.042, 3), metal ? STEEL : STONE_H, 5);
   head.position.y = 0.3; g.add(head);
   if (metal) {
     const edge = mesh(shapeGeo([[0.124, -0.082], [0.138, -0.02], [0.138, 0.03], [0.124, 0.082], [0.112, 0.06], [0.122, 0.02], [0.122, -0.04]], 0.006), STEEL_EDGE, 6);
@@ -215,25 +231,10 @@ function hatchet(metal: boolean) {
 
 function pickaxe(metal: boolean, diamond = false) {
   const g = grp(...handle(0.5, -0.15));
-  const up: [number, number][] = [], dn: [number, number][] = [];
-  for (let i = 0; i <= 12; i++) {
-    const x = -0.2 + 0.4 * i / 12, u = x / 0.2, c = -0.085 * u * u, t = 0.026 * (1 - Math.pow(Math.abs(u), 1.4)) + 0.002;
-    up.push([x, c + t]); dn.unshift([x, c - t]);
-  }
-  const head = mesh(shapeGeo([...up, ...dn], metal ? 0.022 : 0.03), diamond ? DIAMOND_H : metal ? STEEL : STONE_H, 5);
+  const head = mesh(pickGeo(0.2, 0.085, metal ? 0.013 : 0.018, 0.026, !metal), diamond ? DIAMOND_H : metal ? STEEL : STONE_H, 5);
   head.position.y = 0.345; g.add(head);
   if (!metal) g.add(lashings(0.292, 0.0225, 3));
   return g;
-}
-
-function logGeo(r: number, len: number) {
-  const g = new THREE.CylinderGeometry(r, r * 1.06, len, 10, 1, true);
-  return g;
-}
-function caps(r: number, len: number) {
-  const a = new THREE.CircleGeometry(r * 0.96, 10); a.rotateX(-Math.PI / 2); a.translate(0, len / 2 + 0.0008, 0);
-  const b = new THREE.CircleGeometry(r * 0.96, 10); b.rotateX(Math.PI / 2); b.translate(0, -len / 2 - 0.0008, 0);
-  return mergeGeometries([a, b])!;
 }
 
 const FLAME_G = (() => {
@@ -241,26 +242,58 @@ const FLAME_G = (() => {
   return new THREE.LatheGeometry(pts, 9);
 })();
 
+/** a fish's body: dark along the back, rows of scales, seared stripes when cooked */
+function fishBody(cooked: boolean) {
+  const g = place(new THREE.IcosahedronGeometry(1, 9), 0, 0, 0, 0.026, 0.085, 0.0155);
+  return paint(g, (x, y) => {
+    const row = Math.floor(y * 210), sc = Math.abs((((x * 210 + (row % 2) * 0.5) % 1) + 1) % 1 - 0.5) * 2, back = Math.max(0, -x / 0.026);
+    if (cooked) return Math.sin(y * 170 + x * 60) > 0.72 ? 0.42 : 0.92 + 0.12 * vnoise(x * 120, y * 120, 1);
+    return (0.98 - 0.45 * back) * (y > 0.052 ? 0.9 : 0.86 + 0.22 * sc);
+  });
+}
+/** a little model of a thing you set down, from coloured blocks: [shape, colour] */
+function toy(parts: [THREE.BufferGeometry, number][], turn = 0.4) {
+  const c = new THREE.Color();
+  const g = grp(mesh(join(parts.map(([q, hex]) => { c.set(hex); const { r, g: gg, b } = c; return paint(q, (x, y, z) => { const k = 0.93 + 0.12 * vnoise(x * 70, y * 70, z * 70); return [r * k, gg * k, b * k]; }); })), VCOL, 11));
+  g.rotation.y = turn;
+  return g;
+}
+const cyl = (r0: number, r1: number, h: number, x = 0, y = 0, z = 0, seg = 14) => new THREE.CylinderGeometry(r0, r1, h, seg).translate(x, y, z);
+const bx = (w: number, h: number, d: number, x = 0, y = 0, z = 0, r = 0.003) => roundedBox(w, h, d, r, 2, 2, 2).translate(x, y, z);
+
 function build(id: ItemId, left = false): THREE.Group {
   switch (id) {
-    case 'rock': return grp(mesh(rockGeo(0.056, 1, 0.82), STONE, 5));
-    case 'stone': return grp(mesh(rockGeo(0.046, 7, 0.75), mat('#b7b6af', 0.95, { rim: 0.1 }), 5));
+    case 'rock': return grp(mesh(stoneGeo(0.056, 1, 0.82), STONE, 5));
+    case 'stone': return grp(mesh(stoneGeo(0.047, 7, 0.75, 9), STONE_P, 5));
     case 'metal_ore': {
-      const g = grp(mesh(rockGeo(0.05, 13, 0.8), ORE, 5));
+      const g = grp(mesh(stoneGeo(0.051, 13, 0.8, 12, 0.5), ORE, 5));
       for (const [x, y, z, r] of [[0.03, 0.025, 0.03, 0.013], [-0.032, 0.012, 0.03, 0.01], [0.012, -0.02, 0.046, 0.011], [-0.01, 0.04, -0.02, 0.009]]) {
-        const n = mesh(rockGeo(r, 3, 0.9), NUGGET, 5); n.position.set(x, y, z); g.add(n);
+        const n = mesh(rockGeo(r * 0.9, 3 + x * 100, 0.9), NUGGET, 5); n.position.set(x, y, z); g.add(n);
       }
       return g;
     }
+    case 'coal': return grp(mesh(paint(rockGeo(0.05, 21, 0.85), (x, y, z) => 0.7 + 0.7 * vnoise(x * 40, y * 40, z * 40) ** 2 + 0.3 * vnoise(x * 90, y * 90, z * 90)), COAL, 5));
+    case 'diamond': {
+      // a cut stone: a flat table on top, a pointed foot
+      const gem = new THREE.LatheGeometry([[0, -0.042], [0.036, 0.004], [0.036, 0.009], [0.021, 0.026], [0, 0.026]].map(([r, y]) => new THREE.Vector2(r, y)), 8).toNonIndexed();
+      gem.computeVertexNormals();
+      return grp(mesh(paint(gem, (_x, _y, _z, i) => 0.72 + 0.5 * hash3(Math.floor(i / 6), 4, 2)), DIAMOND_H, 5));
+    }
+    case 'sand': {
+      // a heaped handful
+      const g = new THREE.SphereGeometry(1, 26, 16), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 1 + 0.09 * vnoise(x * 3, y * 3, z * 3); p.setXYZ(i, x * 0.05 * n, (y > 0 ? y * y * 0.036 : y * 0.02) * n, z * 0.05 * n); }
+      g.computeVertexNormals();
+      return grp(mesh(paint(g, (x, y, z) => 0.9 + 0.22 * (hash3(x * 900, y * 900, z * 900) - 0.5) + 0.08 * vnoise(x * 40, y * 40, z * 40)), mat('#d9b987', 0.98, { emis: 0.14 }), 11));
+    }
     case 'wood': {
-      const g = grp(mesh(logGeo(0.03, 0.26), mat('#6e4a2a', 0.95, { rim: 0.1 }), 5), mesh(caps(0.03, 0.26), WOOD_L, 5));
+      const g = grp(mesh(barkGeo(0.0305, 0.26, 3), BARK, 5), mesh(join([ringsGeo(0.0285, 0.13, true), ringsGeo(0.0298, -0.13, false, 4)]), WOOD_L, 5));
       const nub = mesh(new THREE.CylinderGeometry(0.008, 0.011, 0.03, 6), WOOD_D, 5); nub.position.set(0.026, 0.05, 0.0); nub.rotation.z = -1.2; g.add(nub);
       return g;
     }
     case 'coconut': case 'roasted_coconut': {
       const roast = id === 'roasted_coconut';
-      const body = place(new THREE.IcosahedronGeometry(1, 2), 0, 0, 0, 0.056, 0.06, 0.056);
-      const g = grp(mesh(body, roast ? COCO_R : COCO, 11));
+      const g = grp(mesh(huskGeo(0.055, 0.06, 5), roast ? COCO_R : COCO, 11));
       if (roast) {
         const top = new THREE.CircleGeometry(0.03, 12); top.rotateX(-Math.PI / 2); top.translate(0, 0.052, 0);
         g.add(mesh(top, FLESH, 11));
@@ -285,11 +318,15 @@ function build(id: ItemId, left = false): THREE.Group {
       g.add(mesh(place(new THREE.PlaneGeometry(0.17, 0.13), 0, 0, 0.002), pap, 11));
       return g;
     }
-    case 'turtle_egg': return grp(mesh(withColor(place(new THREE.IcosahedronGeometry(1, 2), 0, 0.01, 0, 0.032, 0.03, 0.032), 0.95, 0.93, 0.87), VCOL, 11));
+    case 'turtle_egg': return grp(mesh(paint(place(new THREE.IcosahedronGeometry(1, 6), 0, 0.01, 0, 0.032, 0.03, 0.032), (x, y, z) => { const k = 1 - 0.22 * Math.max(0, vnoise(x * 130, y * 130, z * 130) - 0.35); return [0.93 * k, 0.9 * k, 0.82 * k]; }), VCOL, 11));
     case 'berries': {
       const parts: THREE.BufferGeometry[] = [];
       const pos = [[0, 0.01, 0, 1], [0.034, 0, 0.012, 0.9], [-0.03, 0.004, 0.018, 0.95], [0.012, 0.005, 0.038, 0.9], [-0.008, 0.024, 0.012, 0.85], [0.026, 0.022, -0.012, 0.8], [-0.034, 0.016, -0.014, 0.85], [0.002, 0.012, -0.034, 0.9]];
-      pos.forEach(([x, y, z, s], i) => parts.push(withColor(place(new THREE.IcosahedronGeometry(0.02 * s, 1), x, y, z), 0.62 + (i % 3) * 0.08, 0.05 + (i % 2) * 0.05, 0.1)));
+      pos.forEach(([x, y, z, s], i) => parts.push(paint(place(new THREE.IcosahedronGeometry(0.02 * s, 4), x, y, z), (_vx, vy) => {
+        // (a dark ripe foot, a paler shoulder and the dry little star on top)
+        const t = (vy - y) / (0.02 * s), k = 0.62 + 0.38 * Math.min(1, 0.6 + t * 0.6);
+        return t > 0.93 ? [0.16, 0.1, 0.05] : [(0.5 + (i % 3) * 0.1) * k, (0.03 + (i % 2) * 0.03) * k, 0.07 * k];
+      })));
       const g = grp(mesh(mergeGeometries(parts)!, VCOL, 11));
       const leaf = withColor(place(new THREE.SphereGeometry(1, 6, 4), 0.006, 0.042, 0.004, 0.022, 0.003, 0.012), 0.35, 0.7, 0.25);
       g.add(mesh(leaf, VCOL, 11));
@@ -348,7 +385,7 @@ function build(id: ItemId, left = false): THREE.Group {
     }
     case 'torch': {
       const g = grp(...handle(0.3, -0.1, 0.017));
-      const rag = mesh(new THREE.CylinderGeometry(0.03, 0.022, 0.085, 9), mat('#3b2a1f', 1), 5); rag.position.y = 0.23; g.add(rag);
+      const rag = mesh(paint(new THREE.CylinderGeometry(0.03, 0.022, 0.085, 18, 10), (x, y, z) => 0.8 + 0.5 * Math.sin(y * 420 + Math.atan2(z, x) * 1) ** 2 * (0.6 + 0.4 * vnoise(x * 80, y * 60, z * 80)) - Math.max(0, y * 14)), mat('#5a4330', 1, { emis: 0.12 }), 5); rag.position.y = 0.23; g.add(rag);
       const bind = mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.012, 9), WRAP, 6); bind.position.y = 0.205; g.add(bind);
       const fl: THREE.Mesh[] = [];
       for (const [col, h, w, k] of [['#ff5a14', 0.17, 0.05, 0], ['#ff9a2a', 0.125, 0.036, 1], ['#ffe49a', 0.08, 0.024, 2]] as [string, number, number, number][]) {
@@ -367,10 +404,10 @@ function build(id: ItemId, left = false): THREE.Group {
       return g;
     }
     case 'campfire': {
-      const parts = [[-0.021, -0.012, 0.12], [0.021, -0.012, -0.1], [0, 0.026, 0.0]].map(([x, z, tilt]) => { const c = new THREE.CylinderGeometry(0.022, 0.024, 0.2, 8); c.rotateZ(tilt * 0.3); c.translate(x, 0, z); return c; });
-      const g = grp(mesh(mergeGeometries(parts)!, WOOD, 5));
-      const ends = [[-0.021, -0.012], [0.021, -0.012], [0, 0.026]].map(([x, z]) => { const c = new THREE.CircleGeometry(0.02, 8); c.rotateX(-Math.PI / 2); c.translate(x, 0.101, z); return c; });
-      g.add(mesh(mergeGeometries(ends)!, WOOD_L, 6));
+      const parts = [[-0.021, -0.012, 0.12], [0.021, -0.012, -0.1], [0, 0.026, 0.0]].map(([x, z, tilt]) => { const c = barkGeo(0.0225, 0.2, tilt * 50); c.rotateZ(tilt * 0.3); c.translate(x, 0, z); return c; });
+      const g = grp(mesh(join(parts), BARK, 5));
+      const ends = [[-0.021, -0.012], [0.021, -0.012], [0, 0.026]].map(([x, z]) => { return ringsGeo(0.0215, 0.1005, true, x * 90).translate(x, 0, z); });
+      g.add(mesh(join(ends), WOOD_L, 6));
       return g;
     }
     case 'furnace': {
@@ -404,7 +441,7 @@ function build(id: ItemId, left = false): THREE.Group {
     case 'box': return grp(mesh(roundedBox(0.105, 0.09, 0.105, 0.008, 6, 6, 6), CRATE, 5));
     case 'spear': {
       const g = grp(...handle(0.46, -0.14, 0.0165));
-      const blade = mesh(shapeGeo([[0.0, -0.01], [0.021, 0.025], [0.014, 0.075], [0.0, 0.135], [-0.014, 0.075], [-0.021, 0.025]].map(([x, y]) => [y, x] as [number, number]).map(([a, b]) => [b, a] as [number, number]), 0.012), STONE_H, 5);
+      const blade = mesh(flakedGeo([[0, -0.012], [0.021, 0.025], [0.016, 0.07], [0, 0.135], [-0.016, 0.07], [-0.021, 0.025]], 0.022, 9), STONE_H, 5);
       blade.position.y = 0.3; g.add(blade);
       g.add(lashings(0.292, 0.0205, 4));
       return g;
@@ -425,7 +462,7 @@ function build(id: ItemId, left = false): THREE.Group {
     case 'meat_stick': case 'roast_stick': {
       // a long green stick with chunks of meat skewered on its far end; the raw one browns as it roasts (ROAST)
       const g = new THREE.Group();
-      const stick = mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.74, 7), WOOD, 5); stick.position.y = 0.25; g.add(stick);
+      g.add(mesh(stickGeo(0.012, 0.008, 0.74, -0.12, 8, 9, false, 1.4), WOOD, 5));
       const end = mesh(new THREE.ConeGeometry(0.008, 0.03, 6), WOOD_L, 5); end.position.y = 0.635; g.add(end);
       let meat: THREE.Material;
       if (id === 'roast_stick') meat = mat('#6e3618', 0.6, { rim: 0.15 });
@@ -435,7 +472,7 @@ function build(id: ItemId, left = false): THREE.Group {
         meat = m;
       }
       [[0.47, 0.034, 0.3], [0.53, 0.04, 1.7], [0.59, 0.032, 2.9]].forEach(([y, r, sd]) => {
-        const k = mesh(rockGeo(r, sd * 10, 0.85), meat, 6); k.position.set(0, y, 0); k.rotation.y = sd; g.add(k);
+        const k = mesh(softGeo(r, r * 0.85, r, sd * 10, 0.2, 0.2), meat, 6); k.position.set(0, y, 0); k.rotation.y = sd; g.add(k);
       });
       const tip = new THREE.Object3D(); tip.position.y = 0.53; g.add(tip); g.userData.tip = tip;
       return g;
@@ -471,21 +508,21 @@ function build(id: ItemId, left = false): THREE.Group {
     }
     case 'raw_meat': case 'cooked_meat': case 'frozen_meat': {
       const cooked = id === 'cooked_meat', frozen = id === 'frozen_meat';
-      const g = grp(mesh(place(new THREE.IcosahedronGeometry(1, 2), 0, 0, 0, 0.05, 0.085, 0.036), mat(cooked ? '#7a4422' : frozen ? '#c9a3b0' : '#b8434d', 0.75, { rim: 0.12 }), 11));
-      const top = mesh(place(new THREE.IcosahedronGeometry(1, 1), 0.012, 0.01, 0.026, 0.028, 0.05, 0.012), mat(cooked ? '#a8703c' : frozen ? '#eef6fb' : '#f0cfc4', 0.8), 12); g.add(top);
+      const g = grp(mesh(softGeo(0.05, 0.085, 0.036, 4, 0.35, 0.1), mat(cooked ? '#7a4422' : frozen ? '#c9a3b0' : '#b8434d', 0.75, { rim: 0.12 }), 11));
+      const top = mesh(softGeo(0.028, 0.05, 0.012, 9, 0.1, 0.16).translate(0.012, 0.01, 0.026), mat(cooked ? '#a8703c' : frozen ? '#eef6fb' : '#f0cfc4', 0.8), 12); g.add(top);
       const bone = mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.06, 7), mat('#efe6d2', 0.8), 12); bone.position.y = 0.09; g.add(bone);
       const knob = mesh(new THREE.SphereGeometry(0.0125, 7, 5), mat('#efe6d2', 0.8), 12); knob.position.y = 0.122; g.add(knob);
       return g;
     }
     case 'raw_fish': case 'cooked_fish': {
       const cooked = id === 'cooked_fish';
-      const g = grp(mesh(place(new THREE.IcosahedronGeometry(1, 2), 0, 0, 0, 0.026, 0.085, 0.0155), mat(cooked ? '#c98a4e' : '#6fa8c9', 0.55, { rim: 0.2 }), 11));
-      const belly = mesh(place(new THREE.IcosahedronGeometry(1, 1), 0, 0.0, 0.008, 0.021, 0.088, 0.011), mat(cooked ? '#e8c58f' : '#d4e8f2', 0.6), 12); g.add(belly);
-      const tail = mesh(shapeGeo([[0, 0], [0.032, -0.04], [0.032, 0.0], [0.032, 0.04]].map(([x, y]) => [y, x] as [number, number]).reverse(), 0.004), mat(cooked ? '#a8703c' : '#4f87a8', 0.6, { double: true }), 11);
-      tail.position.set(0, -0.105, 0); tail.rotation.z = Math.PI / 2; g.add(tail);
-      const eye = mesh(new THREE.SphereGeometry(0.0055, 6, 4), mat(cooked ? '#e8e0cc' : '#10232d', 0.4), 13); eye.position.set(0.012, 0.075, 0.012); g.add(eye);
-      const fin = mesh(shapeGeo([[0, 0], [0.03, 0.0], [0.0, 0.04]], 0.003), mat(cooked ? '#a8703c' : '#4f87a8', 0.6, { double: true }), 11);
-      fin.position.set(-0.01, 0.0, 0.0); fin.rotation.y = 0; g.add(fin);
+      const g = grp(mesh(fishBody(cooked), mat(cooked ? '#c98a4e' : '#7fb2cf', cooked ? 0.7 : 0.34, { emis: 0.16 }), 11));
+      const belly = mesh(place(new THREE.IcosahedronGeometry(1, 4), 0, 0.0, 0.006, 0.019, 0.08, 0.0098), mat(cooked ? '#e8c58f' : '#d4e8f2', 0.6), 12); g.add(belly);
+      const fin = mat(cooked ? '#a8703c' : '#4f87a8', 0.6, { double: true, emis: 0.16 });
+      const tail = mesh(shapeGeo([[-0.005, 0.012], [-0.03, -0.034], [0, -0.022], [0.03, -0.034], [0.005, 0.012]], 0.002), fin, 11); tail.position.y = -0.083; g.add(tail);
+      g.add(mesh(shapeGeo([[0.004, 0.034], [-0.014, 0.006], [-0.012, -0.024], [0.004, -0.036]], 0.0015).translate(-0.022, 0, 0), fin, 11));
+      const eyes = mergeGeometries([-1, 1].map((k) => new THREE.SphereGeometry(0.0042, 8, 6).translate(-0.002, 0.06, k * 0.0096)))!;
+      g.add(mesh(eyes, mat(cooked ? '#e8e0cc' : '#10232d', 0.3), 13));
       return g;
     }
     case 'leather': {
@@ -545,6 +582,29 @@ function build(id: ItemId, left = false): THREE.Group {
       g.rotation.y = 0.4;
       return g;
     }
+    case 'flower_pot': return toy([[cyl(0.042, 0.029, 0.066, 0, 0, 0, 18), 0xb8653a], [cyl(0.046, 0.045, 0.014, 0, 0.034, 0, 18), 0xc27144], [cyl(0.039, 0.039, 0.002, 0, 0.0415, 0, 14), 0x3d2a1b]]);
+    case 'rug': return toy([[new THREE.CylinderGeometry(0.034, 0.034, 0.2, 18, 1), 0xb4503c], [cyl(0.0348, 0.0348, 0.018, 0, 0.07), 0xe8d7a8], [cyl(0.0348, 0.0348, 0.018, 0, -0.07), 0xe8d7a8], [cyl(0.0349, 0.0349, 0.026, 0, 0.035), 0x2f6f76], [cyl(0.0349, 0.0349, 0.026, 0, -0.035), 0x2f6f76], [cyl(0.02, 0.02, 0.203), 0x8d3b2c]], 0);
+    case 'table': return toy([[bx(0.13, 0.012, 0.09, 0, 0.032), 0xb98352], ...([[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => [bx(0.012, 0.07, 0.012, x * 0.054, -0.008, z * 0.034), 0x8a5a30] as [THREE.BufferGeometry, number]))]);
+    case 'lounger': return toy([[bx(0.06, 0.01, 0.1, 0, 0, 0.012), 0xe9dfc4], [bx(0.06, 0.01, 0.075).rotateX(0.9).translate(0, 0.027, -0.058), 0xe9dfc4], ...([[-1, -0.03], [1, -0.03], [-1, 0.05], [1, 0.05]].map(([x, z]) => [bx(0.009, 0.034, 0.009, x * 0.026, -0.018, z), 0x9a6a3c] as [THREE.BufferGeometry, number]))]);
+    case 'cat_bed': return toy([[new THREE.TorusGeometry(0.047, 0.017, 9, 24).rotateX(Math.PI / 2), 0xc4634f], [cyl(0.046, 0.046, 0.016, 0, -0.008), 0xf0e4cc]]);
+    case 'drum': return toy([[cyl(0.05, 0.042, 0.082, 0, 0, 0, 20), 0x9a5a34], [cyl(0.0485, 0.0485, 0.003, 0, 0.0425, 0, 20), 0xeee0c2], [new THREE.TorusGeometry(0.051, 0.0042, 6, 24).rotateX(Math.PI / 2).translate(0, 0.036, 0), 0xd9c08a], [new THREE.TorusGeometry(0.044, 0.004, 6, 24).rotateX(Math.PI / 2).translate(0, -0.036, 0), 0xd9c08a]]);
+    case 'door': return toy([[bx(0.085, 0.15, 0.012), 0x9a6a3c], [bx(0.0745, 0.009, 0.017, 0, 0.045), 0x6f4a28], [bx(0.0745, 0.009, 0.017, 0, -0.045), 0x6f4a28], [new THREE.SphereGeometry(0.0055, 8, 6).translate(0.03, 0, 0.01), 0xcfd4d8]]);
+    case 'raft_engine': return toy([[bx(0.06, 0.05, 0.075, 0, 0.034, 0, 0.012), 0xc8452f], [bx(0.062, 0.01, 0.077, 0, 0.012, 0), 0x2b2f33], [bx(0.02, 0.075, 0.026, 0, -0.028, 0), 0x3b4147], [cyl(0.008, 0.008, 0.04).rotateX(Math.PI / 2).translate(0, -0.062, 0), 0x3b4147], [bx(0.05, 0.012, 0.003, 0, -0.062, 0.024), 0xb7bec4], [bx(0.012, 0.05, 0.003, 0, -0.062, 0.024), 0xb7bec4]]);
+    case 'compass': return toy([[cyl(0.045, 0.043, 0.02, 0, 0, 0, 24), 0xb98b3e], [cyl(0.039, 0.039, 0.002, 0, 0.0105, 0, 24), 0xf3ecd8], [new THREE.ConeGeometry(0.005, 0.03, 4).rotateX(Math.PI / 2).scale(1, 0.3, 1).translate(0, 0.013, 0.015), 0xc62f2a], [new THREE.ConeGeometry(0.005, 0.03, 4).rotateX(-Math.PI / 2).scale(1, 0.3, 1).translate(0, 0.013, -0.015), 0x2c3f52], [new THREE.TorusGeometry(0.042, 0.0035, 6, 24).rotateX(Math.PI / 2).translate(0, 0.011, 0), 0xd6aa58]]);
+    case 'flag': {
+      const g = grp(...handle(0.42, -0.12, 0.012)), cloth = new THREE.PlaneGeometry(0.17, 0.11, 14, 4), p = cloth.attributes.position;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i) + 0.085; p.setXYZ(i, x + 0.009, p.getY(i) + 0.225 - x * 0.06, Math.sin(x * 48) * 0.09 * x); }
+      cloth.computeVertexNormals();
+      g.add(mesh(paint(cloth, (x) => 0.86 + 0.16 * Math.cos(x * 48)), mat('#c9402f', 0.9, { double: true, emis: 0.18 }), 6));
+      return g;
+    }
+    case 'lantern': {
+      // carried by its handle: the lamp hangs under the fist
+      const g = toy([[cyl(0.036, 0.04, 0.016, 0, -0.17), 0x3b4046], [cyl(0.022, 0.036, 0.02, 0, -0.065), 0x3b4046], [new THREE.TorusGeometry(0.03, 0.003, 5, 18, Math.PI).translate(0, -0.055, 0), 0x565d64], [cyl(0.006, 0.006, 0.05, 0, -0.012), 0x565d64], ...([0, 1, 2, 3].map((k) => [cyl(0.0022, 0.0022, 0.09, Math.cos(k * 1.571) * 0.034, -0.118, Math.sin(k * 1.571) * 0.034, 5), 0x565d64] as [THREE.BufferGeometry, number]))], 0);
+      const lamp = new THREE.MeshBasicMaterial({ color: '#ffd07a' });
+      g.add(mesh(new THREE.SphereGeometry(1, 12, 9).scale(0.018, 0.028, 0.018).translate(0, -0.125, 0), lamp, 12));
+      return g;
+    }
     case 'hatchet': return hatchet(false);
     case 'metal_hatchet': return hatchet(true);
     case 'pickaxe': return pickaxe(false);
@@ -577,7 +637,7 @@ const GRIPS: Record<ItemId, Grip> = {
   sapling: G_BUNDLE, campfire: G_BUNDLE, torch: { ...G_HANDLE, gy: -0.03 }, furnace: G_BIG, workbench: { ...G_HANDLE, gy: -0.04 }, bed: G_BUNDLE, sleeping_bag: G_BUNDLE, box: G_BIG, building_plan: G_LOG,
   leather: G_BUNDLE, leather_cap: G_BIG, leather_vest: G_BIG, leather_pants: G_BIG, metal_helmet: G_BIG, metal_chestplate: G_BIG, metal_greaves: G_BIG,
   diamond_helmet: G_BIG, diamond_chestplate: G_BIG, diamond_greaves: G_BIG, boat: G_BIG, raft: G_BIG, submarine: G_BIG,
-  meat_stick: { ...G_HANDLE, gy: 0.0 }, roast_stick: { ...G_HANDLE, gy: 0.0 }, guitar: { ...G_HANDLE, gy: -0.02 }, sand: G_STONE,
+  meat_stick: { ...G_HANDLE, gy: 0.0 }, roast_stick: { ...G_HANDLE, gy: 0.0 }, guitar: { ...G_HANDLE, gy: -0.02 }, sand: G_BERRY,
 };
 const DESK_POSE: Partial<Record<ItemId, [number, number, number]>> = { drumsticks: [0.9, 0, 0], meat_stick: [1.2, 0, -0.4], roast_stick: [1.2, 0, -0.4], guitar: [1.1, 0.35, 0.5] };
 const GRIP_L: Partial<Record<ItemId, Grip>> = { drumsticks: { ...G_HANDLE, gy: -0.03 }, workbench: { ...G_LOG, fit: F_HANDLE, cz: 0.034, th: [0.9, 0.8, 0.4], roll: 0.2, fz: 0.1 } };

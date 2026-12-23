@@ -1,4 +1,4 @@
-import { type AbstractMesh, Color4, Constants, Frustum, Matrix, Mesh, MirrorTexture, Plane, type Scene, VertexBuffer, VertexData } from "@babylonjs/core";
+import { type AbstractMesh, Color4, Constants, Frustum, Matrix, type Mesh, MirrorTexture, Plane, type Scene } from "@babylonjs/core";
 
 /** what is known about a mesh: `skip` never reflected, `ok` worth drawing at the moment, `far` its lighter copy */
 interface Verdict { skip: boolean; ok: boolean; far: AbstractMesh | null; next: number }
@@ -9,7 +9,7 @@ const HAS_FAR = /^(palm|jungle|bush|berry|berryBare|boulder|ore)\d/;
 /**
  * The picture the sea mirrors. Waves blur it, so it needs far less than the view itself: things that would be a few pixels
  * in it are left out, trees and rocks are drawn with the lighter shapes they have for the distance, the ground with a
- * coarser one of its own (`setGround`), and nothing that is wholly under the water.
+ * coarser one (`setGround`), and nothing that is wholly under the water.
  */
 export class SeaMirror {
     readonly texture: MirrorTexture;
@@ -21,8 +21,6 @@ export class SeaMirror {
     private readonly lent: AbstractMesh[] = [];
     private frame = 0;
     private lvl = 0;
-    private ground: { mesh: Mesh; tiles: Mesh[]; seen: unknown[] }[] = [];
-    private groundN = 0;
 
     /** `smallest`: the least size (radius over distance) worth reflecting; `skip`: never reflected */
     constructor(private readonly scene: Scene, sea: AbstractMesh, ratio: number, refreshRate: number, private readonly smallest: number, private readonly skip: (m: AbstractMesh) => boolean) {
@@ -43,7 +41,6 @@ export class SeaMirror {
             out.length = 0;
             this.giveBack();
             if (!l) return null;
-            this.followGround();
             for (let i = 0; i < len; i++) {
                 const m = l[i] as AbstractMesh;
                 if (!m.isEnabled() || !m.isVisible || !(m.alwaysSelectAsActiveMesh || m.isInFrustum(planes))) continue;
@@ -83,60 +80,9 @@ export class SeaMirror {
         if (on && i < 0) { list.push(this.texture); this.texture.resetRefreshCounter(); this.drawn = false; } else if (!on && i >= 0) list.splice(i, 1);
     }
 
-    /**
-     * A coarser copy of the ground's tiles for the picture only: every `stride`-th point, four tiles to a mesh, without the
-     * parts that are all sea bed. (No camera sees layer 0.) Kept the same as the ground when that is dug or levelled.
-     */
-    setGround(tiles: Mesh[], perSide: number, stride: number) {
-        const G = 2;
-        for (let gj = 0; gj < perSide; gj += G) for (let gi = 0; gi < perSide; gi += G) {
-            const own: Mesh[] = [];
-            for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) { const t = tiles[(gj + j) * perSide + gi + i]; if (t && t.getBoundingInfo().boundingBox.maximumWorld.y > 0) own.push(t); }
-            if (!own.length) continue;
-            const pos: number[] = [], nor: number[] = [], uv: number[] = [], rocky: number[] = [], idx: number[] = [];
-            const seen: unknown[] = [];
-            for (const t of own) {
-                const P = t.getVerticesData(VertexBuffer.PositionKind)!, N = t.getVerticesData(VertexBuffer.NormalKind)!, U = t.getVerticesData(VertexBuffer.UVKind)!, K = t.getVerticesData("rocky")!;
-                const n1 = Math.round(Math.sqrt(P.length / 3)), m1 = (n1 - 1) / stride + 1, b = pos.length / 3;
-                for (let j = 0; j < n1; j += stride) for (let i = 0; i < n1; i += stride) {
-                    const k = j * n1 + i;
-                    pos.push(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]); nor.push(N[k * 3], N[k * 3 + 1], N[k * 3 + 2]); uv.push(U[k * 2], U[k * 2 + 1]); rocky.push(K[k]);
-                }
-                for (let j = 0; j + 1 < m1; j++) for (let i = 0; i + 1 < m1; i++) { const a = b + j * m1 + i; idx.push(a, a + 1, a + m1, a + 1, a + m1 + 1, a + m1); }
-                seen.push(P);
-            }
-            const mesh = new Mesh("groundMirror", this.scene), vd = new VertexData();
-            vd.positions = pos; vd.normals = nor; vd.uvs = uv; vd.indices = idx;
-            vd.applyToMesh(mesh, true);
-            mesh.setVerticesData("rocky", rocky, false, 1);
-            mesh.material = own[0].material;
-            mesh.receiveShadows = own[0].receiveShadows;
-            mesh.isPickable = false;
-            mesh.layerMask = 0;
-            mesh.freezeWorldMatrix();
-            this.ground.push({ mesh, tiles: own, seen });
-        }
-        this.stride = stride;
-        for (const t of tiles) this.verdicts.set(t, { skip: true, ok: false, far: null, next: 0 });
-    }
-    private stride = 1;
-
-    /** one tile group a call: has its ground been changed since? */
-    private followGround() {
-        const g = this.ground[this.groundN = (this.groundN + 1) % Math.max(1, this.ground.length)];
-        if (!g) return;
-        let o = 0, changed = false;
-        const data = g.tiles.map((t) => t.getVerticesData(VertexBuffer.PositionKind)!);
-        data.forEach((P, i) => { if (P !== g.seen[i]) { changed = true; g.seen[i] = P; } });
-        if (!changed) return;
-        const pos: number[] = [], nor: number[] = [];
-        g.tiles.forEach((t, q) => {
-            const P = data[q], N = t.getVerticesData(VertexBuffer.NormalKind)!, n1 = Math.round(Math.sqrt(P.length / 3));
-            for (let j = 0; j < n1; j += this.stride) for (let i = 0; i < n1; i += this.stride) { const k = (j * n1 + i) * 3; for (let c = 0; c < 3; c++) { pos[o] = P[k + c]; nor[o++] = N[k + c]; } }
-        });
-        g.mesh.updateVerticesData(VertexBuffer.PositionKind, pos);
-        g.mesh.updateVerticesData(VertexBuffer.NormalKind, nor);
-        g.mesh.refreshBoundingInfo();
+    /** the ground itself is left out: a coarser one is mirrored for it (castaway/world/terrain.ts `coarse`) */
+    setGround(ground: Mesh) {
+        this.verdicts.set(ground, { skip: true, ok: false, far: null, next: 0 });
     }
 
     /** what to draw for a mesh: itself, its lighter copy, or nothing */

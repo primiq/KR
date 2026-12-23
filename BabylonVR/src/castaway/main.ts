@@ -951,7 +951,7 @@ async function main() {
         const md = m.metadata as { viewModel?: boolean; fpBody?: boolean } | null;
         return !!md?.viewModel || !!md?.fpBody;
     });
-    seaRefl?.setGround(terrain.tiles, Math.round(Math.sqrt(terrain.tiles.length)), q.terrainSegments >= 384 ? 3 : 2);
+    if (seaRefl) { terrain.coarse(4); seaRefl.setGround(terrain.mesh); }
     let seaReflOn = !!seaRefl;
     // ---- a soft glow round the deep sea life's lights (flat screens only, and only down in the dark: off, it costs nothing)
     let glow: GlowLayer | null = null, glowScan = 0;
