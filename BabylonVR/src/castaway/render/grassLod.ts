@@ -51,6 +51,12 @@ export class GrassLodPlugin extends MaterialPluginBase {
         if (shaderType !== "vertex") return null;
         return {
             CUSTOM_VERTEX_DEFINITIONS: "#ifdef GRASSLOD\nvarying float vGrassFade;\n#endif\n",
+            // (up in the jungle the ground is darker: the grass goes with it)
+            CUSTOM_VERTEX_MAIN_END: `
+#if defined(GRASSLOD) && defined(VERTEXCOLOR)
+    vColor.rgb *= mix(vec3(1.0), vec3(0.72, 0.84, 0.78), smoothstep(9.0, 24.0, finalWorld[3].y));
+#endif
+`,
             CUSTOM_VERTEX_UPDATE_WORLDPOS: `
 #ifdef GRASSLOD
 {

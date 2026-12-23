@@ -1,4 +1,4 @@
-import { BoundingInfo, type Material, type Mesh, type Scene, Vector3, VertexBuffer } from "@babylonjs/core";
+import { BoundingInfo, type Camera, type Material, type Mesh, type Scene, Vector3, VertexBuffer } from "@babylonjs/core";
 import type * as THREE from "three";
 import { meshFromThree } from "./geometry";
 
@@ -26,6 +26,8 @@ export class Inst {
     private shown = true;
     private farShown = false;
     private impShown = false;
+    /** drawn by a LodField (below) instead of by its own mesh: this one then only holds every copy's matrix */
+    field: LodField | null = null;
     readonly instanceMatrix = { set needsUpdate(_v: boolean) { /* replaced in constructor */ } };
 
     constructor(
@@ -71,6 +73,7 @@ export class Inst {
     get count() { return this.n; }
     set count(v: number) {
         this.n = v;
+        if (this.field) { this.field.dirty = true; return; }
         this.mesh.thinInstanceCount = v;
         // (a thin-instanced mesh with no instances would draw its bare geometry at the origin)
         this.mesh.setEnabled(this.shown && v > 0);
@@ -87,6 +90,7 @@ export class Inst {
     set visible(v: boolean) {
         if (v === this.shown) return;
         this.shown = v;
+        if (this.field) { this.field.dirty = true; return; }
         this.mesh.setEnabled(v && this.n > 0);
     }
     get farVisible() { return this.farShown; }
@@ -142,6 +146,7 @@ export class Inst {
         if (this.imp && this.impBounds) this.imp.thinInstanceRefreshBoundingInfo(false);
     }
     private flush(): void {
+        if (this.field) { this.field.dirty = true; return; }
         this.mesh.thinInstanceBufferUpdated("matrix");
         if (this.far) this.far.thinInstanceBufferUpdated("matrix");
         if (this.imp) this.imp.thinInstanceBufferUpdated("matrix");
@@ -195,4 +200,126 @@ export class ImpGroup {
     }
     private flags = new Map<Inst, boolean>();
     private isShown(t: Inst) { return this.flags.get(t) ?? false; }
+}
+
+export interface FieldLevel {
+    mesh: Mesh;
+    /** drawn from where the level before it ends to this far away (m); 0: not at all */
+    to: number;
+    arr: Float32Array;
+    n: number;
+}
+
+/**
+ * Many copies of one shape spread over the island, drawn as at most one mesh per level of detail (near, far, picture).
+ * Which level a copy is in goes by its own distance, not that of a tile of the island it shares with others, so only the
+ * few trees really near you are drawn in full, and the whole island's trees of one shape are two or three draw calls
+ * where every tile used to be its own. Each level's instance buffer is packed afresh when you have walked `step` metres or
+ * turned, or a copy changed (felled, shaken, picked up); copies well outside the view are left out (but for those within
+ * `keep` metres: they may cast a shadow into it).
+ */
+export class LodField {
+    private static all: LodField[] = [];
+    /** the view the fields are packed for: the camera's place, its direction on the ground and half its width as an angle */
+    static readonly view = { x: 0, z: 0, yaw: 0, half: Math.PI };
+    readonly levels: FieldLevel[] = [];
+    dirty = true;
+    private px = 1e9; private pz = 1e9; private cx = 1e9; private cz = 1e9; private yaw = 0; private half = 0;
+    private size = new Vector3(1, 1, 1);
+
+    /** `src` holds the copies (its own mesh becomes the nearest level); `pad`: about how far a copy reaches from its foot */
+    constructor(readonly src: Inst, nearTo: number, private readonly step = 5, private readonly keep = 12, private readonly pad = 8) {
+        src.field = this;
+        src.mesh.computeWorldMatrix(true);
+        const b = src.mesh.getRawBoundingInfo?.() ?? src.mesh.getBoundingInfo(), e = b.boundingBox;
+        const r = Math.max(Math.abs(e.minimum.x), Math.abs(e.maximum.x), Math.abs(e.minimum.z), Math.abs(e.maximum.z)) * 1.6;
+        this.size.set(r, Math.max(Math.abs(e.minimum.y), Math.abs(e.maximum.y)) * 1.6, r);
+        this.level(src.mesh, nearTo);
+        LodField.all.push(this);
+    }
+
+    /** the next level out: another mesh of the same thing */
+    level(mesh: Mesh, to: number): FieldLevel {
+        const l: FieldLevel = { mesh, to, arr: new Float32Array(Math.max(1, this.src.cap) * 16), n: 0 };
+        mesh.isPickable = false;
+        mesh.alwaysSelectAsActiveMesh = false;
+        mesh.thinInstanceSetBuffer("matrix", l.arr, 16, false);
+        mesh.thinInstanceCount = 0;
+        mesh.setEnabled(false);
+        if (this.src.mesh.metadata) mesh.metadata = this.src.mesh.metadata;
+        this.levels.push(l);
+        this.dirty = true;
+        return l;
+    }
+    addFar(name: string, geo: THREE.BufferGeometry, to: number): FieldLevel {
+        const m = meshFromThree(name, geo, this.src.mesh.getScene());
+        m.material = this.src.mesh.material;
+        m.receiveShadows = this.src.mesh.receiveShadows;
+        return this.level(m, to);
+    }
+
+    /** once a frame, after everything has moved */
+    static update(scene: Scene, px: number, pz: number) {
+        const cam = scene.activeCamera, v = LodField.view;
+        if (cam) LodField.look(cam, scene, v); else v.half = Math.PI;
+        for (const f of LodField.all) f.update(px, pz, v);
+    }
+    private static look(cam: Camera, scene: Scene, v: { x: number; z: number; yaw: number; half: number }) {
+        const m = cam.getWorldMatrix().m, s = scene.useRightHandedSystem ? -1 : 1;
+        const x = m[8] * s, y = m[9] * s, z = m[10] * s, flat = Math.hypot(x, z);
+        v.x = m[12]; v.z = m[14];
+        // (a headset: both eyes together, a little more than any of them sees)
+        const xr = cam.rigCameras.length > 0, tv = xr ? 1.45 : Math.tan(cam.fov / 2), th = xr ? 1.75 : tv * scene.getEngine().getAspectRatio(cam);
+        // (looking up or down, the picture's corners reach further round: past straight down, all the way round)
+        const depth = flat - Math.abs(y) * tv;
+        v.half = depth < 0.08 ? Math.PI : Math.min(Math.PI, Math.atan2(th, depth) + 0.42);
+        v.yaw = Math.atan2(x, z);
+    }
+
+    /** has the view turned (or widened) too far for what was packed for that direction and half width?
+     *  (packed with 0.42 rad to spare on each side: good until it has moved by most of that) */
+    static turned(yaw: number, half: number): boolean {
+        const v = LodField.view;
+        let dy = Math.abs(v.yaw - yaw);
+        if (dy > Math.PI) dy = Math.PI * 2 - dy;
+        return half < Math.PI && dy + Math.max(0, v.half - half) > 0.32;
+    }
+
+    private update(px: number, pz: number, v: { x: number; z: number; yaw: number; half: number }) {
+        const turned = LodField.turned(this.yaw, this.half);
+        if (!this.dirty && !turned && Math.hypot(px - this.px, pz - this.pz) < this.step && Math.hypot(v.x - this.cx, v.z - this.cz) < this.step) return;
+        this.dirty = false;
+        this.px = px; this.pz = pz; this.cx = v.x; this.cz = v.z; this.yaw = v.yaw; this.half = v.half;
+        const A = this.src.array, L = this.levels, n = this.src.visible ? this.src.count : 0;
+        const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), cone = v.half < Math.PI, cos = Math.cos(v.half);
+        let reach = 0;
+        for (const l of L) { l.n = 0; reach = Math.max(reach, l.to); }
+        let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (let i = 0, o = 0; i < n; i++, o += 16) {
+            if (A[o + 5] === 0 && A[o] === 0 && A[o + 2] === 0) continue;   // (felled, picked up: scale 0)
+            const x = A[o + 12], z = A[o + 14], d = Math.hypot(x - px, z - pz);
+            if (d >= reach) continue;
+            if (cone && d > this.keep) {
+                const ex = x - v.x, ez = z - v.z;
+                if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos - this.pad) continue;
+            }
+            let k = 0;
+            while (k < L.length && d >= L[k].to) k++;
+            if (k === L.length) continue;
+            const l = L[k], q = l.n++ * 16, B = l.arr;
+            for (let j = 0; j < 16; j++) B[q + j] = A[o + j];
+            const y = A[o + 13];
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        const s = this.size;
+        for (const l of L) {
+            l.mesh.thinInstanceCount = l.n;
+            const on = l.n > 0;
+            if (l.mesh.isEnabled(false) !== on) l.mesh.setEnabled(on);
+            if (!on) continue;
+            l.mesh.thinInstanceBufferUpdated("matrix");
+            // (all the levels share one box: a shade larger than each needs, for one pass over the copies)
+            l.mesh.setBoundingInfo(new BoundingInfo(new Vector3(x0 - s.x, y0 - s.y, z0 - s.z), new Vector3(x1 + s.x, y1 + s.y, z1 + s.z), l.mesh.computeWorldMatrix(true)));
+        }
+    }
 }

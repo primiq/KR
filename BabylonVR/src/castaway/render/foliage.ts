@@ -26,6 +26,18 @@ export function shakeFoliage(x: number, z: number, strength = 1) {
 }
 
 /**
+ * Every plant its own shade: a gentle drift from yellower to bluer green from one part of the island to the next, and a
+ * little of its own on top, worked out from where it stands (so a tree, its far version and its picture all agree).
+ */
+export const FOL_TINT = `
+vec3 folTint(vec2 p, float k) {
+    float w = 0.6 * sin(p.x * 0.083 + 1.7 * sin(p.y * 0.051)) * sin(p.y * 0.067 + 1.1) + 0.5 * sin(p.x * 1.71 + p.y * 2.93);
+    float l = sin(p.x * 2.37 - p.y * 1.33);
+    return vec3(1.0 + k * (0.24 * w + 0.07 * l), 1.0 + k * (0.05 * w + 0.09 * l), 1.0 + k * (0.05 * l - 0.16 * w));
+}
+`;
+
+/**
  * Castaway's foliage wind as a Babylon material plugin: per-vertex `sway` (how far that part bends) and `flutter`
  * (both packed into the vertex colour's alpha by meshFromThree)
  * (leaf flicker) weights from the plant generators, gusts travelling across the island, leaves shivering on a tree
@@ -40,6 +52,7 @@ export class FoliagePlugin extends MaterialPluginBase {
         private readonly storm = 1,
         private readonly bark = false,
         private readonly jungle = false,
+        private readonly tint = 0,
     ) {
         super(material, "Foliage", 200, { FOLIAGE: false, FOLIAGE_PUSH: false, FOLIAGE_BARK: false, FOLIAGE_JUNGLE: false });
         this._enable(true);
@@ -79,7 +92,7 @@ export class FoliagePlugin extends MaterialPluginBase {
     }
 
     override bindForSubMesh(ub: UniformBuffer): void {
-        ub.updateFloat4("folA", Wind.time, this.amp, (Wind.strength - 1) * this.storm, 0);
+        ub.updateFloat4("folA", Wind.time, this.amp, (Wind.strength - 1) * this.storm, this.tint);
         const s = Wind.shake;
         ub.updateFloat4("folShake", s.x, s.y, s.z, s.w);
         const p = Wind.push;
@@ -170,12 +183,17 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
 #ifdef FOLIAGE_BARK
     vFolLoc = position;
 #endif
+#if defined(FOLIAGE) && defined(VERTEXCOLOR)
+    // (the leaves only: bark, flowers and berries are redder than green)
+    if (folA.w > 0.0) vColor.rgb *= mix(vec3(1.0), folTint(finalWorld[3].xz, folA.w), step(vColor.r, vColor.g));
+#endif
 `,
             CUSTOM_VERTEX_DEFINITIONS: `
 #ifdef FOLIAGE_BARK
 varying vec3 vFolLoc;
 #endif
 #ifdef FOLIAGE
+${FOL_TINT}
 vec3 folPushOne(vec3 p, vec4 u, float give) {
     // (an unused slot has a tiny radius: smoothstep with its edges the wrong way round is undefined in GLSL)
     if (u.w <= 0.2) return vec3(0.0);

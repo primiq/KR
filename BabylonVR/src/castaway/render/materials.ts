@@ -37,7 +37,8 @@ export function foliageMaterial(scene: Scene, name: string, amp: number, push = 
         if (amp > 0) {
             // (no translucency: Babylon's adds the same light to every surface whatever its colour, so it greened the palm trunks
             //  and washed out the leaves; Castaway's foliage has none either)
-            new FoliagePlugin(m, amp, push, storm, name === "palm" || name === "jungle", name === "jungle");
+            new FoliagePlugin(m, amp, push, storm, name === "palm" || name === "jungle", name === "jungle",
+                name === "palm" ? 0.55 : name === "jungle" ? 1 : name === "bush" ? 0.8 : name.startsWith("grass") ? 1 : 0);
             // (no sheen: on thin grass blades seen against a low sun it turned whole meadows frosty white. The light through
             //  the leaves, FoliagePlugin, gives the glow instead)
         }

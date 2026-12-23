@@ -4,7 +4,7 @@ import type { Flowers, FlowerHit } from "../world/flowers";
 import * as THREE from "three";
 import { clamp, mulberry32 } from "../core/noise";
 import { shakeFoliage } from "../render/foliage";
-import { Inst, shadowCasters } from "../render/inst";
+import { Inst, LodField, shadowCasters } from "../render/inst";
 import { rockMaterial, solid } from "../render/materials";
 import { heightAt, RIVER_SPRING, slopeAt } from "../world/island";
 import type { Vegetation, Zone } from "../world/vegetation";
@@ -85,6 +85,9 @@ class Particles {
         this.dust.metadata = { keepUnderground: true };
         this.dust.thinInstanceSetBuffer("matrix", this.dmat, 16, false);
         this.dust.alwaysSelectAsActiveMesh = true;
+        // (drawn only while there are chips or dust in the air: 420 hidden boxes cost 5000 triangles every frame)
+        this.mesh.setEnabled(false);
+        this.dust.setEnabled(false);
     }
 
     private add(x: number, y: number, z: number, vx: number, vy: number, vz: number, hex: number, sx: number, sy: number, sz: number, life: number, grav = 9, drag = 0.4, bounce = 0.35, flutter = 0) {
@@ -104,6 +107,7 @@ class Particles {
         this.col.set([_c.r * k, _c.g * k, _c.b * k, 1], i * 4);
         this.colorsDirty = true;
         this.any = true;
+        this.mesh.setEnabled(true);
     }
 
     /** Material chips from a hit. */
@@ -152,7 +156,7 @@ class Particles {
             this.dlife[i] = this.dmax[i] = 0.7 + Math.random() * 0.6;
             this.dsize[i] = size * (0.7 + Math.random() * 0.7);
         }
-        this.dany = true;
+        this.dany = true; this.dust.setEnabled(true);
     }
 
     update(dt: number) {
@@ -200,6 +204,7 @@ class Particles {
             this.mesh.thinInstanceBufferUpdated("matrix");
             if (this.colorsDirty) { this.mesh.thinInstanceBufferUpdated("color"); this.colorsDirty = false; }
             this.any = alive;
+            if (!alive) this.mesh.setEnabled(false);
         }
         if (this.dany) {
             let alive = false;
@@ -221,6 +226,7 @@ class Particles {
             }
             this.dust.thinInstanceBufferUpdated("matrix");
             this.dany = alive;
+            if (!alive) this.dust.setEnabled(false);
         }
     }
 }
@@ -246,6 +252,13 @@ type GeoFn = () => THREE.BufferGeometry;
 const box = (w: number, h: number, d: number, y: number): GeoFn => () => new THREE.BoxGeometry(w, h, d).translate(0, y, 0);
 const ico = (r: number, det: number, sx: number, sy: number, sz: number, y: number): GeoFn => () => new THREE.IcosahedronGeometry(r, det).scale(sx, sy, sz).translate(0, y, 0);
 const rod = (r0: number, r1: number, len: number, seg: number, y: number, rz = Math.PI / 2): GeoFn => () => new THREE.CylinderGeometry(r0, r1, len, seg).rotateZ(rz).translate(0, y, 0);
+/** round it off: every corner's normal straight out from the middle, so twenty flat sides still shade like a ball */
+const smooth = (g: THREE.BufferGeometry) => {
+    g.computeBoundingBox();
+    const c = g.boundingBox!.getCenter(new THREE.Vector3()), p = g.getAttribute("position"), n = g.getAttribute("normal"), v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) { v.set(p.getX(i), p.getY(i), p.getZ(i)).sub(c).normalize(); n.setXYZ(i, v.x, v.y, v.z); }
+    return g;
+};
 const dome = (y: number): GeoFn => () => new THREE.SphereGeometry(0.14, 8, 5, 0, 6.283, 0, 1.6).translate(0, y, 0);
 const PICKUP_STYLE: Partial<Record<ItemId | "frozen_log", { color: string; geo: GeoFn }>> = {
     // a frosted log lying in the Arctic snow (picked up as wood) and a lump of frozen meat
@@ -278,7 +291,7 @@ const PICKUP_STYLE: Partial<Record<ItemId | "frozen_log", { color: string; geo: 
     wood: { color: "#8a5a30", geo: rod(0.06, 0.07, 0.75, 6, 0.07) },
     stone: { color: "#9b9a94", geo: ico(0.14, 1, 1, 0.65, 1, 0.09) },
     metal_ore: { color: "#b5703c", geo: ico(0.14, 1, 1, 0.7, 1, 0.09) },
-    coconut: { color: "#5b3c22", geo: ico(0.125, 2, 1, 1, 1, 0.125) },
+    coconut: { color: "#5b3c22", geo: ico(0.125, 1, 1, 1, 1, 0.125) },
     flower_daisy: { color: "#f7f5ee", geo: ico(0.05, 1, 1, 0.4, 1, 0.03) },
     flower_poppy: { color: "#d8261d", geo: ico(0.05, 1, 1, 0.6, 1, 0.03) },
     flower_bluebell: { color: "#4f63d8", geo: ico(0.045, 1, 1, 0.6, 1.4, 0.03) },
@@ -321,6 +334,8 @@ export class PickupField {
     private used = new Map<string, Uint8Array>();
     private dummy = new THREE.Object3D();
     private readonly CAP = 140;
+    /** how far away things on the ground are still drawn (m) */
+    static reach = 80;
     readonly byId = new Map<string, Pickup>();
     /** network ids: scattered items are 'i<n>' on every client, later ones carry their creator's prefix */
     idPrefix = "i";
@@ -344,8 +359,12 @@ export class PickupField {
         for (let i = 0; i < CAP; i++) m.setMatrixAt(i, this.zero);
         m.instanceMatrix.needsUpdate = true;
         m.count = 0;
-        m.mesh.alwaysSelectAsActiveMesh = true;
         m.mesh.metadata = { keepUnderground: true };
+        // (only the ones near enough to be more than a speck, and the round ones plainer from a few metres off: the ~300
+        //  coconuts lying about the island and the islets used to be drawn in full, all of them, all the time)
+        const reach = PickupField.reach, round = id === "coconut" || id === "roasted_coconut" || id === "turtle_egg";
+        const f = new LodField(m, round ? 9 : reach, 4, 4, 1);
+        if (round) f.addFar(`pickup_${id}_far`, id === "turtle_egg" ? ico(0.045, 0, 1, 1, 1, 0.04)() : smooth(ico(id === "coconut" ? 0.135 : 0.12, 0, 1, 1, 1, 0.125)()), reach);
         this.meshes.set(id, m);
         this.free.set(id, Array.from({ length: CAP }, (_, i) => CAP - 1 - i));
         this.used.set(id, new Uint8Array(CAP));
@@ -758,7 +777,8 @@ export class Resources {
         dx /= l;
         dz /= l;
         if (!f.geo.boundingBox) f.geo.computeBoundingBox();
-        const H = Math.max(3, (f.geo.boundingBox?.max.y ?? 8) * scl.y);
+        // (`top`: a jungle tree's height as it has always been, whatever its leaf cards reach to: where the log lies goes by it)
+        const H = Math.max(3, ((f.geo.userData.top as number[] | undefined)?.[1] ?? f.geo.boundingBox?.max.y ?? 8) * scl.y);
         // topple until the crown rests on the actual ground there (steeper downhill, shallower uphill)
         const crown = H * 0.82;
         const gy = heightAt(node.x + dx * crown, node.z + dz * crown);

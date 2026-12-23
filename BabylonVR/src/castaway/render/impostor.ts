@@ -15,6 +15,7 @@ import {
     type Scene, ShaderLanguage, ShaderMaterial, type SubMesh, type UniformBuffer, VertexBuffer, VertexData, type AbstractEngine,
 } from "@babylonjs/core";
 import * as THREE from "three";
+import { FOL_TINT } from "./foliage";
 import { VELOCITY_FIX } from "./velocity";
 
 /** views across and down the grid */
@@ -163,7 +164,7 @@ export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile
 // ---------------------------------------------------------------- the drawing
 class ImpostorPlugin extends MaterialPluginBase {
     /** `gain`: the colour trimmed to match the real thing; `cut`: how much of it must be there to draw (thin leafy shapes lower) */
-    constructor(material: Material, private readonly bake: ImpostorBake, private readonly gain = IMP_GAIN, private readonly cut = 0.5) {
+    constructor(material: Material, private readonly bake: ImpostorBake, private readonly gain = IMP_GAIN, private readonly cut = 0.5, private readonly tint = 0) {
         super(material, "Impostor", 240, { IMPOSTOR: false });
         this._enable(true);
     }
@@ -181,7 +182,7 @@ class ImpostorPlugin extends MaterialPluginBase {
     override bindForSubMesh(ub: UniformBuffer, _scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
         const b = this.bake;
         ub.updateFloat4("impSphere", b.cx, b.cy, b.cz, b.r);
-        ub.updateFloat4("impTune", this.gain, this.cut, 0, 0);
+        ub.updateFloat4("impTune", this.gain, this.cut, this.tint, 0);
         ub.setTexture("impAlbedo", b.albedo);
         ub.setTexture("impNormal", b.normal);
     }
@@ -194,6 +195,8 @@ varying vec2 vImpF;
 varying vec2 vImpW;
 varying vec3 vImpAx;
 varying vec3 vImpAz;
+varying vec3 vImpTint;
+${FOL_TINT}
 #endif
 `,
             CUSTOM_VERTEX_UPDATE_WORLDPOS: `#ifdef IMPOSTOR
@@ -226,6 +229,7 @@ varying vec3 vImpAz;
     vImpW = gf - f0;
     vImpUV = corner * 0.5 + 0.5;
     vImpAx = ax; vImpAz = az;
+    vImpTint = folTint(finalWorld[3].xz, impTune.z);
 }
 #endif
 ${VELOCITY_FIX}`,
@@ -244,6 +248,7 @@ varying vec2 vImpF;
 varying vec2 vImpW;
 varying vec3 vImpAx;
 varying vec3 vImpAz;
+varying vec3 vImpTint;
 #endif
 `,
             CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef IMPOSTOR
@@ -262,7 +267,7 @@ varying vec3 vImpAz;
     vec3 rgb = (a0.rgb * k.x + a1.rgb * k.y + a2.rgb * k.z + a3.rgb * k.w) / cover;
     vec3 nl = (texture2D(impNormal, t00, IMP_BIAS).xyz * k.x + texture2D(impNormal, t10, IMP_BIAS).xyz * k.y + texture2D(impNormal, t01, IMP_BIAS).xyz * k.z + texture2D(impNormal, t11, IMP_BIAS).xyz * k.w) / cover * 2.0 - 1.0;
     // (a picture's leaves face the viewer more than a real crown's do, and catch a little more sky: trimmed to match)
-    surfaceAlbedo = rgb * impTune.x;
+    surfaceAlbedo = rgb * impTune.x * mix(vec3(1.0), vImpTint, step(rgb.r, rgb.g));
     alpha = 1.0;
     normalW = normalize(vImpAx * nl.x + vec3(0.0, 1.0, 0.0) * nl.y + vImpAz * nl.z);
 }
@@ -273,13 +278,14 @@ varying vec3 vImpAz;
 }
 
 /** the impostor material for one baked tree shape (lit like `like`, the real trees' material) */
-export function impostorMaterial(scene: Scene, name: string, bake: ImpostorBake, like: PBRMaterial, gain = IMP_GAIN, cut = 0.5): PBRMaterial {
+export function impostorMaterial(scene: Scene, name: string, bake: ImpostorBake, like: PBRMaterial, gain = IMP_GAIN, cut = 0.5, tint = 0): PBRMaterial {
     const m = new PBRMaterial(name, scene);
     m.metallic = like.metallic ?? 0; m.roughness = like.roughness ?? 0.82;
     m.albedoColor = like.albedoColor.clone();
     m.backFaceCulling = false;
     m.twoSidedLighting = false;
-    new ImpostorPlugin(m, bake, gain, cut);
+    m.metallicF0Factor = like.metallicF0Factor;
+    new ImpostorPlugin(m, bake, gain, cut, tint);
     return m;
 }
 
