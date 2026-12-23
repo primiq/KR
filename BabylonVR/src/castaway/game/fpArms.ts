@@ -3,7 +3,7 @@
 // own hand rig (game/hands.ts HandRig), with the palm, fingers and thumb stretched to the rig's measurements, so every grip
 // tuned for the rig closes these fingers round the held item the same way.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadModel } from '../render/unpackModel';
 import handsUrl from '../assets/hands/hands.glb?url';
 import { type ArmData, type BoraArm, armData, makeArm } from '../net/bora';
 
@@ -17,7 +17,7 @@ let loading = false;
 export function loadFpArms() {
   if (arms || loading) return;
   loading = true;
-  new GLTFLoader().loadAsync(handsUrl).then((gltf) => {
+  loadModel(handsUrl).then((gltf) => {
     let body: THREE.SkinnedMesh | null = null;
     gltf.scene.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh && !body) body = o as THREE.SkinnedMesh; });
     if (!body) throw new Error('no skinned mesh');

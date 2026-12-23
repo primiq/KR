@@ -3,6 +3,8 @@ import basicSsl from "@vitejs/plugin-basic-ssl";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
 import { rmSync } from "node:fs";
+// @ts-expect-error (a plain script, no types)
+import babylonDeepImports from "./scripts/babylon-deep-imports.mjs";
 
 // the game's version, shown on the main menu: 1.<number of commits>, the day it was built and the commit, so every new
 // build is easy to spot. (Hosted builds - Cloudflare's - clone just the last commit, which made the count 1 every time:
@@ -28,9 +30,10 @@ export default defineConfig(({ mode }) => ({
     define: { __CASTAWAY_VERSION__: JSON.stringify(version) },
     // (the version is written into the page itself, so the menu shows it at once, not after the game's code has loaded)
     plugins: [
+        babylonDeepImports(fileURLToPath(new URL("./node_modules", import.meta.url))),
         { name: "castaway-version", transformIndexHtml: (html: string) => html.replace('<span id="version" class="version"></span>', `<span id="version" class="version">${version}</span>`) },
         // the VR playground stays a development page (npm run dev serves playground.html): what only it uses is not published
-        { name: "castaway-no-playground", apply: "build" as const, closeBundle() { for (const p of ["assets/sponza", "models/woman.glb", "playground.html"]) rmSync(fileURLToPath(new URL(`./dist/${p}`, import.meta.url)), { recursive: true, force: true }); } },
+        { name: "castaway-no-playground", apply: "build" as const, closeBundle() { for (const p of ["assets/sponza", "assets/island", "assets/forest", "assets/env", "models/woman.glb", "playground.html"]) rmSync(fileURLToPath(new URL(`./dist/${p}`, import.meta.url)), { recursive: true, force: true }); } },
         ...(mode === "https" ? [basicSsl()] : []),
     ],
     // ez-tree's bark/leaf textures, grass, flowers and rocks (MIT package; textures CC0).

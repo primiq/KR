@@ -14,6 +14,7 @@ import { prune, simplifyPrimitive, weldPrimitive, dedup } from "@gltf-transform/
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { packModel } from "./pack-models.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(root, "assets-src", "Bora.glb"), OUT = join(root, "src", "castaway", "assets", "bora", "bora.glb");
@@ -163,9 +164,9 @@ for (const n of meshNodes) {
 }
 
 await doc.transform(dedup(), prune({ keepAttributes: true, keepLeaves: true }));
-// (no meshopt compression: even its "filter" mode packs normals and UVs into small integers, which the game's mirror
-//  reads as plain floats: the skin and the shorts came out streaked. Tried 2026-11-15; 1.83 MB as plain floats.)
 await io.write(OUT, doc);
 let v = 0;
 for (const m of R.listMeshes()) for (const p of m.listPrimitives()) v += p.getAttribute("POSITION").getCount();
 console.log("vertices:", v, "->", OUT);
+// (packed small: scripts/pack-models.mjs; the game unpacks it to plain floats, render/unpackModel.ts)
+await packModel(OUT);

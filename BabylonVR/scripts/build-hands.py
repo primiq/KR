@@ -92,3 +92,4 @@ os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_skins=True, export_animations=False, export_morph=False,
                           export_materials="EXPORT", export_yup=True, export_texcoords=False, export_normals=True)
 print("wrote", OUT, os.path.getsize(OUT), "bytes,", len(body.data.vertices), "vertices")
+# (then, to pack it small: node scripts/pack-models.mjs src/castaway/assets/hands/hands.glb)

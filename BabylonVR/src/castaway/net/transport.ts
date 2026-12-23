@@ -1,7 +1,12 @@
 // Transports for the multiplayer session. A Link is one reliable, ordered, JSON message pipe between two peers.
 //  - 'peer':  WebRTC data channels via PeerJS (needs the page to be hosted somewhere that allows it)
 //  - 'local': BroadcastChannel between tabs of the same browser (for testing without any network)
-import { Peer, type DataConnection } from 'peerjs';
+import type { DataConnection } from 'peerjs';
+
+/** PeerJS itself, fetched when a room is opened or joined (a tenth of the game's own code, and most play alone) */
+const peerjs = () => import('peerjs');
+/** fetch it ahead, once the game runs: a tab left open over an update of the site can still open a room */
+export const fetchPeerjs = () => { peerjs().catch(() => {}); };
 
 export interface Link {
   send(msg: unknown): void;
@@ -80,6 +85,7 @@ function wrapConn(c: DataConnection): Link {
 }
 
 async function hostPeer(code: string): Promise<Room> {
+  const { Peer } = await peerjs();
   const peer = new Peer(peerId(code), { debug: 0, config: { iceServers: iceServers() } });
   await withTimeout(new Promise<void>((res, rej) => { peer.on('open', () => res()); peer.on('error', (e) => rej(friendly(e, 'Could not reach the matchmaking server'))); }), 12000, 'Could not reach the matchmaking server. Check your internet connection');
   const room: Room = { code, onLink: null, close: () => peer.destroy() };
@@ -88,6 +94,7 @@ async function hostPeer(code: string): Promise<Room> {
 }
 
 async function joinPeer(code: string): Promise<Link> {
+  const { Peer } = await peerjs();
   const peer = new Peer({ debug: 0, config: { iceServers: iceServers() } });
   await withTimeout(new Promise<void>((res, rej) => { peer.on('open', () => res()); peer.on('error', (e) => rej(friendly(e, 'Could not reach the matchmaking server'))); }), 12000, 'Could not reach the matchmaking server. Check your internet connection');
   const conn = peer.connect(peerId(code), { reliable: true, serialization: 'json' });

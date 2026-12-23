@@ -1,9 +1,10 @@
+import "./guiFast";
 import { ImageProcessingConfiguration, Matrix, Mesh, MeshBuilder, Quaternion, type Scene, type StandardMaterial, Vector3, type WebXRInputSource } from "@babylonjs/core";
 import { AA_NAMES, type Antialias, type GfxCustom, type Quality } from "../core/quality";
 import { AdvancedDynamicTexture, Button, Control, Grid, Image, Rectangle, ScrollViewer, StackPanel, TextBlock } from "@babylonjs/gui";
 import type { Game } from "../game/game";
 import { ARMOR_SLOT_LABEL, ARMOR_SLOTS, ITEMS, type ItemId } from "../game/items";
-import { canAfford, costHave, costLabel, CRAFT_LIST, craftGroup, GROUP_LABEL } from "../game/recipes";
+import { canAfford, costHave, costLabel, CRAFT_LIST, craftGroup, type CraftGroup, GROUP_LABEL, type Recipe } from "../game/recipes";
 import { PHRASES } from "../net/chat";
 import { MAP_ZMIN } from "../ui/map";
 
@@ -41,6 +42,9 @@ for (const prop of ["fontSize", "fontWeight"] as const) {
         });
     }
 }
+
+/** a panel's texture at its full size (once) */
+function panelSize(ui: AdvancedDynamicTexture, w: number, h: number) { if (ui.getSize().width !== w) ui.scaleTo(w, h); }
 
 function lit(b: Button, on: boolean) {
     b.background = on ? ACC : ACC_DIM;
@@ -88,6 +92,13 @@ function slotControl(name: string, size: number): { root: Button; img: Image; cn
     return { root, img, cnt };
 }
 
+/** a recipe's card in the crafting list: the parts of it that change, and the state they show (key) */
+interface CraftCard {
+    r: Recipe; root: Rectangle; plate: Rectangle; img: Image; name: TextBlock; note: TextBlock; btn: Button;
+    costs: { id: ItemId; need: number; chip: Rectangle; text: TextBlock; tight: boolean }[];
+    key: string;
+}
+
 /**
  * Castaway's HUD and bag for the headset, in Babylon GUI: a heads-up display floating in the lower left of your view (vitals, hotbar, what you
  * are looking at, messages) and a floating bag / crafting panel you point at with the right hand's laser. Both read
@@ -128,7 +139,7 @@ export class VRPanel {
     private actions: Button[] = [];
     private bagPane: Grid;
     private craftPane: ScrollViewer;
-    private craftList: StackPanel;
+    private craftList: Rectangle;
     private tabBag: Button;
     private tabCraft: Button;
     private dirty = true;
@@ -178,7 +189,6 @@ export class VRPanel {
         /** Settings > Developer (the cheats: no keys for them) */
         dev?: { flying(): boolean; fly(): void; time(h: number): void; storm(): boolean };
     } | null = null;
-    private craftKey = "";
     private jcWas = false;
 
     constructor(private readonly scene: Scene, private readonly game: Game) {
@@ -188,7 +198,9 @@ export class VRPanel {
         this.wrist.isPickable = false;
         this.wrist.setEnabled(false);
         this.wrist.renderingGroupId = 1;
-        this.wristUI = AdvancedDynamicTexture.CreateForMesh(this.wrist, 2048, 1280, false);
+        // (the headset's two textures start as a dot and get their size when a headset first shows them, see panelSize: 23 MB
+        //  of graphics memory, and as much again in canvases, that a phone or a PC never looked at)
+        this.wristUI = AdvancedDynamicTexture.CreateForMesh(this.wrist, 8, 8, false);
         plainColours(this.wrist);
         // (sharper text seen at an angle)
         this.wristUI.anisotropicFilteringLevel = 8;
@@ -279,7 +291,7 @@ export class VRPanel {
         this.board = MeshBuilder.CreatePlane("vrBoard", { width: 1.1, height: 0.75 }, scene);
         this.board.setEnabled(false);
         this.board.renderingGroupId = 1;
-        this.boardUI = AdvancedDynamicTexture.CreateForMesh(this.board, 1650, 1125, true);
+        this.boardUI = AdvancedDynamicTexture.CreateForMesh(this.board, 8, 8, true);
         plainColours(this.board);
         this.boardUI.anisotropicFilteringLevel = 8;
         const b = (this.boardRoot = new Rectangle("bbg"));
@@ -538,8 +550,11 @@ export class VRPanel {
         this.craftPane.color = "transparent";
         this.craftPane.barColor = "#ffd16699";
         this.craftPane.barBackground = "#ffffff10";
-        this.craftList = new StackPanel("craftList");
+        this.craftList = new Rectangle("craftList");
+        this.craftList.thickness = 0;
+        this.craftList.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
         this.craftPane.addControl(this.craftList);
+        this.craftPane.verticalBar.onValueChangedObservable.add(() => { if (this.craftPane.isVisible) this.showCraftRows(); });
         // (a finger or the mouse can drag the list up and down, as on a phone, starting anywhere on it: the rows are
         //  buttons, which keep the touch to themselves, so this listens on the page itself. A drag never counts as a tap
         //  on the row it started on)
@@ -796,6 +811,8 @@ export class VRPanel {
      * (it trails a turn a little instead of being glued to your eyes, which is easier to look at and to read).
      */
     attach(_src: WebXRInputSource) {
+        panelSize(this.wristUI, 2048, 1280);
+        panelSize(this.boardUI, 1650, 1125);
         this.hudOn = true;
         this.wrist.setEnabled(true);
     }
@@ -901,6 +918,7 @@ export class VRPanel {
             b.background = "#0c1a21";
             this.flatUI.addControl(b);
         } else {
+            panelSize(this.boardUI, 1650, 1125);
             this.flatUI?.removeControl(b);
             b.width = "100%"; b.height = "100%";
             b.background = B_BG;
@@ -1109,150 +1127,222 @@ export class VRPanel {
         if (s.cnt.text !== t) s.cnt.text = t;
     }
 
-    private renderCraft() {
-        const g = this.game, inv = g.inv, bench = g.hud.bench;
-        const jc = g.hud.justCrafted && performance.now() < g.hud.justCrafted.until ? g.hud.justCrafted.id : "";
-        const key = `${bench}|${jc}|${inv.slots.map((s) => (s ? `${s.id}${s.count}` : "")).join(",")}`;
-        if (key === this.craftKey) return;
-        this.craftKey = key;
-        this.craftList.clearControls();
-        // two cards a row, under a heading per group
-        const W = 1560, CW = 762, CH = 176;
-        let group = "", row: StackPanel | null = null, n = 0;
+    // ---- the crafting list. Its place in the list and its height are fixed, so only the cards in view exist on the board:
+    // the rest are made when you first scroll to them and switched off when they leave (a control switched off is neither
+    // laid out nor drawn). A change in your bag then alters only what it changes: a number, a colour, a card's "Craft".
+    private craftRows: { y: number; h: number; root: Rectangle | null; make: () => Rectangle; cards: CraftCard[] }[] = [];
+    private craftCards: CraftCard[] = [];
+    private craftHeads: { group: string; text: TextBlock }[] = [];
+
+    /** where every heading and row of the list goes (the controls themselves come later, see showCraftRows) */
+    private planCraft() {
+        const W = 1560, ROW = 192, HEAD = 88;
+        let y = 0, group = "", row: Recipe[] = [];
+        const flush = () => {
+            if (!row.length) return;
+            const rs = row, at = y; row = [];
+            const cards: CraftCard[] = [];
+            const make = () => {
+                const root = new Rectangle(`crr${rs[0].out}`);
+                root.width = `${W}px`; root.height = `${ROW}px`; root.thickness = 0;
+                root.top = `${at}px`; root.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+                rs.forEach((r, i) => {
+                    const c = this.makeCard(r);
+                    c.root.left = `${i ? W / 4 : -W / 4}px`;
+                    root.addControl(c.root);
+                    cards.push(c); this.craftCards.push(c);
+                });
+                return root;
+            };
+            this.craftRows.push({ y: at, h: ROW, root: null, make, cards });
+            y += ROW;
+        };
         for (const r of CRAFT_LIST) {
-            if (craftGroup(r) !== group) {
-                group = craftGroup(r);
-                const h = new Rectangle(`cg${group}`);
-                h.width = `${W}px`;
-                h.height = "84px";
-                h.thickness = 0;
-                const ht = new TextBlock(`cgt${group}`, GROUP_LABEL[craftGroup(r)].toUpperCase());
-                ht.color = SEL;
-                ht.fontSize = 34;
-                ht.fontWeight = "bold";
-                ht.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-                ht.paddingLeft = "16px";
-                ht.paddingTop = "14px";
-                h.addControl(ht);
-                const hl = new Rectangle(`cgl${group}`);
-                hl.height = "2px";
-                hl.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-                hl.top = "-10px";
-                hl.background = B_EDGE;
-                hl.thickness = 0;
-                h.addControl(hl);
-                this.craftList.addControl(h);
-                row = null;
-                n = 0;
+            const g = craftGroup(r);
+            if (g !== group) {
+                flush();
+                group = g;
+                const at = y;
+                this.craftRows.push({ y: at, h: HEAD, root: null, cards: [], make: () => this.makeHeading(g, W, HEAD, at) });
+                y += HEAD;
             }
-            if (!row || n === 2) {
-                row = new StackPanel(`crr${r.out}`);
-                row.isVertical = false;
-                row.width = `${W}px`;
-                row.height = `${CH + 16}px`;
-                this.craftList.addControl(row);
-                n = 0;
-            }
-            n++;
-            const def = ITEMS[r.out];
-            const ok = canAfford(inv, r) && (!r.bench || bench);
-            // (just crafted: the card glows gold for a moment)
-            const fresh = jc === r.out;
-            const slot = new Rectangle(`cs${r.out}`);
-            slot.width = `${W / 2}px`;
-            slot.height = `${CH + 16}px`;
-            slot.thickness = 0;
-            row.addControl(slot);
-            const card = new Rectangle(`cc${r.out}`);
-            card.width = `${CW}px`;
-            card.height = `${CH}px`;
-            card.cornerRadius = 28;
-            card.thickness = fresh ? 4 : 2;
-            card.color = fresh ? SEL : ok ? "#3aa58a88" : CARD_EDGE;
-            card.background = fresh ? "#ffd16626" : ok ? "#3aa58a14" : CARD;
-            slot.addControl(card);
-            const grid = new Grid(`cgr${r.out}`);
-            grid.addColumnDefinition(140, true);
-            grid.addColumnDefinition(1);
-            grid.addColumnDefinition(172, true);
-            card.addControl(grid);
-            // the item, on a round plate
-            const plate = new Rectangle(`cp${r.out}`);
-            plate.width = "122px";
-            plate.height = "122px";
-            plate.cornerRadius = 61;
-            plate.thickness = 0;
-            plate.background = ok ? "#ffffff1a" : "#ffffff0c";
-            grid.addControl(plate, 0, 0);
-            const img = new Image(`ci${r.out}`, iconUrl(r.out));
-            img.width = "96px";
-            img.height = "96px";
-            img.alpha = ok ? 1 : 0.55;
-            plate.addControl(img);
-            // its name, then what it costs: a chip per ingredient, green when you have enough
-            const mid = new StackPanel(`cm${r.out}`);
-            mid.paddingTop = "14px";
-            grid.addControl(mid, 0, 1);
-            const name = new TextBlock(`cn${r.out}`, `${def.name}${r.count > 1 ? `  ×${r.count}` : ""}`);
-            name.height = "56px";
-            name.color = ok ? TXT : MUTED;
-            name.fontSize = 36;
-            name.fontWeight = "bold";
-            name.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-            mid.addControl(name);
-            const chips = new StackPanel(`cch${r.out}`);
-            chips.isVertical = false;
-            chips.height = "62px";
-            chips.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-            mid.addControl(chips);
-            // (the chips share the room there is: four ingredients fit as well as two)
-            const room = CW - 140 - 172 - 12, chipW = Math.min(150, Math.floor(room / r.cost.length)), tight = chipW < 140;
-            for (const [id, need] of r.cost) {
-                const have = costHave(inv, r, id), enough = have >= need;
-                const chip = new Rectangle(`ck${r.out}${id}`);
-                chip.width = `${chipW}px`;
-                chip.height = "54px";
-                chip.cornerRadius = 27;
-                chip.thickness = 0;
-                chip.background = enough ? "#3aa58a2e" : "#ff9a8624";
-                chip.paddingRight = "8px";
-                const ci = new Image(`cki${r.out}${id}`, iconUrl(id));
-                ci.width = tight ? "30px" : "38px";
-                ci.height = tight ? "30px" : "38px";
-                ci.left = tight ? "6px" : "9px";
-                ci.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-                chip.addControl(ci);
-                // (squeezed: what you have only when it is short, else just what it takes, green)
-                const ct = new TextBlock(`ckt${r.out}${id}`, tight && enough ? `${need}` : `${Math.min(have, 999)}/${need}`);
-                ct.color = enough ? GOOD : SHORT;
-                ct.fontSize = tight ? 22 : 26;
-                ct.fontWeight = "bold";
-                ct.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-                ct.paddingRight = tight ? "8px" : "12px";
-                chip.addControl(ct);
-                chips.addControl(chip);
-            }
-            const note = new TextBlock(`cno${r.out}`, r.bench && !bench ? "⚒ Needs a workbench nearby" : r.cost.map(([id]) => costLabel(r, id, ITEMS[id].name)).join(" · "));
-            note.height = "40px";
-            note.color = r.bench && !bench ? "#ffb870" : MUTED;
-            note.fontSize = 24;
-            note.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-            note.textWrapping = false;
-            mid.addControl(note);
-            const btn = Button.CreateSimpleButton(`cb${r.out}`, fresh ? "✓ Done!" : "Craft");
-            btn.height = "112px";
-            btn.width = "156px";
-            btn.color = ok || fresh ? INK : MUTED;
-            btn.fontSize = 36;
-            btn.fontWeight = "bold";
-            btn.cornerRadius = 30;
-            btn.thickness = 0;
-            btn.background = fresh ? SEL : ok ? ACC : "#ffffff10";
-            btn.isEnabled = ok;
-            btn.disabledColor = "#ffffff10";
-            btn.disabledColorItem = MUTED;
-            btn.onPointerUpObservable.add(() => { g.hud.onCraft?.(r); this.craftKey = ""; this.dirty = true; });
-            grid.addControl(btn, 0, 2);
+            row.push(r);
+            if (row.length === 2) flush();
         }
+        flush();
+        this.craftList.height = `${y}px`;
+    }
+
+    private makeHeading(g: CraftGroup, w: number, h: number, y: number): Rectangle {
+        const root = new Rectangle(`cg${g}`);
+        root.width = `${w}px`; root.height = `${h}px`; root.thickness = 0;
+        root.top = `${y}px`; root.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+        const text = (name: string, size: number, color: string, right: boolean) => {
+            const t = new TextBlock(name, "");
+            t.color = color; t.fontSize = size; t.fontWeight = "bold";
+            t.textHorizontalAlignment = right ? Control.HORIZONTAL_ALIGNMENT_RIGHT : Control.HORIZONTAL_ALIGNMENT_LEFT;
+            t.paddingLeft = "16px"; t.paddingRight = "20px"; t.paddingTop = "14px";
+            root.addControl(t);
+            return t;
+        };
+        text(`cgt${g}`, 36, SEL, false).text = GROUP_LABEL[g].toUpperCase();
+        // (how many of these you could make right now)
+        this.craftHeads.push({ group: g, text: text(`cgn${g}`, 30, GOOD, true) });
+        const hl = new Rectangle(`cgl${g}`);
+        hl.height = "2px";
+        hl.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+        hl.top = "-10px";
+        hl.background = B_EDGE;
+        hl.thickness = 0;
+        root.addControl(hl);
+        return root;
+    }
+
+    /** a recipe's card, without its state: paintCard colours it and fills in the numbers */
+    private makeCard(r: Recipe): CraftCard {
+        const CW = 762, CH = 176, def = ITEMS[r.out];
+        const card = new Rectangle(`cc${r.out}`);
+        card.width = `${CW}px`;
+        card.height = `${CH}px`;
+        card.cornerRadius = 28;
+        const grid = new Grid(`cgr${r.out}`);
+        grid.addColumnDefinition(140, true);
+        grid.addColumnDefinition(1);
+        grid.addColumnDefinition(172, true);
+        card.addControl(grid);
+        // the item, on a round plate
+        const plate = new Rectangle(`cp${r.out}`);
+        plate.width = "122px";
+        plate.height = "122px";
+        plate.cornerRadius = 61;
+        plate.thickness = 0;
+        grid.addControl(plate, 0, 0);
+        const img = new Image(`ci${r.out}`, iconUrl(r.out));
+        img.width = "96px";
+        img.height = "96px";
+        plate.addControl(img);
+        // its name, then what it costs: a chip per ingredient, green when you have enough
+        const mid = new StackPanel(`cm${r.out}`);
+        mid.paddingTop = "10px";
+        grid.addControl(mid, 0, 1);
+        const label = `${def.name}${r.count > 1 ? `  \u00d7${r.count}` : ""}`;
+        const name = new TextBlock(`cn${r.out}`, label);
+        name.height = "54px";
+        // (as large as fits its line: it is what you look for in the list)
+        name.fontSize = label.length > 20 ? 34 : 40;
+        name.fontWeight = "bold";
+        name.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+        mid.addControl(name);
+        const chips = new StackPanel(`cch${r.out}`);
+        chips.isVertical = false;
+        chips.height = "62px";
+        chips.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+        mid.addControl(chips);
+        // (the chips share the room there is: four ingredients fit as well as two)
+        const room = CW - 140 - 172 - 12, chipW = Math.min(150, Math.floor(room / r.cost.length)), tight = chipW < 140;
+        const costs: CraftCard["costs"] = [];
+        for (const [id, need] of r.cost) {
+            const chip = new Rectangle(`ck${r.out}${id}`);
+            chip.width = `${chipW}px`;
+            chip.height = "56px";
+            chip.cornerRadius = 28;
+            chip.thickness = 0;
+            chip.paddingRight = "8px";
+            const ci = new Image(`cki${r.out}${id}`, iconUrl(id));
+            ci.width = tight ? "32px" : "42px";
+            ci.height = tight ? "32px" : "42px";
+            ci.left = tight ? "6px" : "9px";
+            ci.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+            chip.addControl(ci);
+            const ct = new TextBlock(`ckt${r.out}${id}`, "");
+            ct.fontSize = tight ? 25 : 30;
+            ct.fontWeight = "bold";
+            ct.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+            ct.paddingRight = tight ? "8px" : "12px";
+            chip.addControl(ct);
+            chips.addControl(chip);
+            costs.push({ id, need, chip, text: ct, tight });
+        }
+        const note = new TextBlock(`cno${r.out}`, "");
+        note.height = "42px";
+        note.fontSize = 27;
+        note.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+        note.textWrapping = false;
+        mid.addControl(note);
+        const btn = Button.CreateSimpleButton(`cb${r.out}`, "Craft");
+        btn.height = "112px";
+        btn.width = "156px";
+        btn.fontSize = 38;
+        btn.fontWeight = "bold";
+        btn.cornerRadius = 30;
+        btn.thickness = 0;
+        btn.disabledColor = "#ffffff10";
+        btn.disabledColorItem = MUTED;
+        btn.onPointerUpObservable.add(() => { this.game.hud.onCraft?.(r); this.dirty = true; });
+        grid.addControl(btn, 0, 2);
+        return { r, root: card, plate, img, name, note, btn, costs, key: "" };
+    }
+
+    /** a card as things stand now (what has not changed is not touched: any change draws that part of the board again) */
+    private paintCard(c: CraftCard, bench: boolean, jc: string) {
+        const r = c.r, inv = this.game.inv;
+        // (just crafted: the card glows gold for a moment)
+        const near = !r.bench || bench, fresh = jc === r.out, haves = c.costs.map((k) => costHave(inv, r, k.id));
+        const ok = near && c.costs.every((k, i) => haves[i] >= k.need);
+        const key = `${near}|${fresh}|${haves}`;
+        if (key === c.key) return;
+        c.key = key;
+        c.root.thickness = fresh ? 4 : 2;
+        c.root.color = fresh ? SEL : ok ? "#3aa58acc" : CARD_EDGE;
+        c.root.background = fresh ? "#ffd16626" : ok ? "#3aa58a24" : CARD;
+        c.plate.background = ok ? "#ffffff24" : "#ffffff0c";
+        c.img.alpha = ok ? 1 : 0.55;
+        c.name.color = ok ? TXT : "#f4efe2b0";
+        c.costs.forEach((k, i) => {
+            const have = haves[i], enough = have >= k.need;
+            k.chip.background = enough ? "#3aa58a2e" : "#ff9a8624";
+            // (squeezed: what you have only when it is short, else just what it takes, green)
+            k.text.text = k.tight && enough ? `${k.need}` : `${Math.min(have, 999)}/${k.need}`;
+            k.text.color = enough ? GOOD : SHORT;
+        });
+        c.note.text = near ? r.cost.map(([id]) => costLabel(r, id, ITEMS[id].name)).join(" \u00b7 ") : "\u2692 Needs a workbench nearby";
+        c.note.color = near ? MUTED : "#ffb870";
+        if (c.btn.textBlock) c.btn.textBlock.text = fresh ? "\u2713 Done!" : "Craft";
+        c.btn.color = ok || fresh ? INK : MUTED;
+        c.btn.background = fresh ? SEL : ok ? ACC : "#ffffff10";
+        c.btn.isEnabled = ok;
+    }
+
+    private craftState(): [bench: boolean, jc: string] {
+        const h = this.game.hud;
+        return [h.bench, h.justCrafted && performance.now() < h.justCrafted.until ? h.justCrafted.id : ""];
+    }
+
+    /** the rows in view (and one either side) on, the others off */
+    private showCraftRows() {
+        if (!this.craftRows.length) this.planCraft();
+        const last = this.craftRows[this.craftRows.length - 1], PANE = 980;
+        const from = this.craftPane.verticalBar.value * Math.max(0, last.y + last.h - PANE);
+        const [bench, jc] = this.craftState();
+        for (const row of this.craftRows) {
+            const on = row.y + row.h > from - 40 && row.y < from + PANE + 40;
+            if (!on) { if (row.root) row.root.isVisible = false; continue; }
+            if (!row.root) { row.root = row.make(); this.craftList.addControl(row.root); if (!row.cards.length) this.countReady(); }
+            if (!row.root.isVisible || !row.cards.length || row.cards[0].key === "") { row.root.isVisible = true; for (const c of row.cards) this.paintCard(c, bench, jc); }
+        }
+    }
+
+    /** the headings' "3 ready" */
+    private countReady() {
+        const g = this.game, n = new Map<string, number>();
+        for (const r of CRAFT_LIST) if (canAfford(g.inv, r) && (!r.bench || g.hud.bench)) n.set(craftGroup(r), (n.get(craftGroup(r)) ?? 0) + 1);
+        for (const h of this.craftHeads) { const k = n.get(h.group) ?? 0, t = k ? `${k} ready` : ""; if (h.text.text !== t) h.text.text = t; }
+    }
+
+    private renderCraft() {
+        const [bench, jc] = this.craftState();
+        this.showCraftRows();
+        this.countReady();
+        for (const c of this.craftCards) if (c.root.parent?.isVisible) this.paintCard(c, bench, jc);
     }
 }
