@@ -952,10 +952,9 @@ export class Avatars {
   addPing(x: number, z: number, color: string) { this.three.addPing(x, z, color); }
   sync(players: Map<number, { id: number; name: string; look?: number[] }>, states: Map<number, PState>, myId: number, dt: number, viewer?: { x: number; y: number; z: number }) {
     this.three.sync(players, states, myId, dt, viewer);
-    this.holder.updateMatrixWorld();
     this.mirror.sync();
   }
-  clear() { this.three.clear(); this.holder.updateMatrixWorld(); this.mirror.sync(); }
+  clear() { this.three.clear(); this.mirror.sync(); }
 
   // ---- your own body when you look down (head-less, drawn by the main camera only: mirrors take the full copy below)
   private fpHolder: THREE.Scene | null = null;
@@ -969,7 +968,6 @@ export class Avatars {
       this.fpMirror = new ThreeMirror(this.scene, this.fpHolder, null, false, { tag: { keepUnderground: true, fpBody: true } });
     }
     this.fpThree.fpSelf(on, st, myId, dt, vr);
-    this.fpHolder!.updateMatrixWorld();
     this.fpMirror!.sync();
   }
 
@@ -986,7 +984,6 @@ export class Avatars {
       this.selfMirror = new ThreeMirror(this.scene, this.selfHolder, null, false, { tag: { keepUnderground: true, avatar: true, mirrorSelf: true }, layerMask: MIRROR_ONLY });
     }
     this.selfThree.mirrorSelf(on, st, myId, dt, name);
-    this.selfHolder!.updateMatrixWorld();
     this.selfMirror!.sync();
   }
 }

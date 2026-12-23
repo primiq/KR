@@ -105,6 +105,7 @@ function angler(M: Mats): THREE.Group {
 // ------------------------------------------------------------------ chests
 export function chestModel(M: Mats = mats()): { g: THREE.Group; lid: THREE.Group; glow: THREE.Object3D[] } {
   const g = new THREE.Group(), W = 0.95, D = 0.6, H = 0.5;
+  g.userData.rig = true;   // one draw call per material (render/mirror.ts)
   const add = (geo: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, m); to.add(o); return o; };
   add(new THREE.BoxGeometry(W, H, D).translate(0, H / 2, 0), M.wood);
   for (const x of [-0.32, 0.32]) add(new THREE.BoxGeometry(0.07, H + 0.01, D + 0.02).translate(x, H / 2, 0), M.band);
@@ -157,6 +158,7 @@ export class DeepSea {
       const c = chestModel(M);
       c.g.position.set(x, y, z);
       c.g.rotation.set((heightAt(x, z + 0.5) - heightAt(x, z - 0.5)) * -0.6, yaw, (heightAt(x + 0.5, z) - heightAt(x - 0.5, z)) * 0.6, 'YXZ');
+      c.g.userData.seen = 90;   // (nothing down there shows from further off: the water closes in at 34 m)
       this.group.add(c.g);
       this.chests.push({ id: i, x, y, z, yaw, lid: c.lid, glow: c.glow, looted: 0 });
     }

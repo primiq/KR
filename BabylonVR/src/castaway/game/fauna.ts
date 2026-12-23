@@ -381,6 +381,7 @@ export class Fauna {
       while (r > 0 && heightAt(Math.cos(th) * r, Math.sin(th) * r) < 0.2) r -= 2;
       const cx = Math.cos(th) * (r - 6), cz = Math.sin(th) * (r - 6);
       const rig = buildGull(shadows);
+      rig.root.userData.rig = true;
       this.group.add(rig.root);
       this.gulls.push({ rig, cx, cz, r: 22 + rnd() * 36, alt: 20 + rnd() * 20, th: rnd() * 6.28, w: 0.16 + rnd() * 0.12, dir: rnd() < 0.5 ? 1 : -1, ph: rnd() * 6, cry: 4 + rnd() * 20 });
     }
@@ -389,6 +390,7 @@ export class Fauna {
   private spawn(kind: AnimalKind, x: number, z: number, rnd: () => number) {
     const rig = kind === 'boar' ? buildBoar(this.shadows, rnd) : kind === 'jaguar' ? buildJaguar(this.shadows, rnd) : buildCrab(this.shadows, rnd);
     rig.root.rotation.order = 'YXZ';
+    rig.root.userData.rig = true;   // one draw call for all its parts (render/mirror.ts)
     this.group.add(rig.root);
     const def = DEFS[kind];
     const a: Animal = {

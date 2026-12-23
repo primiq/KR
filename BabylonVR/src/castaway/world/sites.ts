@@ -74,6 +74,7 @@ export class SurfaceSites {
 
   constructor(scene: THREE.Scene, readonly plan: SitePlan[], colliders: ColliderGrid, private shadows: boolean) {
     for (const s of plan) (s.kind === 'hut' ? this.buildHut(s, colliders) : this.buildWreck(s, colliders));
+    this.group.userData.rig = true;   // huts, wrecks and their chests in one draw call (render/mirror.ts)
     scene.add(this.group);
   }
 

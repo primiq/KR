@@ -404,11 +404,13 @@ async function main() {
     }
     const { sun, shadows, sunMesh } = createSun(scene, SUN.clone(), 6.5, q.tier, q.name === "high" ? 90 : 60);
     sun.diffuse = new Color3(1, 0.9, 0.76);
-    if (!q.shadows) shadows.getShadowMap()!.refreshRate = 0;
+    // (no shadows: no shadow map at all, else every lit pixel still looks up an empty one. Switching them on rebuilds the island)
+    if (!q.shadows) { sun.shadowEnabled = false; shadows.dispose(); }
     // medium: lighter shadows than high (two cascades, softer filtering, over a shorter distance)
     // (each cascade draws only the casters that can reach it, not every caster on the island four times over)
-    cullRenderTarget(shadows.getShadowMap()!, scene, true);
-    if (q.name === "medium") { shadows.numCascades = 2; shadows.filteringQuality = CascadedShadowGenerator.QUALITY_MEDIUM; shadows.shadowMaxZ = 45; }
+    // (after the number of cascades is set: changing that makes a new shadow map, which would draw every caster again)
+    if (q.shadows && q.name === "medium") { shadows.numCascades = 2; shadows.filteringQuality = CascadedShadowGenerator.QUALITY_MEDIUM; shadows.shadowMaxZ = 45; }
+    if (q.shadows) cullRenderTarget(shadows.getShadowMap()!, scene, true);
     scene.environmentIntensity = 1;
 
     const ip = scene.imageProcessingConfiguration;

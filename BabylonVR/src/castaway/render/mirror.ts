@@ -2,7 +2,8 @@ import { BoundingInfo, Color3, Constants, DynamicTexture, type Material, Matrix,
 import * as THREE from "three";
 import { meshFromThree } from "./geometry";
 import { VColorGlowPlugin } from "./vcGlow";
-import { shadowCasters } from "./inst";
+import { shadowCasters, shadowEpoch } from "./inst";
+import { type PartMatrices, RigMesh, skinnedMesh } from "./rig";
 
 /** how many lights every lit material makes room for (8; 5 in a headset, where each one is a cost on every pixel) */
 export const lightRoom = { n: 8 };
@@ -35,22 +36,32 @@ function softDot(col: THREE.Color) {
 }
 
 /** `bones`: the bone matrices it was last skinned with */
-interface SkinView { mesh: Mesh; pos: Float32Array; seen: number; bones: Float32Array | null; nor?: Float32Array }
+interface SkinView { mesh: Mesh; skel: PartMatrices; seen: number; bones: Float32Array }
+const _bone = new THREE.Matrix4(), _place = new Matrix(), _lo = new Vector3(), _hi = new Vector3();
 
 /** `last`: how many instances it drew last frame; `dirty`: something moved, appeared or changed colour since */
-interface Bucket { key: string; sphere: [number, number, number, number]; mesh: Mesh; data: Float32Array; cap: number; n: number; col: Float32Array | null; last: number; dirty: boolean }
+interface Bucket { key: string; sphere: [number, number, number, number]; mesh: Mesh; data: Float32Array; cap: number; n: number; col: Float32Array | null; last: number; dirty: boolean; boxed?: boolean }
 
 /** a matrix into a bucket's buffer, noting whether it changed (most of the world stands still: no upload then) */
-function putMatrix(b: Bucket, src: ArrayLike<number>) {
+function putMatrix(b: Bucket, src: number[]) {
     const d = b.data, o = b.n * 16;
     // (three's matrices are doubles, the buffer floats: compare what would be stored)
     if (!b.dirty) for (let k = 0; k < 16; k++) if (d[o + k] !== Math.fround(src[k])) { b.dirty = true; break; }
-    if (b.dirty) d.set(src as Float32Array, o);
+    if (b.dirty) d.set(src, o);
 }
 function putColour(b: Bucket, r: number, g: number, bl: number, a: number) {
     const c = b.col!, o = b.n * 4;
     if (c[o] !== Math.fround(r) || c[o + 1] !== Math.fround(g) || c[o + 2] !== Math.fround(bl) || c[o + 3] !== Math.fround(a)) { b.dirty = true; c[o] = r; c[o + 1] = g; c[o + 2] = bl; c[o + 3] = a; }
 }
+
+/**
+ * A three.js group marked `userData.rig`: its opaque meshes are joined into one Babylon mesh per material (render/rig.ts),
+ * each still moving by itself. `list`: every plain mesh under the group in order, to notice when parts come or go.
+ */
+interface RigView { list: THREE.Mesh[]; geos: THREE.BufferGeometry[]; mats: THREE.Material[]; at: ({ r: RigMesh; k: number } | null)[]; rigs: RigMesh[]; seen: number }
+
+/** smaller than this many pixels (its radius) on the screen, a thing far off is not drawn: it could not be seen */
+const TINY_PX = 0.6;
 
 const _im = new THREE.Matrix4(), _wm = new THREE.Matrix4();
 interface SpriteView { plane: Mesh; mat: StandardMaterial; tex: DynamicTexture; version: number; seen: number }
@@ -72,7 +83,12 @@ export class ThreeMirror {
     /** basic (unlit) materials whose colour changes (a placing preview's green or red): followed every frame */
     private liveBasic: { m: THREE.MeshBasicMaterial; s: StandardMaterial }[] = [];
     private live: { map: THREE.Texture; tex: DynamicTexture; version: number }[] = [];
+    private rigs = new Map<THREE.Object3D, RigView>();
+    /** the one material of every plain vertex-coloured body (it is the same for all of them) */
+    private body: PBRMaterial | null = null;
     private frame = 0;
+    /** the eye this frame, and how small (radius over distance, squared) is too small to see */
+    private ex = 0; private ey = 0; private ez = 0; private tiny2 = 0;
     private ids = new WeakMap<object, number>();
     private nextId = 1;
 
@@ -98,13 +114,13 @@ export class ThreeMirror {
         const anyM = m as THREE.MeshBasicMaterial & THREE.MeshStandardMaterial;
         const map = anyM.map as THREE.CanvasTexture | null | undefined;
         if (m.name === "body" || m.name === "animal" || (!map && m.type === "MeshBasicMaterial" && anyM.vertexColors)) {
-            b = this.fallback ?? (() => {
+            b = this.fallback ?? (this.body ??= (() => {
                 const p = new PBRMaterial(`mirror_${m.name}`, this.scene); p.maxSimultaneousLights = lightRoom.n;
                 p.albedoColor = Color3.White();
                 p.roughness = 0.84;
                 p.metallic = 0;
                 return p;
-            })();
+            })());
         } else if (map && (map as THREE.CanvasTexture).image) {
             const p = new PBRMaterial(`mirror_tex${this.id(m)}`, this.scene); p.maxSimultaneousLights = lightRoom.n;
             const img = map.image as HTMLCanvasElement | ImageBitmap | HTMLImageElement;
@@ -194,6 +210,15 @@ export class ThreeMirror {
         return b;
     }
 
+    /** the tags, drawing group and layer every mesh of this mirror gets */
+    private dress(mesh: Mesh, src?: THREE.Object3D) {
+        if (this.opts.tag) mesh.metadata = { ...this.opts.tag };
+        if (this.opts.group) mesh.renderingGroupId = this.opts.group;
+        if (this.opts.layerMask !== undefined) mesh.layerMask = this.opts.layerMask;
+        // a three.js group can tag the Babylon meshes drawn for it (userData.babylonTag): the sky room's mirror uses this
+        for (let o: THREE.Object3D | null = src ?? null; o; o = o.parent) if (o.userData.babylonTag) { mesh.metadata = { ...(mesh.metadata ?? {}), ...o.userData.babylonTag }; break; }
+    }
+
     private bucket(g: THREE.BufferGeometry, m: THREE.Material, src?: THREE.Object3D): Bucket {
         // (remembered per three mesh: building the key string for every mesh every frame added up. Not in its userData:
         //  three copies that through JSON when an object is cloned)
@@ -207,11 +232,7 @@ export class ThreeMirror {
             mesh.material = this.material(m);
             mesh.isPickable = false;
             mesh.receiveShadows = true;
-            if (this.opts.tag) mesh.metadata = { ...this.opts.tag };
-            if (this.opts.group) mesh.renderingGroupId = this.opts.group;
-            if (this.opts.layerMask !== undefined) mesh.layerMask = this.opts.layerMask;
-            // a three.js group can tag the Babylon meshes drawn for it (userData.babylonTag): the sky room's mirror uses this
-            for (let o: THREE.Object3D | null = src ?? null; o; o = o.parent) if (o.userData.babylonTag) { mesh.metadata = { ...(mesh.metadata ?? {}), ...o.userData.babylonTag }; break; }
+            this.dress(mesh, src);
             // (culled like any other mesh: its bounds are worked out from its instances whenever they change, in sync())
             const lit = !(mesh.material instanceof StandardMaterial);
             if (this.shadows && lit) shadowCasters.add(mesh);
@@ -234,77 +255,51 @@ export class ThreeMirror {
         return b;
     }
 
-    /** a skinned mesh (Mario): skinned on the CPU every frame into its own Babylon mesh, in world space */
+    /** a skinned mesh (a hand, Bora, Mario): bent by its bones in the vertex shader, only their matrices go up when they move */
     private skin(m: THREE.SkinnedMesh) {
         let v = this.skins.get(m);
-        const P = m.geometry.getAttribute("position");
+        m.skeleton.update();
+        const bm = m.skeleton.boneMatrices!, nb = m.skeleton.bones.length;
+        if (v && v.bones.length !== bm.length) { shadowCasters.delete(v.mesh); v.mesh.dispose(false, false); v.skel.free(); v = undefined; }
         if (!v) {
-            const mesh = meshFromThree("mirrorSkin", m.geometry, this.scene);
+            const { mesh, skel } = skinnedMesh("mirrorSkin", m.geometry, nb, this.scene);
             mesh.material = this.material(Array.isArray(m.material) ? m.material[0] : m.material);
             mesh.isPickable = false;
             mesh.receiveShadows = true;
-            mesh.alwaysSelectAsActiveMesh = true;
-            if (this.opts.tag) mesh.metadata = { ...this.opts.tag };
-            if (this.opts.group) mesh.renderingGroupId = this.opts.group;
-            if (this.opts.layerMask !== undefined) mesh.layerMask = this.opts.layerMask;
+            this.dress(mesh);
             if (this.shadows) shadowCasters.add(mesh);
             mesh.rotationQuaternion = new Quaternion();
-            v = { mesh, pos: new Float32Array(P.count * 3), seen: 0, bones: null };
-            mesh.setVerticesData("position", v.pos, true);
-            // (the normals turn with the bones too: a bent finger is lit as it now faces, not as it did at rest)
-            if (m.geometry.getAttribute("normal")) { v.nor = new Float32Array(P.count * 3); mesh.setVerticesData("normal", v.nor, true); }
+            // (your own hands are always in view; a body is culled by the box round its bones)
+            if (this.opts.group) mesh.alwaysSelectAsActiveMesh = true;
+            else mesh.doNotSyncBoundingInfo = true;
+            v = { mesh, skel, seen: 0, bones: new Float32Array(bm.length).fill(NaN) };
             this.skins.set(m, v);
         }
-        m.skeleton.update();
-        // skinned straight from the bone matrices (what three's applyBoneTransform does, a vertex at a time, many times
-        // slower); and not at all while the bones are still
-        const bm = m.skeleton.boneMatrices!;
-        if (!v.bones || v.bones.length !== bm.length) v.bones = new Float32Array(bm.length).fill(NaN);
+        const last = v.bones;
         let moved = false;
-        for (let k = 0; k < bm.length; k++) if (bm[k] !== v.bones[k]) { moved = true; break; }
+        for (let k = 0; k < bm.length; k++) if (bm[k] !== last[k]) { moved = true; break; }
         if (moved) {
-            v.bones.set(bm);
-            const src = P.array as ArrayLike<number>, si = m.geometry.getAttribute("skinIndex").array as ArrayLike<number>, sw = m.geometry.getAttribute("skinWeight").array as ArrayLike<number>;
-            const B = m.bindMatrix.elements, BI = m.bindMatrixInverse.elements, out = v.pos, NO = v.nor, NA = NO ? m.geometry.getAttribute("normal").array as ArrayLike<number> : null;
-            const ident = (e: ArrayLike<number>) => e[0] === 1 && e[5] === 1 && e[10] === 1 && e[15] === 1 && e[1] === 0 && e[2] === 0 && e[4] === 0 && e[6] === 0 && e[8] === 0 && e[9] === 0 && e[12] === 0 && e[13] === 0 && e[14] === 0;
-            const bindI = ident(B) && ident(BI);
-            for (let i = 0; i < P.count; i++) {
-                let x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
-                if (!bindI) { const X = B[0] * x + B[4] * y + B[8] * z + B[12], Y = B[1] * x + B[5] * y + B[9] * z + B[13], Z = B[2] * x + B[6] * y + B[10] * z + B[14]; x = X; y = Y; z = Z; }
-                let ox = 0, oy = 0, oz = 0;
-                for (let j = 0; j < 4; j++) {
-                    const w = sw[i * 4 + j];
-                    if (w === 0) continue;
-                    const o = si[i * 4 + j] * 16;
-                    ox += w * (bm[o] * x + bm[o + 4] * y + bm[o + 8] * z + bm[o + 12]);
-                    oy += w * (bm[o + 1] * x + bm[o + 5] * y + bm[o + 9] * z + bm[o + 13]);
-                    oz += w * (bm[o + 2] * x + bm[o + 6] * y + bm[o + 10] * z + bm[o + 14]);
-                }
-                if (!bindI) { const X = BI[0] * ox + BI[4] * oy + BI[8] * oz + BI[12], Y = BI[1] * ox + BI[5] * oy + BI[9] * oz + BI[13], Z = BI[2] * ox + BI[6] * oy + BI[10] * oz + BI[14]; ox = X; oy = Y; oz = Z; }
-                out[i * 3] = ox; out[i * 3 + 1] = oy; out[i * 3 + 2] = oz;
-                if (NO && NA) {
-                    // (the bones' rotations, weighted; scaled bones skew it a little, which the shading does not mind)
-                    let nx = NA[i * 3], ny = NA[i * 3 + 1], nz = NA[i * 3 + 2];
-                    if (!bindI) { const X = B[0] * nx + B[4] * ny + B[8] * nz, Y = B[1] * nx + B[5] * ny + B[9] * nz, Z = B[2] * nx + B[6] * ny + B[10] * nz; nx = X; ny = Y; nz = Z; }
-                    let ax = 0, ay = 0, az = 0;
-                    for (let j = 0; j < 4; j++) {
-                        const w = sw[i * 4 + j];
-                        if (w === 0) continue;
-                        const o = si[i * 4 + j] * 16;
-                        ax += w * (bm[o] * nx + bm[o + 4] * ny + bm[o + 8] * nz);
-                        ay += w * (bm[o + 1] * nx + bm[o + 5] * ny + bm[o + 9] * nz);
-                        az += w * (bm[o + 2] * nx + bm[o + 6] * ny + bm[o + 10] * nz);
-                    }
-                    if (!bindI) { const X = BI[0] * ax + BI[4] * ay + BI[8] * az, Y = BI[1] * ax + BI[5] * ay + BI[9] * az, Z = BI[2] * ax + BI[6] * ay + BI[10] * az; ax = X; ay = Y; az = Z; }
-                    const l = Math.hypot(ax, ay, az) || 1;
-                    NO[i * 3] = ax / l; NO[i * 3 + 1] = ay / l; NO[i * 3 + 2] = az / l;
-                }
+            last.set(bm);
+            const out = v.skel.m;
+            for (let i = 0; i < nb; i++) {
+                _bone.fromArray(bm, i * 16).multiply(m.bindMatrix).premultiply(m.bindMatrixInverse).toArray(out, i * 16);
             }
-            v.mesh.updateVerticesData("position", out, false, false);
-            if (NO) v.mesh.updateVerticesData("normal", NO, false, false);
+            v.skel.changed();
+            if (!this.opts.group) {
+                // (the skin lies within half a metre or so of the joints)
+                const lo = _lo.setAll(Infinity), hi = _hi.setAll(-Infinity);
+                for (const b of m.skeleton.bones) {
+                    const e = b.matrixWorld.elements, x = e[12], y = e[13], z = e[14];
+                    if (x < lo.x) lo.x = x; if (y < lo.y) lo.y = y; if (z < lo.z) lo.z = z;
+                    if (x > hi.x) hi.x = x; if (y > hi.y) hi.y = y; if (z > hi.z) hi.z = z;
+                }
+                lo.addInPlaceFromFloats(-0.6, -0.6, -0.6); hi.addInPlaceFromFloats(0.6, 0.6, 0.6);
+                v.mesh.getBoundingInfo().reConstruct(lo, hi);
+            }
         }
-        Matrix.FromArray(m.matrixWorld.elements).decompose(v.mesh.scaling, v.mesh.rotationQuaternion!, v.mesh.position);
-        v.mesh.setEnabled(true);
+        Matrix.FromArrayToRef(m.matrixWorld.elements, 0, _place);
+        _place.decompose(v.mesh.scaling, v.mesh.rotationQuaternion!, v.mesh.position);
+        if (!v.mesh.isEnabled(false)) v.mesh.setEnabled(true);
         v.seen = this.frame;
     }
 
@@ -323,7 +318,9 @@ export class ThreeMirror {
             if (wx - rr < x0) x0 = wx - rr; if (wy - rr < y0) y0 = wy - rr; if (wz - rr < z0) z0 = wz - rr;
             if (wx + rr > x1) x1 = wx + rr; if (wy + rr > y1) y1 = wy + rr; if (wz + rr > z1) z1 = wz + rr;
         }
-        b.mesh.setBoundingInfo(new BoundingInfo(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1)));
+        _lo.set(x0, y0, z0); _hi.set(x1, y1, z1);
+        // (in place: things that move every frame must not leave a bounding box behind each time)
+        if (b.boxed) b.mesh.getBoundingInfo().reConstruct(_lo, _hi); else { b.boxed = true; b.mesh.setBoundingInfo(new BoundingInfo(_lo, _hi)); }
     }
 
     private grow(b: Bucket) {
@@ -381,54 +378,175 @@ export class ThreeMirror {
         v.seen = this.frame;
     }
 
+    /** true if something this big, this far away, would be less than a pixel or so on the screen */
+    private speck(x: number, y: number, z: number, r2: number) {
+        const dx = x - this.ex, dy = y - this.ey, dz = z - this.ez;
+        return r2 < this.tiny2 * (dx * dx + dy * dy + dz * dz);
+    }
+
+    /** where the eye is, and how big a pixel is (a headset's own camera: about 20 pixels to the degree) */
+    private look() {
+        const cam = this.scene.activeCamera;
+        if (!cam) { this.tiny2 = 0; return; }
+        const p = cam.globalPosition;
+        this.ex = p.x; this.ey = p.y; this.ez = p.z;
+        const px = cam.rigCameras.length ? 0.0009 : cam.fov / Math.max(1, this.scene.getEngine().getRenderHeight());
+        this.tiny2 = (px * TINY_PX) ** 2;
+    }
+
+    /** the plain meshes under a rig, in order, hidden ones too */
+    private rigList(o: THREE.Object3D, out: THREE.Mesh[]) {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !(m as unknown as THREE.InstancedMesh).isInstancedMesh) out.push(m);
+        for (const c of o.children) this.rigList(c, out);
+    }
+
+    private rigFree(v: RigView) {
+        for (const r of v.rigs) { shadowCasters.delete(r.mesh); r.dispose(); }
+        shadowEpoch.n++;
+    }
+
+    private rigBuild(root: THREE.Object3D): RigView {
+        const v: RigView = { list: [], geos: [], mats: [], at: [], rigs: [], seen: 0 };
+        this.rigList(root, v.list);
+        const by = new Map<Material, number[]>();
+        v.list.forEach((m, i) => {
+            const mt = Array.isArray(m.material) ? m.material[0] : m.material;
+            v.geos.push(m.geometry); v.mats.push(mt); v.at.push(null);
+            // (see-through things are sorted one by one, and shaders of their own may not know about parts)
+            if (mt.transparent || mt.opacity < 1 || !mt.colorWrite) return;
+            const bm = this.material(mt);
+            if (!(bm instanceof PBRMaterial || (bm instanceof StandardMaterial && !bm.needAlphaBlending()))) return;
+            const a = by.get(bm); if (a) a.push(i); else by.set(bm, [i]);
+        });
+        for (const [bm, all] of by) for (let s = 0; s < all.length; s += RigMesh.MAX) {
+            const ids = all.slice(s, s + RigMesh.MAX);
+            if (ids.length < 2) continue;
+            const r = new RigMesh(this.scene, ids.map((i) => v.list[i]), bm);
+            this.dress(r.mesh, v.list[ids[0]]);
+            if (this.shadows && !(bm instanceof StandardMaterial)) shadowCasters.add(r.mesh);
+            v.rigs.push(r);
+            ids.forEach((i, k) => { v.at[i] = { r, k }; });
+        }
+        shadowEpoch.n++;
+        return v;
+    }
+
+    /**
+     * An object's matrices for this frame, worked out as the walk reaches it (its parent's are done by then): what is
+     * hidden, or too far off to see, costs nothing. (three's own updateMatrixWorld goes through every hidden level too.)
+     */
+    private place(o: THREE.Object3D) {
+        if (o.matrixAutoUpdate) o.updateMatrix();
+        if (o.parent) o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix); else o.matrixWorld.copy(o.matrix);
+        o.matrixWorldNeedsUpdate = false;
+        const s = o as THREE.SkinnedMesh;
+        if (s.isSkinnedMesh && s.bindMode === THREE.AttachedBindMode) s.bindMatrixInverse.copy(s.matrixWorld).invert();
+    }
+
+    /** skinned meshes seen this frame: done after the walk, once all their bones are in place */
+    private bent: THREE.SkinnedMesh[] = [];
+    private rigN = 0;
+    private rigView: RigView | null = null;
+    private rigRoot: THREE.Object3D | null = null;
+    /** a rig's parts, in the same order as its list; false: something about it has changed (it is built again) */
+    private rigWalk(o: THREE.Object3D, shown: boolean): boolean {
+        shown = shown && o.visible;
+        if (shown && o !== this.rigRoot) this.place(o);
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !(m as unknown as THREE.InstancedMesh).isInstancedMesh) {
+            const v = this.rigView!, i = this.rigN++, mt = Array.isArray(m.material) ? m.material[0] : m.material;
+            if (v.list[i] !== m || v.geos[i] !== m.geometry || v.mats[i] !== mt) return false;
+            const at = v.at[i];
+            if (at) at.r.put(at.k, m.matrixWorld.elements, shown);
+            else if (shown) this.leaf(m, 1);
+        } else if (shown) this.leaf(o, 1);
+        const ch = o.children;
+        for (let i = 0; i < ch.length; i++) if (!this.rigWalk(ch[i], shown)) return false;
+        return true;
+    }
+
+    private rig(root: THREE.Object3D) {
+        let v = this.rigs.get(root);
+        for (let go = 0; go < 2; go++) {
+            if (!v) this.rigs.set(root, (v = this.rigBuild(root)));
+            this.rigView = v; this.rigN = 0; this.rigRoot = root;
+            if (this.rigWalk(root, true) && this.rigN === v.list.length) break;
+            this.rigFree(v); v = undefined; this.rigs.delete(root);
+        }
+        if (!v) return;
+        v.seen = this.frame;
+        for (const r of v.rigs) {
+            r.settle();
+            const a = r.at, on = a[3] > 0 && !this.speck(a[0], a[1], a[2], a[3] * a[3]);
+            if (r.mesh.isEnabled(false) !== on) r.mesh.setEnabled(on);
+        }
+    }
+
+    /** one object (not its children) into the buckets, skins or sprites */
+    private leaf(o: THREE.Object3D, fade: number) {
+        if ((o as THREE.Sprite).isSprite) { this.sprite(o as THREE.Sprite); return; }
+        const m = o as THREE.Mesh;
+        if ((m as THREE.SkinnedMesh).isSkinnedMesh) { this.bent.push(m as THREE.SkinnedMesh); return; }
+        if (!m.isMesh) return;
+        const mt = Array.isArray(m.material) ? m.material[0] : m.material;
+        const b = this.bucket(m.geometry, mt, m);
+        // basic materials can fade (beacons): follow the three material's opacity
+        const bm = b.mesh.material;
+        if (bm instanceof StandardMaterial && (mt.transparent || mt.opacity < 1)) bm.alpha = mt.opacity;
+        const im = m as THREE.InstancedMesh;
+        if (im.isInstancedMesh) {
+            // every instance: the mesh's world matrix times the instance matrix; colours (and a fade, footprints) per instance
+            const ia = im.instanceMatrix.array as Float32Array, ic = im.instanceColor?.array as Float32Array | undefined;
+            const alpha = im.userData.instanceAlpha as Float32Array | undefined;
+            if ((ic || alpha) && !b.col) this.colours(b);
+            for (let i = 0; i < im.count; i++) {
+                const o16 = i * 16;
+                if (ia[o16] === 0 && ia[o16 + 1] === 0 && ia[o16 + 2] === 0 && ia[o16 + 5] === 0) continue; // a hidden (zero-scaled) slot
+                if (alpha && alpha[i] <= 0.003) continue;
+                this.grow(b);
+                _im.fromArray(ia, o16);
+                _wm.multiplyMatrices(im.matrixWorld, _im);
+                putMatrix(b, _wm.elements);
+                if (b.col) {
+                    if (ic) putColour(b, ic[i * 3], ic[i * 3 + 1], ic[i * 3 + 2], alpha ? alpha[i] : 1);
+                    else putColour(b, 1, 1, 1, alpha ? alpha[i] : 1);
+                }
+                b.n++;
+            }
+            return;
+        }
+        const e = m.matrixWorld.elements, sp = b.sphere;
+        const s2 = Math.max(e[0] * e[0] + e[1] * e[1] + e[2] * e[2], e[4] * e[4] + e[5] * e[5] + e[6] * e[6], e[8] * e[8] + e[9] * e[9] + e[10] * e[10]);
+        if (this.speck(e[0] * sp[0] + e[4] * sp[1] + e[8] * sp[2] + e[12], e[1] * sp[0] + e[5] * sp[1] + e[9] * sp[2] + e[13], e[2] * sp[0] + e[6] * sp[1] + e[10] * sp[2] + e[14], sp[3] * sp[3] * s2)) return;
+        this.grow(b);
+        putMatrix(b, e);
+        if (fade < 1 && !b.col) this.colours(b);
+        if (b.col) putColour(b, fade, fade, fade, fade);
+        b.n++;
+    }
+
+    private walk(o: THREE.Object3D, fade: number) {
+        if (!o.visible) return;
+        this.place(o);
+        const u = o.userData;
+        // (userData.seen, metres, on a group: past that it cannot be seen at all, a chest on the floor of the deep say)
+        if (u.seen !== undefined) { const e = o.matrixWorld.elements; if ((e[12] - this.ex) ** 2 + (e[13] - this.ey) ** 2 + (e[14] - this.ez) ** 2 > u.seen * u.seen) return; }
+        if (u.rig) { this.rig(o); return; }
+        // (userData.fade, 0..1, on a group: everything under it darkens towards nothing, sea life coming and going in the deep)
+        if (u.fade !== undefined) fade *= u.fade;
+        this.leaf(o, fade);
+        const ch = o.children;
+        for (let i = 0; i < ch.length; i++) this.walk(ch[i], fade);
+    }
+
     sync() {
         this.frame++;
-        this.root.updateMatrixWorld(true);
+        this.look();
         for (const b of this.buckets.values()) b.n = 0;
-        // (userData.fade, 0..1, on a group: everything under it darkens towards nothing, sea life coming and going in the deep)
-        const walk = (o: THREE.Object3D, fade: number) => {
-            if (!o.visible) return;
-            const f = o.userData.fade; if (f !== undefined) fade *= f;
-            if ((o as THREE.Sprite).isSprite) this.sprite(o as THREE.Sprite);
-            const m = o as THREE.Mesh;
-            if ((m as THREE.SkinnedMesh).isSkinnedMesh) this.skin(m as THREE.SkinnedMesh);
-            else if (m.isMesh && !(o as THREE.Sprite).isSprite) {
-                const mt = Array.isArray(m.material) ? m.material[0] : m.material;
-                const b = this.bucket(m.geometry, mt, m);
-                // basic materials can fade (beacons): follow the three material's opacity
-                const bm = b.mesh.material;
-                if (bm instanceof StandardMaterial && (mt.transparent || mt.opacity < 1)) bm.alpha = mt.opacity;
-                const im = m as THREE.InstancedMesh;
-                if (im.isInstancedMesh) {
-                    // every instance: the mesh's world matrix times the instance matrix; colours (and a fade, footprints) per instance
-                    const ia = im.instanceMatrix.array as Float32Array, ic = im.instanceColor?.array as Float32Array | undefined;
-                    const alpha = im.userData.instanceAlpha as Float32Array | undefined;
-                    if ((ic || alpha) && !b.col) this.colours(b);
-                    for (let i = 0; i < im.count; i++) {
-                        const o16 = i * 16;
-                        if (ia[o16] === 0 && ia[o16 + 1] === 0 && ia[o16 + 2] === 0 && ia[o16 + 5] === 0) continue; // a hidden (zero-scaled) slot
-                        if (alpha && alpha[i] <= 0.003) continue;
-                        this.grow(b);
-                        _im.fromArray(ia, o16);
-                        _wm.multiplyMatrices(im.matrixWorld, _im);
-                        putMatrix(b, _wm.elements);
-                        if (b.col) {
-                            if (ic) putColour(b, ic[i * 3], ic[i * 3 + 1], ic[i * 3 + 2], alpha ? alpha[i] : 1);
-                            else putColour(b, 1, 1, 1, alpha ? alpha[i] : 1);
-                        }
-                        b.n++;
-                    }
-                } else {
-                    this.grow(b);
-                    putMatrix(b, m.matrixWorld.elements);
-                    if (fade < 1 && !b.col) this.colours(b);
-                    if (b.col) putColour(b, fade, fade, fade, fade);
-                    b.n++;
-                }
-            }
-            for (const c of o.children) walk(c, fade);
-        };
-        walk(this.root, 1);
+        this.bent.length = 0;
+        this.walk(this.root, 1);
+        for (const m of this.bent) this.skin(m);
         // only what changed goes to the GPU, and gets its bounds worked out again (for culling)
         for (const b of this.buckets.values()) {
             if (b.n !== b.last) { b.dirty = true; b.last = b.n; b.mesh.thinInstanceCount = b.n; b.mesh.setEnabled(b.n > 0); }
@@ -441,6 +559,12 @@ export class ThreeMirror {
             }
         }
         for (const v of this.skins.values()) if (v.seen !== this.frame) v.mesh.setEnabled(false);
+        for (const [root, v] of this.rigs) {
+            if (v.seen === this.frame) continue;
+            for (const r of v.rigs) if (r.mesh.isEnabled(false)) r.mesh.setEnabled(false);
+            // (taken out of the scene for good: a player who left)
+            if (this.frame - v.seen > 300) { let p: THREE.Object3D | null = root; while (p && p !== this.root) p = p.parent; if (!p) { this.rigFree(v); this.rigs.delete(root); } }
+        }
         for (const { m, s } of this.liveBasic) { const c = m.color; s.emissiveColor.set(c.r, c.g, c.b).toGammaSpaceToRef(s.emissiveColor); }
         for (const { m, p } of this.liveMats) { const k = m.emissiveIntensity; p.emissiveColor.set(m.emissive.r * k, m.emissive.g * k, m.emissive.b * k); p.albedoColor.set(m.color.r, m.color.g, m.color.b); if (m.transparent) p.alpha = m.opacity; }
         for (const l of this.live) if (l.map.version !== l.version) { l.version = l.map.version; l.tex.update(l.map.flipY !== false); }

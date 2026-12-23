@@ -8,6 +8,13 @@ import type * as THREE from "three";
  */
 export function meshFromThree(name: string, g: THREE.BufferGeometry, scene: Scene): Mesh {
     const m = new Mesh(name, scene);
+    dataFromThree(g).applyToMesh(m, false);
+    m.hasVertexAlpha = false;
+    return m;
+}
+
+/** the same geometry as plain Babylon vertex data (render/rig.ts joins several into one mesh) */
+export function dataFromThree(g: THREE.BufferGeometry): VertexData {
     const vd = new VertexData();
     const pos = g.getAttribute("position");
     vd.positions = new Float32Array(pos.array as ArrayLike<number>);
@@ -51,9 +58,7 @@ export function meshFromThree(name: string, g: THREE.BufferGeometry, scene: Scen
         VertexData.ComputeNormals(vd.positions, vd.indices, nn, { useRightHandedSystem: true });
         vd.normals = nn;
     }
-    vd.applyToMesh(m, false);
-    m.hasVertexAlpha = false;
-    return m;
+    return vd;
 }
 
 const sstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

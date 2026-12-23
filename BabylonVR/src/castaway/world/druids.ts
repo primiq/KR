@@ -106,6 +106,8 @@ export class Druids {
     const C = this.centre;
     this.group.position.set(0, 0, 0);
     const mat = new THREE.MeshStandardMaterial({ name: 'druidRock' });
+    // (the stones, all of one rock, are drawn together: render/mirror.ts)
+    const ring = new THREE.Group(); ring.userData.rig = true; this.group.add(ring);
     // runes: a carved spiral and three ogham strokes, lit by the glow uniform (pink when the sky is cursed)
     const runeMat = (glow: { value: number }, hex: string) => {
       const m = new THREE.MeshBasicMaterial({ name: 'rune', color: hex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -125,7 +127,7 @@ export class Druids {
       const mesh = new THREE.Mesh(sarsen(w, h, d, k * 7.3), mat);
       mesh.position.set(x, y, z); mesh.rotation.set((rnd() - 0.5) * 0.08, -a + Math.PI / 2 + (rnd() - 0.5) * 0.12, (rnd() - 0.5) * 0.08);
       mesh.castShadow = shadows; mesh.receiveShadow = shadows;
-      this.group.add(mesh);
+      ring.add(mesh);
       const glow = uniform(0);
       const sc = ORDER[this.stones.length % 3];
       const rune = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), runeMat(glow, STONE_HEX[sc]));
@@ -146,19 +148,19 @@ export class Druids {
         // its twin beside it and the lintel across the top
         const a2 = a + 0.2, x2 = C.x + Math.cos(a2) * R, z2 = C.z + Math.sin(a2) * R, y2 = heightAt(x2, z2) - 0.35;
         const m2 = new THREE.Mesh(sarsen(w, h, d, 99), mat); m2.position.set(x2, y2, z2); m2.rotation.y = Math.atan2(C.x - x2, C.z - z2);
-        m2.castShadow = shadows; m2.receiveShadow = shadows; this.group.add(m2);
+        m2.castShadow = shadows; m2.receiveShadow = shadows; ring.add(m2);
         const c2: Collider = { x: x2, z: z2, r: Math.max(w, d) * 0.55 }; colliders.add(c2); this.cols.push(c2);
         const top = Math.max(y + h, y2 + h) - 0.12, span = Math.hypot(x2 - x, z2 - z) + w;
         const lintel = new THREE.Mesh(sarsen(0.62, span, 0.8, 55), mat);
         lintel.position.set((x + x2) / 2, top + 0.3, (z + z2) / 2); lintel.rotation.set(0, Math.atan2(x2 - x, z2 - z), Math.PI / 2, 'YXZ');
         lintel.position.y = top; lintel.geometry.translate(0, -span / 2, 0); lintel.rotation.order = 'YXZ'; lintel.rotation.set(Math.PI / 2, Math.atan2(x2 - x, z2 - z), 0);
-        lintel.castShadow = shadows; lintel.receiveShadow = shadows; this.group.add(lintel);
+        lintel.castShadow = shadows; lintel.receiveShadow = shadows; ring.add(lintel);
       }
     }
     // the altar: a low flat slab in the middle
     const altar = new THREE.Mesh(sarsen(2.2, 0.75, 1.2, 3), mat);
     altar.position.set(C.x, heightAt(C.x, C.z) - 0.25, C.z); altar.rotation.y = 0.4; altar.castShadow = shadows; altar.receiveShadow = shadows;
-    this.group.add(altar);
+    ring.add(altar);
     const ac: Collider = { x: C.x, z: C.z, r: 0.9 }; colliders.add(ac); this.cols.push(ac);
 
     // the vortex: a tall spinning funnel of pink light over the altar, only while summoning
