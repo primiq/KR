@@ -54,9 +54,12 @@ export class SeaMirror {
             return out;
         };
         mt.clearColor = new Color4(0, 0, 0, 1);
+        // (Babylon works out the camera's projection before it binds this texture, from the shape of whatever was drawn to last:
+        //  after a square shadow map the mirror picture held only the middle of the screen, with an edge you could see in the sea)
+        mt.onBeforeBindObservable.add(() => scene.getEngine().restoreDefaultFramebuffer());
         mt.onBeforeRenderObservable.add(() => {
             const cam = scene.activeCamera; if (!cam) return;
-            cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), this.viewProjection);
+            cam.getViewMatrix().multiplyToRef(scene.getProjectionMatrix(), this.viewProjection);
             this.frame++;
         });
         mt.onAfterRenderObservable.add(() => {
