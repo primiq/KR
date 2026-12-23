@@ -208,7 +208,7 @@ export class Atmosphere {
         const skyDay = new Color3(0.62, 0.76, 1.0), skyDusk = new Color3(0.95, 0.72, 0.66), skyNight = new Color3(0.42, 0.55, 0.95);
         fill.diffuse = Color3.Lerp(Color3.Lerp(skyDay, skyNight, nightK), skyDusk, dusk);
         fill.groundColor = Color3.Lerp(Color3.Lerp(new Color3(0.42, 0.33, 0.22), new Color3(0.12, 0.13, 0.2), nightK), new Color3(0.5, 0.38, 0.32), 0.6 * dusk);
-        fill.intensity = 0.25 * day + 0.7 * dusk + 0.16 * dusk * this.sun.intensity + 0.2 * nightK * (0.55 + 0.45 * up);
+        fill.intensity = 0.25 * day + 0.7 * dusk + 0.16 * dusk * this.sun.intensity + 0.34 * nightK * (0.55 + 0.45 * up);
         // eyes adapt: the dark is lifted a little (not so much that night looks like day)
         this.setExposure(1 + 0.22 * (1 - day) + 0.15 * dusk);
         const sm = this.sky.material as SkyMaterial;
