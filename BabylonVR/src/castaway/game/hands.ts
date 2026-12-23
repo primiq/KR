@@ -66,6 +66,9 @@ const SKIN_REAL = mat('#c98f66', 0.56, { emis: 0.17 });
 export function setViewSkin(hex: string) {
   SK_BASE.set(hex).multiplyScalar(0.96);
   for (const m of [SKIN_ARM, SKIN_F, SKIN_REAL]) { m.color.copy(SK_BASE); m.emissive.copy(SK_BASE); }
+  // (blue sky light bleached the palest tones to grey: a touch of warmth against it, none for the darker ones)
+  const pale = Math.min(1, Math.max(0, (SK_BASE.g - 0.25) / 0.35));
+  SKIN_REAL.color.g *= 1 - 0.1 * pale; SKIN_REAL.color.b *= 1 - 0.24 * pale; SKIN_REAL.emissive.copy(SKIN_REAL.color);
 }
 const WOOD = mat('#8b5e34', 0.8, { emis: 0.2 });
 const WOOD_D = mat('#5f3f22');
