@@ -66,14 +66,16 @@ export function hash3(x: number, y: number, z: number): number {
 
 const ICO = new THREE.IcosahedronGeometry(1, 1);
 const ICO0 = new THREE.IcosahedronGeometry(1, 0);
+const OCT = new THREE.OctahedronGeometry(1, 0);
 
 /** A lumpy sphere used for canopies, bushes, coconuts and flowers. Smooth, sky-biased normals. */
 export function addBlob(
   b: GeoBuilder, center: THREE.Vector3, radius: number, dark: THREE.Color, light: THREE.Color,
-  opts: { lump?: number; upBias?: number; sway?: number; flutter?: number; squash?: number; seed?: number; coarse?: boolean } = {},
+  opts: { lump?: number; upBias?: number; sway?: number; flutter?: number; squash?: number; seed?: number; coarse?: boolean; tiny?: boolean; uv?: [number, number, number] } = {},
 ) {
   const { lump = 0.18, upBias = 0.35, sway = 0, flutter = 0, squash = 1, seed = 0 } = opts;
-  const p = (opts.coarse ? ICO0 : ICO).attributes.position as THREE.BufferAttribute;
+  const p = (opts.tiny ? OCT : opts.coarse ? ICO0 : ICO).attributes.position as THREE.BufferAttribute;
+  const T = opts.uv;
   const mk = (i: number): Vtx => {
     const ux = p.getX(i), uy = p.getY(i), uz = p.getZ(i);
     const l = Math.hypot(ux, uy, uz);
@@ -82,7 +84,9 @@ export function addBlob(
     const pt = new THREE.Vector3(center.x + nx * r, center.y + ny * r * squash, center.z + nz * r);
     const n = new THREE.Vector3(nx, ny + upBias, nz).normalize();
     const c = dark.clone().lerp(light, ny * 0.5 + 0.5);
-    return { p: pt, n, c, s: sway, f: flutter };
+    // (`uv`: a round patch of a texture on every side: middle u, v and radius; each side turned its own way)
+    const a = (i % 3) * 2.0944 + Math.floor(i / 3) * 1.9;
+    return { p: pt, n, c, s: sway, f: flutter, uv: T && [T[0] + Math.cos(a) * T[2], T[1] + Math.sin(a) * T[2]] };
   };
   for (let i = 0; i < p.count; i += 3) b.tri(mk(i), mk(i + 1), mk(i + 2));
 }

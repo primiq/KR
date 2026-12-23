@@ -7,7 +7,7 @@
 // Babylon port: the field is drawn with Babylon thin instances (render/inst.ts) in the wind-blown foliage material.
 import * as THREE from 'three';
 import type { Scene } from '@babylonjs/core';
-import { Inst } from '../render/inst';
+import { Inst, LodField } from '../render/inst';
 import { foliageMaterial } from '../render/materials';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { heightAt, slopeAt, rockiness, riverDist, inCut } from './island';
@@ -30,27 +30,61 @@ function part(g: THREE.BufferGeometry, c: string, x: number, y: number, z: numbe
   n.deleteAttribute('uv');
   return n;
 }
-const ball = (r = 1) => new THREE.SphereGeometry(r, 5, 4);
-const stem = (h: number, c: string, x = 0, z = 0, lean = 0, ry = 0) => part(new THREE.CylinderGeometry(0.011, 0.017, h, 5), c, x + Math.sin(lean) * h * 0.5 * Math.cos(ry), h / 2, z + Math.sin(lean) * h * 0.5 * Math.sin(ry), 1, 1, 1, 0, -ry, lean);
-const leaf = (c: string, y: number, ry: number, L = 0.07) => part(ball(), c, Math.cos(ry) * L * 0.8, y, -Math.sin(ry) * L * 0.8, L, 0.008, L * 0.35, 0, ry, -0.5);
+/** `far`: the shape being built is the plain one drawn a few metres off */
+let far = false;
+/** a flat petal or leaf, 1 long (x) and 1 wide (z) each way from its middle, pointed at the ends, its spine a little raised:
+ *  four triangles (two far away), where a squashed ball took thirty */
+function petal(): THREE.BufferGeometry {
+  const V = far ? [[-1, 0, 0], [0.1, 0, 0.95], [1, 0, 0], [0.1, 0, -0.95]] : [[-1, 0, 0], [-0.25, 0, 0.82], [0.6, 0, 0.78], [1, 0.4, 0], [0.6, 0, -0.78], [-0.25, 0, -0.82], [0.15, 1, 0]];
+  const T = far ? [0, 1, 2, 0, 2, 3] : [0, 1, 6, 1, 2, 6, 2, 3, 6, 3, 4, 6, 4, 5, 6, 5, 0, 6];
+  const g = new THREE.BufferGeometry(), P: number[] = [], N: number[] = [];
+  for (const i of T) { P.push(...V[i]); N.push(0, 1, 0); }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(T.length * 2), 2));
+  return g;
+}
+/** a rounded bead: eight triangles, lit as a ball */
+function bead(): THREE.BufferGeometry {
+  const g = new THREE.OctahedronGeometry(1, 0);
+  const n = g.getAttribute('normal'), q = g.getAttribute('position');
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, q.getX(i), q.getY(i), q.getZ(i));
+  return g;
+}
+/** a soft rounded bit of a flower, sx, sy, sz across: a petal where it is flat, a bead where it is not */
+function soft(c: string, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0): Part {
+  const lo = Math.min(sx, sy, sz), hi = Math.max(sx, sy, sz);
+  if (lo > hi * 0.36) return part(bead(), c, x, y, z, sx, sy, sz, rx, ry, rz);
+  const g = petal();
+  // (the petal's own axes: longest along x, thinnest along y)
+  if (sy === hi) g.rotateZ(Math.PI / 2);
+  if (sz === lo) g.rotateY(Math.PI / 2).rotateX(sy === hi ? 0 : Math.PI / 2);
+  return part(g, c, x, y, z, sx, sy, sz, rx, ry, rz);
+}
+const stem = (h: number, c: string, x = 0, z = 0, lean = 0, ry = 0) => part(new THREE.CylinderGeometry(0.011, 0.017, h, far ? 3 : 4, 1, true), c, x + Math.sin(lean) * h * 0.5 * Math.cos(ry), h / 2, z + Math.sin(lean) * h * 0.5 * Math.sin(ry), 1, 1, 1, 0, -ry, lean);
+const leaf = (c: string, y: number, ry: number, L = 0.07) => soft(c, Math.cos(ry) * L * 0.8, y, -Math.sin(ry) * L * 0.8, L, 0.008, L * 0.35, 0, ry, -0.5);
 function ring(out: Part[], n: number, c: string, x: number, y: number, z: number, len: number, wid: number, tilt: number, cup = 0) {
+  // (a few metres off: one disc for the whole ring of petals)
+  if (far) { out.push(part(new THREE.CircleGeometry(len * 1.75, 5).rotateX(-Math.PI / 2), c, x, y, z, 1, 1, 1, 0, 0, tilt < 0 ? -tilt * 0.8 : 0)); return; }
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
-    out.push(part(ball(), c, x + Math.cos(a) * len * 0.9, y + cup * len * 0.6, z - Math.sin(a) * len * 0.9, len, 0.006 + cup * 0.01, wid, 0, a, -tilt - cup));
+    out.push(soft(c, x + Math.cos(a) * len * 0.9, y + cup * len * 0.6, z - Math.sin(a) * len * 0.9, len, 0.006 + cup * 0.01, wid, 0, a, -tilt - cup));
   }
 }
 
 /** a stalk from a to b (tapering from r0 to r1), coloured */
 function stalk(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, c: string): Part {
   const d = b.clone().sub(a), len = d.length();
-  const g = new THREE.CylinderGeometry(r1, r0, len, 5).translate(0, len / 2, 0);
+  const g = new THREE.CylinderGeometry(r1, r0, len, far ? 3 : 4, 1, true).translate(0, len / 2, 0);
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
   return part(g, c, a.x, a.y, a.z);
 }
 const V3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-/** One flower of the given kind, base at the origin, with the grass shader's sway / flutter weights. */
-export function flowerGeometry(k: number): THREE.BufferGeometry {
+/** One flower of the given kind, base at the origin, with the grass shader's sway / flutter weights. `plain`: the light
+ *  version for a few metres off, the same size and colours. */
+export function flowerGeometry(k: number, plain = false): THREE.BufferGeometry {
+  far = plain;
   const f = FLOWERS[k], H = f.h, P: Part[] = [];
   switch (k) {
     case 0: // daisy: a few stems, white rays round a yellow eye
@@ -58,7 +92,7 @@ export function flowerGeometry(k: number): THREE.BufferGeometry {
         const h = H * (1 - Math.abs(l)), hx = x + Math.sin(l) * h * 0.5, hz = z;
         P.push(stem(h, f.leaf, x, z, l));
         ring(P, 9, f.head, hx * 1.9 - x, h, hz, 0.024, 0.008, 0.15);
-        P.push(part(ball(), f.mid, hx * 1.9 - x, h + 0.004, hz, 0.011, 0.007, 0.011));
+        P.push(soft(f.mid, hx * 1.9 - x, h + 0.004, hz, 0.011, 0.007, 0.011));
       }
       P.push(leaf(f.leaf, 0.02, 0.4), leaf(f.leaf, 0.02, 2.5), leaf(f.leaf, 0.02, 4.4));
       break;
@@ -68,37 +102,37 @@ export function flowerGeometry(k: number): THREE.BufferGeometry {
       // the petals: two crossed pairs, broad and cupped into a bowl, the inner pair a little smaller and more upright
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + (i % 2) * 0.18, inner = i % 2 === 1, L = inner ? 0.046 : 0.054, W = inner ? 0.046 : 0.054, cup = inner ? 0.6 : 0.4;
-        P.push(part(ball(), f.head, hx + Math.cos(a) * L * 0.75, H + cup * L * 0.55, 0.01 - Math.sin(a) * L * 0.75, L, 0.006, W, 0, a, -cup));
+        P.push(soft(f.head, hx + Math.cos(a) * L * 0.75, H + cup * L * 0.55, 0.01 - Math.sin(a) * L * 0.75, L, 0.006, W, 0, a, -cup));
         // the black blotch at the foot of each petal, inside the bowl
-        P.push(part(ball(), f.mid, hx + Math.cos(a) * 0.018, H + 0.009, 0.01 - Math.sin(a) * 0.018, 0.017, 0.004, 0.015, 0, a, -cup * 0.8));
+        P.push(soft(f.mid, hx + Math.cos(a) * 0.018, H + 0.009, 0.01 - Math.sin(a) * 0.018, 0.017, 0.004, 0.015, 0, a, -cup * 0.8));
       }
       // a ring of black stamens round the seed pod, and the pod with its dark crown
-      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; P.push(part(ball(), '#141010', hx + Math.cos(a) * 0.014, H + 0.015, 0.01 - Math.sin(a) * 0.014, 0.005, 0.005, 0.005)); }
-      P.push(part(ball(), '#a9bf72', hx, H + 0.016, 0.01, 0.009, 0.011, 0.009));
-      P.push(part(new THREE.CylinderGeometry(0.008, 0.008, 0.003, 8), '#3b2a44', hx, H + 0.027, 0.01));
+      for (let i = 0; i < (far ? 0 : 7); i++) { const a = (i / 7) * Math.PI * 2; P.push(soft('#141010', hx + Math.cos(a) * 0.014, H + 0.015, 0.01 - Math.sin(a) * 0.014, 0.005, 0.005, 0.005)); }
+      P.push(soft('#a9bf72', hx, H + 0.016, 0.01, 0.009, 0.011, 0.009));
+      P.push(part(new THREE.CylinderGeometry(0.008, 0.008, 0.003, 5), '#3b2a44', hx, H + 0.027, 0.01));
       // a bud, hanging its head on a curved stem
       P.push(stalk(V3(0.01, 0, 0.01), V3(-0.04, H * 0.62, -0.02), 0.006, 0.005, f.leaf), stalk(V3(-0.04, H * 0.62, -0.02), V3(-0.055, H * 0.6, -0.025), 0.005, 0.004, f.leaf));
-      P.push(part(ball(), '#6f9a3a', -0.06, H * 0.58, -0.027, 0.011, 0.016, 0.011, 0, 0, 0.6));
+      P.push(soft('#6f9a3a', -0.06, H * 0.58, -0.027, 0.011, 0.016, 0.011, 0, 0, 0.6));
       // feathery leaves low down
-      for (const a of [0.6, 2.4, 4.1]) P.push(part(ball(), f.leaf, Math.cos(a) * 0.05, 0.035, -Math.sin(a) * 0.05, 0.075, 0.006, 0.02, 0, a, -0.45));
+      for (const a of [0.6, 2.4, 4.1]) P.push(soft(f.leaf, Math.cos(a) * 0.05, 0.035, -Math.sin(a) * 0.05, 0.075, 0.006, 0.02, 0, a, -0.45));
       break;
     }
     case 2: // bluebell: an arching stem hung with little bells
       P.push(stem(H, f.leaf, 0, 0, 0.25));
       for (let i = 0; i < 5; i++) {
         const t = 0.55 + i * 0.1, x = Math.sin(0.25 + t * 0.6) * H * t * 0.6, y = H * t;
-        P.push(part(new THREE.ConeGeometry(0.014, 0.03, 6, 1, true), i % 2 ? f.head : f.mid, x + 0.012, y - 0.02, (i % 2 ? 1 : -1) * 0.008, 1, 1, 1, 0, 0, 0.2));
+        P.push(part(new THREE.ConeGeometry(0.014, 0.03, far ? 3 : 6, 1, true), i % 2 ? f.head : f.mid, x + 0.012, y - 0.02, (i % 2 ? 1 : -1) * 0.008, 1, 1, 1, 0, 0, 0.2));
       }
-      for (const a of [0.3, 1.9, 3.4, 4.9]) P.push(part(ball(), f.leaf, Math.cos(a) * 0.06, 0.03, -Math.sin(a) * 0.06, 0.09, 0.006, 0.014, 0, a, -0.8));
+      for (const a of [0.3, 1.9, 3.4, 4.9]) P.push(soft(f.leaf, Math.cos(a) * 0.06, 0.03, -Math.sin(a) * 0.06, 0.09, 0.006, 0.014, 0, a, -0.8));
       break;
     case 3: // sunflower: a tall stalk, broad leaves, a big face turned to the sun
-      P.push(part(new THREE.CylinderGeometry(0.016, 0.026, H, 6), f.leaf, 0, H / 2, 0));
-      for (const [y, a] of [[0.25, 0.5], [0.42, 2.6], [0.58, 4.4], [0.74, 1.4]]) P.push(part(ball(), f.leaf, Math.cos(a) * 0.14, H * y, -Math.sin(a) * 0.14, 0.17, 0.01, 0.11, 0, a, -0.3));
+      P.push(part(new THREE.CylinderGeometry(0.016, 0.026, H, far ? 3 : 6, 1, true), f.leaf, 0, H / 2, 0));
+      for (const [y, a] of [[0.25, 0.5], [0.42, 2.6], [0.58, 4.4], [0.74, 1.4]]) P.push(soft(f.leaf, Math.cos(a) * 0.14, H * y, -Math.sin(a) * 0.14, 0.17, 0.01, 0.11, 0, a, -0.3));
       {
         // a big face (about 30 cm across), built looking straight up, then tipped over to look sideways and up
-        const face: Part[] = [part(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 14), f.mid, 0, 0, 0), part(new THREE.CylinderGeometry(0.11, 0.08, 0.04, 14), '#3f6a2a', 0, -0.04, 0)];
+        const face: Part[] = [part(new THREE.CylinderGeometry(0.1, 0.1, 0.05, far ? 7 : 12), f.mid, 0, 0, 0), part(new THREE.CylinderGeometry(0.11, 0.08, 0.04, far ? 5 : 10), '#3f6a2a', 0, -0.04, 0)];
         // petals all round the rim of the disc (not hidden under it)
-        for (let i = 0; i < 18; i++) { const an = (i / 18) * Math.PI * 2; face.push(part(ball(), f.head, Math.cos(an) * 0.15, 0.004, -Math.sin(an) * 0.15, 0.065, 0.007, 0.026, 0, an, 0)); }
+        for (let i = 0; i < (far ? 9 : 18); i++) { const an = (i / (far ? 9 : 18)) * Math.PI * 2; face.push(soft(f.head, Math.cos(an) * 0.15, 0.004, -Math.sin(an) * 0.15, 0.065, 0.007, far ? 0.05 : 0.026, 0, an, 0)); }
         const tip = new THREE.Matrix4().compose(new THREE.Vector3(0.05, H, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -1.1)), new THREE.Vector3(1, 1, 1));
         for (const q of face) P.push(q.applyMatrix4(tip));
       }
@@ -111,20 +145,20 @@ export function flowerGeometry(k: number): THREE.BufferGeometry {
         // leaves up the stem: pointed, glossy, held out sideways
         for (const [u, side] of [[0.3, 1], [0.5, -1], [0.68, 1], [0.84, -1]] as [number, number][]) {
           const at = V3(t.x * u, t.y * u, t.z * u), a = Math.atan2(-t.z, t.x) + side * 1.4;
-          P.push(part(ball(), f.leaf, at.x + Math.cos(a) * 0.04, at.y, at.z - Math.sin(a) * 0.04, 0.05, 0.006, 0.026, 0, a, -0.25));
+          P.push(soft(f.leaf, at.x + Math.cos(a) * 0.04, at.y, at.z - Math.sin(a) * 0.04, 0.05, 0.006, 0.026, 0, a, -0.25));
         }
       }
       // the flowers: five broad petals opened into a wide trumpet, a deep red throat, and the long column of stamens with
       // its yellow tip standing out of the middle
       tips.forEach((t, n) => {
-        if (n === 2) { P.push(part(ball(), '#6a8a35', t.x, t.y + 0.012, t.z, 0.012, 0.022, 0.012)); return; }   // a bud
+        if (n === 2) { P.push(soft('#6a8a35', t.x, t.y + 0.012, t.z, 0.012, 0.022, 0.012)); return; }   // a bud
         for (let i = 0; i < 5; i++) {
           const a = (i / 5) * Math.PI * 2 + n;
-          P.push(part(ball(), f.head, t.x + Math.cos(a) * 0.045, t.y + 0.022, t.z - Math.sin(a) * 0.045, 0.052, 0.006, 0.04, 0, a, -0.45));
+          P.push(soft(f.head, t.x + Math.cos(a) * 0.045, t.y + 0.022, t.z - Math.sin(a) * 0.045, 0.052, 0.006, 0.04, 0, a, -0.45));
         }
         P.push(part(new THREE.ConeGeometry(0.02, 0.035, 7, 1, true).rotateX(Math.PI), '#a3143f', t.x, t.y + 0.012, t.z));
         P.push(stalk(V3(t.x, t.y + 0.005, t.z), V3(t.x + 0.012, t.y + 0.075, t.z), 0.0025, 0.0022, '#e85a8a'));
-        P.push(part(ball(), f.mid, t.x + 0.013, t.y + 0.079, t.z, 0.007, 0.007, 0.007));
+        P.push(soft(f.mid, t.x + 0.013, t.y + 0.079, t.z, 0.007, 0.007, 0.007));
       });
       break;
     }
@@ -133,32 +167,32 @@ export function flowerGeometry(k: number): THREE.BufferGeometry {
         const a = j * 1.26, l = 0.12 + (j % 2) * 0.08, x = Math.cos(a) * 0.02, z = Math.sin(a) * 0.02, h = H * (0.8 + (j % 3) * 0.1);
         P.push(stem(h, f.leaf, x, z, l, a));
         const tx = x + Math.sin(l) * h * Math.cos(a), tz = z + Math.sin(l) * h * Math.sin(a);
-        for (let i = 0; i < 4; i++) P.push(part(ball(), i % 2 ? f.head : f.mid, tx - Math.sin(l) * Math.cos(a) * i * 0.022, h - i * 0.022, tz - Math.sin(l) * Math.sin(a) * i * 0.022, 0.011, 0.016, 0.011));
+        for (let i = 0; i < 4; i++) P.push(soft(i % 2 ? f.head : f.mid, tx - Math.sin(l) * Math.cos(a) * i * 0.022, h - i * 0.022, tz - Math.sin(l) * Math.sin(a) * i * 0.022, 0.011, 0.016, 0.011));
       }
       break;
     case 6: // orchid: broad leaves at the foot, an arching spray of white and magenta blooms
-      P.push(part(ball(), f.leaf, 0.05, 0.02, 0, 0.09, 0.01, 0.035, 0, 0.2, 0), part(ball(), f.leaf, -0.05, 0.02, 0.01, 0.09, 0.01, 0.035, 0, 2.9, 0));
+      P.push(soft(f.leaf, 0.05, 0.02, 0, 0.09, 0.01, 0.035, 0, 0.2, 0), soft(f.leaf, -0.05, 0.02, 0.01, 0.09, 0.01, 0.035, 0, 2.9, 0));
       P.push(stem(H, '#4a6a2a', 0, 0, 0.3));
       for (let i = 0; i < 3; i++) {
         const t = 0.7 + i * 0.13, x = Math.sin(0.3) * H * t + i * 0.02, y = H * t;
         ring(P, 5, f.head, x, y, 0, 0.022, 0.016, -1.2);
-        P.push(part(ball(), f.mid, x + 0.008, y, 0, 0.01, 0.012, 0.01));
+        P.push(soft(f.mid, x + 0.008, y, 0, 0.01, 0.012, 0.01));
       }
       break;
     case 7: // bird of paradise: stiff paddle leaves, an orange crest and a blue tongue on a beak-shaped bract
-      for (const a of [0.4, 1.9, 3.3, 4.8]) P.push(part(ball(), f.leaf, Math.cos(a) * 0.05, H * 0.45, -Math.sin(a) * 0.05, 0.035, 0.22, 0.012, 0, a, 0.25));
-      P.push(part(new THREE.CylinderGeometry(0.008, 0.011, H, 4), f.leaf, 0, H / 2, 0));
-      P.push(part(ball(), '#3f6a3a', 0.04, H, 0, 0.07, 0.014, 0.016, 0, 0, 0.25));
+      for (const a of [0.4, 1.9, 3.3, 4.8]) P.push(soft(f.leaf, Math.cos(a) * 0.05, H * 0.45, -Math.sin(a) * 0.05, 0.035, 0.22, 0.012, 0, a, 0.25));
+      P.push(part(new THREE.CylinderGeometry(0.008, 0.011, H, far ? 3 : 4, 1, true), f.leaf, 0, H / 2, 0));
+      P.push(soft('#3f6a3a', 0.04, H, 0, 0.07, 0.014, 0.016, 0, 0, 0.25));
       for (let i = 0; i < 3; i++) P.push(part(new THREE.ConeGeometry(0.01, 0.1, 4), f.head, 0.03 + i * 0.012, H + 0.05, (i - 1) * 0.012, 1, 1, 1, 0, 0, -0.6 + i * 0.25));
       P.push(part(new THREE.ConeGeometry(0.008, 0.07, 4), f.mid, 0.06, H + 0.03, 0, 1, 1, 1, 0, 0, -1.0));
       break;
   }
   // every flower stands in a little rosette of its own leaves, sunk into the ground (no thin stalk floating on the grass)
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 6; i += far ? 2 : 1) {
     const a = i * 1.05 + k * 0.4, L = 0.06 + (i % 3) * 0.02;
-    P.push(part(ball(), f.leaf, Math.cos(a) * L * 0.75, 0.015, -Math.sin(a) * L * 0.75, L, 0.012, L * 0.38, 0, a, -0.35));
+    P.push(soft(f.leaf, Math.cos(a) * L * 0.75, 0.015, -Math.sin(a) * L * 0.75, L, 0.012, L * 0.38, 0, a, -0.35));
   }
-  P.push(part(new THREE.CylinderGeometry(0.035, 0.05, 0.05, 6), '#4a6a2a', 0, -0.015, 0));
+  P.push(part(new THREE.CylinderGeometry(0.035, 0.05, 0.05, 5, 1, true), '#4a6a2a', 0, -0.015, 0));
   const g = mergeGeometries(P)!;
   // sway: nothing at the root, most at the head; flutter for the petals
   const pos = g.getAttribute('position'), n = pos.count, sw = new Float32Array(n), fl = new Float32Array(n), top = H * 1.1;
@@ -205,7 +239,9 @@ export class Flowers {
     FLOWERS.forEach((_, k) => {
       const cap = k === 3 ? 160 : 700;
       const m = new Inst(`flower${k}`, flowerGeometry(k), mat, cap, scene);
-      m.count = 0; m.mesh.alwaysSelectAsActiveMesh = true; m.mesh.receiveShadows = shadows;
+      m.count = 0; m.mesh.receiveShadows = shadows;
+      // (in full only close up: from a dozen metres a flower is a few pixels)
+      new LodField(m, k === 3 ? 20 : 12, 3, 3, 1).addFar(`flower${k}_far`, flowerGeometry(k, true), radius + 6);
       this.meshes.push(m); this.caps.push(cap);
     });
     this.scatter(count);

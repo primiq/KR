@@ -6,15 +6,15 @@ import { Noise2D, mulberry32, smoothstep as sstep } from "../core/noise";
 import type { Quality } from "../core/quality";
 import type { ResNode } from "../game/nodes";
 import { meshFromThree } from "../render/geometry";
-import { ImpGroup, Inst } from "../render/inst";
+import { type FieldLevel, ImpGroup, Inst, LodField, shadowCasters } from "../render/inst";
 import { foliageMaterial, rockMaterial } from "../render/materials";
 import { GrassLodPlugin, GrassMode } from "../render/grassLod";
 import { bakeCard, bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
-import { leafTexture } from "../render/leaves";
+import { crownTexture, leafTexture } from "../render/leaves";
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
 import { heightAt, inCut, riverDist, rockiness, slopeAt } from "./island";
-import { buildBush, buildDryFrond, buildGrassTuft, buildJungleTree, buildPalm, buildStump } from "./plants";
+import { buildBush, buildDryFrond, buildJungleTree, buildPalm, buildStump, buildTurf } from "./plants";
 import { ICE_R0 } from "./arctic";
 import { featuresNear, SEA_END, shoreR } from "./seafeatures";
 /** (no island grass out on the ice) */
@@ -23,6 +23,10 @@ const ICE_GRASS2 = (ICE_R0 - 50) ** 2;
 /** gameplay objects: identical for every player, whatever their graphics setting */
 const CANON = { palms: 200, trees: 130, rocks: 150, berries: 22 };
 const CULL_TILE = 90;
+/** how near (m) a tree, bush or rock is drawn in full, on High, Medium and Low (phones and headsets too) */
+const NEAR: Record<string, [number, number, number]> = {
+    palm: [65, 50, 34], jungle: [65, 50, 36], bush: [34, 26, 15], berry: [40, 34, 22], berryBare: [40, 34, 22], boulder: [45, 36, 24], ore: [45, 36, 24],
+};
 
 export interface Collider { x: number; z: number; r: number }
 
@@ -165,6 +169,9 @@ export function buildRockGeometry(seed: number, detail = 2): THREE.BufferGeometr
     return merged;
 }
 
+/** one shape's copies all over the island: near and far 3D versions, then pictures (made later, see setImpostors) */
+interface Field { f: LodField; near: number; far: FieldLevel | null; imp: FieldLevel | null; kind: string }
+
 interface GrassMemo { idx: Map<number, number>; data: Float64Array; n: number }
 
 /**
@@ -246,7 +253,7 @@ export class Vegetation {
     /** the grass by night: its blades stand up into every bit of light there is and glowed against the dark ground, so they
      *  are toned down as the light goes (`day` 0..1) */
     setGrassLight(day: number) { const k = 0.34 + 0.66 * day; for (const m of this.grassMats) m.albedoColor.set(k, k, k); }
-    private tiers: { mesh: Inst; keep: Inst | null; cap: number; cell: number; level: number; r0: number; r1: number; at: { x: number; z: number }; step: number; memo?: GrassMemo; lod: [number, number, number] }[] = [];
+    private tiers: { mesh: Inst; keep: Inst | null; cap: number; cell: number; level: number; r0: number; r1: number; at: { x: number; z: number; yaw: number; half: number }; step: number; memo?: GrassMemo; lod: [number, number, number] }[] = [];
     /** PC: the middle and far grass rings as crossed cards of whole clumps (see setImpostors); the governor's level */
     private grassCards = false;
     private grassLevel = 0;
@@ -263,13 +270,15 @@ export class Vegetation {
     private seat: { m: Inst; i: number; mat: THREE.Matrix4; x: number; z: number; g0: number; y0: number; decor: boolean; hidden: boolean }[] = [];
     private cullable: { mesh: Inst; c: THREE.Vector3; r: number; far: boolean; lod: number; kind?: string }[] = [];
     /** the trees that get impostors on PC (see enableImpostors): their full shapes and each tile's mesh, by kind */
-    private impKinds = new Map<string, { geos: THREE.BufferGeometry[]; mat: PBRMaterial; tiles: { inst: Inst; gi: number }[]; clear: [number, number, number];
+    private impKinds = new Map<string, { geos: THREE.BufferGeometry[]; mat: PBRMaterial; tiles: { inst: Inst; gi: number }[]; fields?: Field[]; clear: [number, number, number];
         /** pixels per view; where its pictures start and end (m; `from` 0: the shared tree distances); a leaf texture */
         tile?: number; from?: number; to?: number; tex?: BaseTexture | null; gain?: number; cut?: number;
         /** its own `to` stands even past the shared reach (the islets' palms: few, and seen from far out at sea) */
         reach?: boolean;
         /** the baked squares, once made (tiles built later, like the islets', get theirs straight away) */
         quads?: Mesh[]; groups?: ImpGroup[] }>();
+    /** the island's own trees, bushes and rocks: one field per shape, each copy at its own level of detail (see LodField) */
+    private fields: Field[] = [];
     /** where impostors take over from the light 3D copies, and how far they reach (0: impostors off) */
     private impFrom = 0;
     private impTo = 0;
@@ -320,7 +329,19 @@ export class Vegetation {
     recull() { this.cullAt.x = 1e9; }
 
     setDrawScale(k: number) {
-        if (k !== this.drawScale) { this.drawScale = k; this.cullAt.x = 1e9; }
+        if (k !== this.drawScale) { this.drawScale = k; this.cullAt.x = 1e9; this.setReach(); }
+    }
+
+    /** how far each level of the fields reaches (again after the pictures came, or the draw distance changed) */
+    private setReach() {
+        const lim = this.q.treeCull * this.drawScale;
+        for (const q of this.fields) {
+            const k = this.impKinds.get(q.kind), near = Math.min(lim, q.near * this.drawScale), pics = q.imp && this.impTo > 0;
+            q.f.levels[0].to = near;
+            if (q.far) q.far.to = pics ? Math.max(near, Math.min(k?.from || 1e9, this.impFrom)) : lim;
+            if (q.imp) q.imp.to = pics ? Math.min(k?.to ?? 1e9, this.impTo) : 0;
+            q.f.dirty = true;
+        }
     }
 
     /** drop whole tiles of trees / rocks / bushes beyond the draw distance; swap to the light copies past the LOD distance */
@@ -357,7 +378,7 @@ export class Vegetation {
      *  tufts (the same density either side of the hand-over, at no extra cost close up) */
     async setImpostors(on: boolean, from: number, to: number, tile: number, lite = false) {
         this.impLite = lite;
-        if (!on) { this.impTo = 0; this.cullAt.x = 1e9; this.grassCards = false; GrassLodPlugin.clumps = false; this.setGrassDetail(this.grassLevel); return; }
+        if (!on) { this.impTo = 0; this.cullAt.x = 1e9; this.setReach(); this.grassCards = false; GrassLodPlugin.clumps = false; this.setGrassDetail(this.grassLevel); return; }
         this.impFrom = from;
         if (!this.impBusy && [...this.impKinds.values()].some((k) => !k.quads)) {
             this.impBusy = true;
@@ -371,11 +392,17 @@ export class Vegetation {
                     for (const g of k.geos) { bakes.push(await bakeImpostor(this.scene, g, px, k.clear, k.tex)); await new Promise((r) => requestAnimationFrame(() => r(null))); }
                     const quads = bakes.map((b, gi) => {
                         const q = impostorQuad(`${name}${gi}_imp`, b, this.scene);
-                        q.material = impostorMaterial(this.scene, `${name}${gi}_impMat`, b, k.mat, k.gain, k.cut);
+                        q.material = impostorMaterial(this.scene, `${name}${gi}_impMat`, b, k.mat, k.gain, k.cut, /alm$/.test(name) ? 0.55 : name === "jungle" ? 1 : 0.8);
                         q.setEnabled(false);
                         return q;
                     });
                     k.quads = quads;
+                    // (the island's own: each shape's pictures are the last level of its field)
+                    k.fields?.forEach((q, gi) => {
+                        const quad = quads[gi].clone(`${name}${gi}_imp`)!;
+                        quad.makeGeometryUnique();
+                        q.imp = q.f.level(quad, 0);
+                    });
                     // (one picture mesh per shape for all its tiles: one draw call each, see ImpGroup)
                     k.groups = quads.map((q) => new ImpGroup(q));
                     for (const t of k.tiles) if (!t.inst.group) t.inst.setImpGroup(k.groups[t.gi]);
@@ -384,6 +411,7 @@ export class Vegetation {
             } finally { this.impBusy = false; }
         }
         this.impTo = to;
+        this.setReach();
         this.grassCards = true;
         GrassLodPlugin.clumps = true;
         this.setGrassDetail(this.grassLevel);
@@ -396,13 +424,13 @@ export class Vegetation {
      * so a ring reads several times as thick for fewer triangles than its single tufts.
      */
     private async makeGrassCards() {
-        const tuft = buildGrassTuft(false), parts: THREE.BufferGeometry[] = [];
+        const tuft = this.turf(false), parts: THREE.BufferGeometry[] = [];
         const rr = mulberry32(4242);
         // (each ring's cells are twice the size of the one inside it: four times fewer tufts, so a card holds four times
         //  what a near spot does; lite: one near tuft (as before) and cards of 4)
         const nearN = this.impLite ? 1 : 2;
         for (let k = 0; k < nearN * 4; k++) {
-            const a = rr() * Math.PI * 2, d = Math.sqrt(rr()) * 0.55, s = 0.8 + rr() * 0.45;
+            const a = rr() * Math.PI * 2, d = Math.sqrt(rr()) * 0.5, s = 0.8 + rr() * 0.45;
             const g = tuft.clone();
             g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rr() * 6.28), new THREE.Vector3(s, s, s)));
             parts.push(g);
@@ -414,7 +442,7 @@ export class Vegetation {
             const c = clump.getAttribute("color");
             for (let k = 0; k < c.count; k++) c.setXYZ(k, c.getX(k) * 0.72, c.getY(k) * 0.86, c.getZ(k) * 0.8);
         }
-        const HW = 0.72, HT = 0.8;
+        const HW = 0.82, HT = 0.7;
         const tex = await bakeCard(this.scene, clump, HW, HT, this.impLite ? 256 : 512, this.impLite ? 128 : 256, [0.3, 0.45, 0.1]);
         // (the picture holds the vertex colours as they are, already linear: not an sRGB photo to be converted)
         tex.gammaSpace = false;
@@ -439,7 +467,7 @@ export class Vegetation {
         const near3: THREE.BufferGeometry[] = [];
         const nr = mulberry32(777);
         for (let k = 0; k < nearN; k++) {
-            const a = (k / nearN) * Math.PI * 2 + nr() * 0.8, d = k === 0 ? 0 : 0.14 + nr() * 0.12, s = 0.85 + nr() * 0.3;
+            const a = (k / nearN) * Math.PI * 2 + nr() * 0.8, d = k === 0 ? 0.05 : 0.16 + nr() * 0.08, s = 0.85 + nr() * 0.3;
             const g = tuft.clone();
             g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), nr() * 6.28), new THREE.Vector3(s, s, s)));
             near3.push(g);
@@ -465,7 +493,7 @@ export class Vegetation {
             // (phones, tablets, headsets: every ring real grass, the cards too close there to pass for meadow; cheap, the
             //  far ring there holds only a couple of hundred clumps)
             if (t.level >= 1 && (this.impLite || t.level < this.tiers.length - 1)) {
-                const far = buildGrassTuft(true), mid: THREE.BufferGeometry[] = [], mr = mulberry32(991);
+                const far = this.turf(true), mid: THREE.BufferGeometry[] = [], mr = mulberry32(991);
                 for (let k = 0; k < nearN * 4; k++) {
                     const a = mr() * Math.PI * 2, d = Math.sqrt(mr()) * t.cell * 0.5, sc = 0.85 + mr() * 0.3;
                     const g = far.clone();
@@ -492,6 +520,7 @@ export class Vegetation {
                 mat.albedoTexture = tex;
                 mat.useAlphaFromAlbedoTexture = true;
                 mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+                mat.metallicF0Factor = 0.2;
                 mat.alphaCutOff = 0.45;
                 mat.backFaceCulling = false;
                 if (!this.grassMats.includes(mat)) this.grassMats.push(mat);
@@ -502,6 +531,12 @@ export class Vegetation {
                 m.setImpostor(q);
             }
         }
+    }
+
+    /** one spot's grass: its blades spread over as much ground as the spot stands for */
+    private turf(far: boolean) {
+        const lite = this.q.grassTier === "low", spread = this.q.grassTier === "high" ? 0.34 : lite ? 0.5 : 0.42;
+        return far ? buildTurf(lite ? 8 : 6, spread, 1.7, 9) : buildTurf(lite ? 15 : 9, spread, 1.1, 5);
     }
 
     /** a plain copy of a tree's geometry (for the felling animation) */
@@ -531,6 +566,12 @@ export class Vegetation {
         const leaflets = q.name === "high" ? 16 : q.name === "medium" ? 12 : 9;
         const palmMat = foliageMaterial(scene, "palm", 0.55);
         const treeMat = foliageMaterial(scene, "jungle", 0.28, false, 1.6);
+        // (the crown's leaf cards, like the bushes': each card lit as part of the round crown, from either side)
+        treeMat.albedoTexture = crownTexture(scene);
+        treeMat.useAlphaFromAlbedoTexture = true;
+        treeMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+        treeMat.alphaCutOff = 0.42;
+        treeMat.twoSidedLighting = false;
         const bushMat = foliageMaterial(scene, "bush", 0.35, true, 0.7);
         // the bushes' crowns are leaf cards, cut out by the leaf texture's alpha (render/leaves.ts)
         bushMat.albedoTexture = leafTexture(scene);
@@ -540,6 +581,8 @@ export class Vegetation {
         // (each card's normal points out of the crown, so it lights as part of one round bush: seen from behind, two-sided
         //  lighting flipped it to point into the bush and half the cards went black)
         bushMat.twoSidedLighting = false;
+        // (their normals lean to the sky: seen from below that is a grazing angle, and the sky's mirror image frosted them white)
+        for (const m of [treeMat, bushMat]) m.metallicF0Factor = 0.2;
         const stumpMat = foliageMaterial(scene, "stump", 0);
 
         /** Instances a list of placements across geometry variants; returns one ref per placement. */
@@ -554,6 +597,34 @@ export class Vegetation {
                 if (b === undefined) { b = buckets.length; tileOf.set(k, b); buckets.push([]); bucketGeo.push(gi); }
                 buckets[b].push(i);
             });
+            // the island's own (all but the oasis and the islets, a tile or two each): one field per shape
+            if (name in NEAR) {
+                const lite = q.name === "low", near = NEAR[name][q.name === "high" ? 0 : q.name === "medium" ? 1 : 2];
+                const mine = geos.map((g, gi): Field => {
+                    const mesh = new Inst(`${name}${gi}`, g, mat, Math.max(1, Math.ceil((list.length - gi) / geos.length)), scene, castShadow && shadows);
+                    // (each copy behind you stays drawn where its shadow could reach into view)
+                    const f = new LodField(mesh, near, lite ? 4 : 5, castShadow && shadows ? 45 : 8, name === "palm" || name === "jungle" ? 9 : 3);
+                    const far = farGeos ? f.addFar(`${name}${gi}_far`, farGeos[gi], q.treeCull) : null;
+                    if (far) far.mesh.receiveShadows = shadows;
+                    // (the far trees cast too: a wood a little way up the hill throws its shade down to where you see it)
+                    if (far && castShadow && shadows && (name === "palm" || name === "jungle")) shadowCasters.add(far.mesh);
+                    return { f, near, far, imp: null, kind: name };
+                });
+                list.forEach((p, li) => {
+                    const gi = li % geos.length, k = (li - gi) / geos.length, mesh = mine[gi].f.src, sq = p.squash;
+                    dummy.position.set(p.x, p.y + baseYOffset, p.z);
+                    dummy.rotation.set(0, p.rot, 0);
+                    dummy.scale.set(p.scale * (sq ? sq[0] : 1), p.scale * (sq ? sq[1] : 1), p.scale * (sq ? sq[2] : 1));
+                    dummy.updateMatrix();
+                    mesh.setMatrixAt(k, dummy.matrix);
+                    refs[li] = { mesh, index: k, base: dummy.matrix.clone() };
+                    this.track(mesh, k, refs[li].base, p.x, p.z, decor);
+                });
+                this.fields.push(...mine);
+                const kind = this.impKinds.get(name);
+                if (kind) kind.fields = mine;
+                return refs;
+            }
             // one Babylon mesh per geometry variant, copied per tile
             const src = geos.map((g, gi) => meshFromThree(`${name}${gi}`, g, scene));
             const farSrc = farGeos?.map((g, gi) => meshFromThree(`${name}${gi}_far`, g, scene));
@@ -618,7 +689,8 @@ export class Vegetation {
         const show = (r: InstRef, d: boolean) => { r.mesh.setMatrixAt(r.index, d ? ZERO : r.base); r.mesh.instanceMatrix.needsUpdate = true; };
 
         // ---- palms
-        const palmGeos = [11, 23, 37].map((s) => buildPalm(s, leaflets));
+        const lite = q.name === "low";
+        const palmGeos = [11, 23, 37].map((s) => buildPalm(s, leaflets, false, lite));
         this.impKinds.set("palm", { geos: palmGeos, mat: palmMat, tiles: [], clear: [0.12, 0.3, 0.05] });
         reseed(101);
         const palms = scatter(CANON.palms, rnd, 4.5, 300, (x, z, h, s) => {
@@ -629,15 +701,15 @@ export class Vegetation {
         const palmRefs = instanced("palm", palmGeos, palmMat, palms, -0.15, [0.85, 1.25], true, 0.3, false, [11, 23, 37].map((s) => buildPalm(s, leaflets, true)));
 
         // ---- jungle trees
-        const treeGeos = [5, 17].map((s) => buildJungleTree(s));
-        this.impKinds.set("jungle", { geos: treeGeos, mat: treeMat, tiles: [], clear: [0.06, 0.18, 0.04] });
+        const treeGeos = [5, 17].map((s) => buildJungleTree(s, lite ? 1 : 2));
+        this.impKinds.set("jungle", { geos: treeGeos, mat: treeMat, tiles: [], clear: [0.06, 0.18, 0.04], tex: treeMat.albedoTexture, gain: 1.3, cut: 0.4 });
         reseed(202);
         const trees = scatter(CANON.trees, rnd, 6.5, 300, (x, z, h, s) => {
             if (h < 6 || h > 36 || s > 0.62 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
             const c = cluster.fbm(x * 0.015 + 9, z * 0.015 - 4, 2) * 0.5 + 0.5;
             return sstep(6, 15, h) * (0.3 + 0.7 * c);
         }, avoids);
-        const treeRefs = instanced("jungle", treeGeos, treeMat, trees, -0.25, [0.9, 1.4], true, 0.45, false, [5, 17].map((s) => buildJungleTree(s, true)));
+        const treeRefs = instanced("jungle", treeGeos, treeMat, trees, -0.25, [0.9, 1.4], true, 0.45, false, [5, 17].map((s) => buildJungleTree(s, 0)));
         this.palmPlacements.push(...palms);
 
         // (the desert oasis's own trees, bushes and rocks: planned here, made last so the island's node numbers never shift)
@@ -712,11 +784,16 @@ export class Vegetation {
             });
         };
         const tops = (geos: THREE.BufferGeometry[]) => geos.map((g) => {
+            // (a jungle tree's: where its crown always was, not the tip of a leaf)
+            const t = g.userData.top as [number, number, number] | undefined;
+            if (t) return new THREE.Vector3(t[0], t[1] - 0.25, t[2]);
             const P = g.getAttribute("position");
             let best = 0;
             for (let i = 1; i < P.count; i++) if (P.getY(i) > P.getY(best)) best = i;
             return new THREE.Vector3(P.getX(best), P.getY(best) - 0.25, P.getZ(best));
         });
+        // (the plainer palms of phones keep the full ones' tops: where birds sit, and how far a felled one reaches)
+        if (lite) palmGeos.forEach((g, i) => { const P = buildPalm([11, 23, 37][i], leaflets).getAttribute("position"); let b = 0; for (let k = 1; k < P.count; k++) if (P.getY(k) > P.getY(b)) b = k; g.userData.top = [P.getX(b), P.getY(b), P.getZ(b)]; });
         const palmTop = tops(palmGeos), treeTop = tops(treeGeos);
         const perch = (ref: InstRef, top: THREE.Vector3, palm: boolean) => {
             const v = top.clone().applyMatrix4(ref.base);
@@ -827,7 +904,7 @@ export class Vegetation {
                     this.track(mesh, i, dummy.matrix.clone(), o.x, o.z, true);
                 });
                 mesh.instanceMatrix.needsUpdate = true;
-                mesh.refreshBounds();
+                new LodField(mesh, q.name === "high" ? 55 : q.name === "medium" ? 45 : 30, 4, 3, 1);
             });
             const fronds: { x: number; y: number; z: number; yaw: number; pitch: number; s: number }[] = [];
             for (const p of palms) {
@@ -854,7 +931,7 @@ export class Vegetation {
                 });
                 dummy.rotation.order = "XYZ";
                 mesh.instanceMatrix.needsUpdate = true;
-                mesh.refreshBounds();
+                new LodField(mesh, q.name === "low" ? 12 : 20, 4, 4, 2).addFar("dryFronds_far", buildDryFrond(true), q.name === "high" ? 90 : q.name === "medium" ? 75 : 60);
             }
         }
 
@@ -876,15 +953,16 @@ export class Vegetation {
                 const name = `grass${t.level}${mode === GrassMode.Keep ? "k" : ""}`;
                 const mat = foliageMaterial(scene, name, 0.5, true, 0.35);
                 if (!this.grassMats.includes(mat)) this.grassMats.push(mat);
+                mat.metallicF0Factor = 0.2;
                 if (!mat.pluginManager?.getPlugin("GrassLod")) new GrassLodPlugin(mat, t.r0, t.r1, R[2], mode);
-                const mesh = new Inst(name, buildGrassTuft(t.far), mat, n, scene);
+                const mesh = new Inst(name, this.turf(t.far), mat, n, scene);
                 mesh.count = 0;
                 mesh.mesh.alwaysSelectAsActiveMesh = true;
                 return mesh;
             };
             const mesh = mk(last ? GrassMode.Last : GrassMode.Thin, cap);
             const keep = last ? null : mk(GrassMode.Keep, Math.ceil(cap * 0.35) + 64);
-            this.tiers.push({ mesh, keep, cap, cell, level: t.level, r0: t.r0, r1: t.r1, at: { x: 1e9, z: 1e9 }, step: t.step, lod: [t.r0, t.r1, R[2]] });
+            this.tiers.push({ mesh, keep, cap, cell, level: t.level, r0: t.r0, r1: t.r1, at: { x: 1e9, z: 1e9, yaw: 0, half: Math.PI }, step: t.step, lod: [t.r0, t.r1, R[2]] });
         }
 
         // ---- planted trees: a pool of instances (palms, jungle trees), hidden until a sapling is planted
@@ -1020,6 +1098,7 @@ export class Vegetation {
                 this.cullAt.x = 1e9;
             };
         }
+        this.setReach();
         for (const n of this.nodes) if (n.pool === undefined) this.nodeG0.set(n, heightAt(n.x, n.z));
     }
 
@@ -1046,13 +1125,18 @@ export class Vegetation {
         if (force) for (const t of this.tiers) t.memo = undefined;
         if (++this.isletT % 30 === 0) this.buildIslets(px, pz);
         this.cull(px, pz);
+        LodField.update(this.scene, px, pz);
         for (const t of this.tiers) this.updateTier(t, px, pz, force);
     }
 
     private updateTier(t: (typeof this.tiers)[number], px: number, pz: number, force: boolean) {
-        if (!force && Math.hypot(px - t.at.x, pz - t.at.z) < t.step) return;
+        if (!force && !LodField.turned(t.at.yaw, t.at.half) && Math.hypot(px - t.at.x, pz - t.at.z) < t.step) return;
         t.at.x = px;
         t.at.z = pz;
+        // (the grass well outside the view is left out: it is more than half of it. Measured from a few metres behind the
+        //  camera, so walking to the next rebuild never brings a bare edge into view)
+        const v = LodField.view, cone = v.half < Math.PI, cos = Math.cos(v.half), fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), back = t.step + 2;
+        t.at.yaw = v.yaw; t.at.half = v.half;
         const { cell, r0, r1, level } = t;
         const c0 = cell / 2 ** level;
         const inner = Math.max(0, r0 - t.step), outer = r1 + t.step;
@@ -1061,7 +1145,7 @@ export class Vegetation {
         const i0 = Math.floor((px - outer) / cell), i1 = Math.floor((px + outer) / cell);
         const j0 = Math.floor((pz - outer) / cell), j1 = Math.floor((pz + outer) / cell);
         let memo = t.memo;
-        if (!memo || memo.idx.size > 160000) memo = t.memo = { idx: new Map(), data: new Float64Array(5 * 4096), n: 0 };
+        if (!memo || memo.idx.size > 160000) memo = t.memo = { idx: new Map(), data: new Float64Array(7 * 4096), n: 0 };
         for (let j = j0; j <= j1; j++) {
             for (let i = i0; i <= i1; i++) {
                 const key = (i + 32768) * 65536 + (j + 32768);
@@ -1080,30 +1164,34 @@ export class Vegetation {
                         const patch = this.grassNoise.fbm(x * 0.05, z * 0.05, 2) * 0.5 + 0.5;
                         const mask = sstep(2.3, 4.2, h) * (0.55 + 0.45 * patch);
                         if (!(r4 > mask) && !(slopeAt(x, z, 0.5) > 0.7)) {
-                            if ((memo.n + 1) * 5 > memo.data.length) { const g = new Float64Array(memo.data.length * 2); g.set(memo.data); memo.data = g; }
+                            if ((memo.n + 1) * 7 > memo.data.length) { const g = new Float64Array(memo.data.length * 2); g.set(memo.data); memo.data = g; }
                             at = memo.n++;
                             // is it also the next ring's tuft? (then it is a keeper: it carries on out there instead of thinning out)
                             const pi = Math.floor(i / 2), pj = Math.floor(j / 2), pp = subCell(pi, pj, level + 1);
                             const keeper = t.keep !== null && i === 2 * pi + (pp & 1) && j === 2 * pj + (pp >> 1);
-                            const D = memo.data, b = at * 5;
+                            const D = memo.data, b = at * 7;
                             D[b] = x; D[b + 1] = z; D[b + 2] = h; D[b + 3] = r3; D[b + 4] = keeper ? 1 : 0;
+                            // (the ground's slope there: the turf leans with it, or its outer blades would hang or sink)
+                            D[b + 5] = (heightAt(x + 0.4, z) - h) / 0.4; D[b + 6] = (heightAt(x, z + 0.4) - h) / 0.4;
                         }
                     }
                     memo.idx.set(key, at);
                 }
                 if (at < 0) continue;
-                const D = memo.data, b = at * 5, x = D[b], z = D[b + 1], h = D[b + 2], r3 = D[b + 3], w = D[b + 4];
+                const D = memo.data, b = at * 7, x = D[b], z = D[b + 1], h = D[b + 2], r3 = D[b + 3], w = D[b + 4];
                 const d = Math.hypot(x - px, z - pz);
                 if (d > outer || d < inner) continue;
+                if (cone) { const ex = x - v.x + fx * back, ez = z - v.z + fz * back; if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos) continue; }
                 const out = outs[w]!;
                 const n = cnt[w]!;
                 if (n >= out.cap) continue;
                 const sc = 0.7 + 0.7 * r3;
                 const rot = r3 * Math.PI * 2, c = Math.cos(rot) * sc, s = Math.sin(rot) * sc;
                 const arr = out.array, o = n * 16;
-                arr[o] = c; arr[o + 1] = 0; arr[o + 2] = -s; arr[o + 3] = 0;
+                const gx = D[b + 5], gz = D[b + 6];
+                arr[o] = c; arr[o + 1] = gx * c - gz * s; arr[o + 2] = -s; arr[o + 3] = 0;
                 arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0;
-                arr[o + 8] = s; arr[o + 9] = 0; arr[o + 10] = c; arr[o + 11] = 0;
+                arr[o + 8] = s; arr[o + 9] = gx * s + gz * c; arr[o + 10] = c; arr[o + 11] = 0;
                 arr[o + 12] = x; arr[o + 13] = h - 0.03; arr[o + 14] = z; arr[o + 15] = 1;
                 cnt[w] = n + 1;
             }

@@ -910,7 +910,8 @@ async function main() {
     const gfxNow = { reflect: q.reflect };
     const seaRefl = headset ? null : ocean.enableReflection(q.name === "high" ? 0.5 : 0.25, q.name === "high" ? 1 : 3, (m) => {
         const n = m.name;
-        if (n === "grass" || n === "oasisLake" || n.startsWith("sea_") || n === "seaShafts" || n === "seaSnow" || n === "rain" || n === "fallsPool" || n === "falls") return false;
+        // (nor the small things on the ground: never more than a pixel in the water, and a third of a million triangles)
+        if (/^(grass|flower|pickup_|pebbles|dryFronds|stump|trunkShadow)/.test(n) || n === "oasisLake" || n.startsWith("sea_") || n === "seaShafts" || n === "seaSnow" || n === "rain" || n === "fallsPool" || n === "falls") return false;
         // (you are in it too: the mirror-only copy of you, not the head-less one you see your legs with)
         const md = m.metadata as { viewModel?: boolean; fpBody?: boolean } | null;
         return !md?.viewModel && !md?.fpBody;
