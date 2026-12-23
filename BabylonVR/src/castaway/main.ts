@@ -47,6 +47,7 @@ import { createSun } from "../environment";
 import { Ocean } from "../island/ocean";
 import { POOL_VS, setPoolWater } from "./game/building";
 import { createSky } from "../island/sky";
+import { DUSK_GLSL } from "../island/tileNoise";
 import type { SkyMaterial } from "@babylonjs/materials";
 import { Input } from "./core/input";
 import { Chat } from "./net/chat";
@@ -162,7 +163,32 @@ function sunDirection(): Vector3 {
     const k = "skyPixelShader", src = Effect.ShadersStore[k];
     // (and the bright scattering right round the sun is capped: a few hundred times the sky's brightness there made the bloom
     //  smear a square plateau of white over it)
-    if (src) Effect.ShadersStore[k] = src.replace("19000.0", "0.0").replace("gl_FragColor=color;", "gl_FragColor=vec4(min(color.rgb,vec3(4.0)),color.a);");
+    // (and at sunrise and sunset the low sun's colours go over it, which the scattering does not reach: gold, rose and violet,
+    //  so that the light the sky gives and what the sea reflects are warm too. `cameraOffset`, which the game has no other use
+    //  for, carries how much of them, and where the sun is: world/atmosphere.ts)
+    if (src) Effect.ShadersStore[k] = src.replace("19000.0", "0.0").replace("vPositionW-cameraPosition+cameraOffset", "vPositionW-cameraPosition")
+        .replace("void main(void)", `${DUSK_GLSL}\nvoid main(void)`)
+        .replace("gl_FragColor=color;", `
+color.rgb=min(color.rgb,vec3(4.0-3.0*cameraOffset.x));
+if (cameraOffset.x>0.002) {
+    vec4 dk=duskSky(direction,cameraOffset.yz,cameraOffset.x);
+    color.rgb=mix(color.rgb,dk.rgb,dk.a);
+}
+gl_FragColor=vec4(color.rgb,color.a);`);
+}
+
+// The sharpening on High darkens what lies round anything bright: a star, a glint or a sunlit leaf got a black rim, and with the
+// edge smoothing after it a small star became a black cross. Sharpened colours now stay between those round them.
+{
+    const k = "sharpenPixelShader", src = Effect.ShadersStore[k];
+    if (src) Effect.ShadersStore[k] = src.replace(/void main\(void\)[\s\S]*$/, `void main(void) {
+    vec2 px = vec2(1.0) / screenSize;
+    vec4 c = texture2D(textureSampler, vUV);
+    vec3 a = texture2D(textureSampler, vUV + vec2(0.0, -px.y)).rgb, b = texture2D(textureSampler, vUV + vec2(-px.x, 0.0)).rgb;
+    vec3 d = texture2D(textureSampler, vUV + vec2(px.x, 0.0)).rgb, e = texture2D(textureSampler, vUV + vec2(0.0, px.y)).rgb;
+    vec3 s = c.rgb * sharpnessAmounts.y + sharpnessAmounts.x * (c.rgb * 4.0 - a - b - d - e);
+    gl_FragColor = vec4(clamp(s, min(c.rgb, min(min(a, b), min(d, e))), max(c.rgb, max(max(a, b), max(d, e)))), c.a);
+}`);
 }
 
 async function main() {
@@ -908,13 +934,15 @@ async function main() {
 
     // ---- the sea mirrors the island, the trees, the clouds, the moon and the stars (medium and high quality; off in a headset)
     const gfxNow = { reflect: q.reflect };
-    const seaRefl = headset ? null : ocean.enableReflection(q.name === "high" ? 0.5 : 0.25, q.name === "high" ? 1 : 3, (m) => {
+    // (only what matters for it, in its lighter shapes, and only every second or third frame: island/seaMirror.ts)
+    const seaRefl = headset ? null : ocean.enableReflection(q.name === "high" ? 0.5 : 0.25, q.name === "high" ? 2 : 3, q.name === "high" ? 0.02 : 0.03, (m) => {
         const n = m.name;
-        if (n === "grass" || n === "oasisLake" || n.startsWith("sea_") || n === "seaShafts" || n === "seaSnow" || n === "rain" || n === "fallsPool" || n === "falls") return false;
+        if (/^(grass|flower|pebbles|trunkShadow|dryFronds|pickup_|sea_|rain)/.test(n) || n === "oasisLake" || n === "seaShafts" || n === "seaSnow" || n === "fallsPool" || n === "falls") return true;
         // (you are in it too: the mirror-only copy of you, not the head-less one you see your legs with)
         const md = m.metadata as { viewModel?: boolean; fpBody?: boolean } | null;
-        return !md?.viewModel && !md?.fpBody;
+        return !!md?.viewModel || !!md?.fpBody;
     });
+    seaRefl?.setGround(terrain.tiles, Math.round(Math.sqrt(terrain.tiles.length)), q.terrainSegments >= 384 ? 3 : 2);
     let seaReflOn = !!seaRefl;
     // ---- a soft glow round the deep sea life's lights (flat screens only, and only down in the dark: off, it costs nothing)
     let glow: GlowLayer | null = null, glowScan = 0;
@@ -1339,12 +1367,10 @@ async function main() {
             ocean.bio = BIO.value;
             if (seaRefl) {
                 // (paused, not drawn at all, where the sea cannot be seen: in a headset, underground, out in the far places)
-                const want = gfxNow.reflect && !vrActive() && !game.under.active && !sky.active && ((Math.abs(player.pos.x) < 2000 && Math.abs(player.pos.z) < 2000) || desert.active);
-                if (want !== seaReflOn) {
-                    seaReflOn = want; ocean.reflectOn = want;
-                    const list = scene.customRenderTargets, i = list.indexOf(seaRefl);
-                    if (want && i < 0) list.push(seaRefl); else if (!want && i >= 0) list.splice(i, 1);
-                }
+                const want = gfxNow.reflect && !vrActive() && !game.under.active && !sky.active && ((Math.abs(player.pos.x) < 2000 && Math.abs(player.pos.z) < 2000) || desert.active)
+                    // (nor when there is no water on the screen: looking inland, down in the jungle)
+                    && ocean.waterInView();
+                if (want !== seaReflOn) { seaReflOn = want; ocean.reflectOn = want; seaRefl.active = want; }
             }
             clock.curse = game.druids.curse;
             // waking up on the beach after the wreck: the world swims into focus

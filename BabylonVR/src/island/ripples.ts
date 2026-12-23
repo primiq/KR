@@ -51,6 +51,9 @@ export class RippleSimulation {
     private readonly dropData = new Float32Array(MAX_DROPS * 4);
     private pendingShift = new Vector2();
     private placed = false;
+    /** steps since anything last touched the water: once the last ripple has died away the simulation rests */
+    private idle = 1e9;
+    get still() { return this.idle > 900; }
 
     constructor(
         scene: Scene,
@@ -123,6 +126,11 @@ export class RippleSimulation {
 
     step(): void {
         if (!this.enabled || !this.wrapper.effect.isReady()) return;
+        const was = this.still;
+        this.idle = this.drops.length ? 0 : this.idle + 1;
+        if (this.still) return;
+        // (starting again after a rest: from flat water)
+        if (was) this.pendingShift.set(2, 2);
         const src = this.targets[this.current];
         const dst = this.targets[1 - this.current];
         this.dropData.fill(0);

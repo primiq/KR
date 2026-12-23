@@ -37,6 +37,7 @@ export class Atmosphere {
     /** 0..1: a storm out at sea, darker than any the island gets (weather sets it): black clouds, dim light, dark haze */
     gloom = 0;
     private lastOvercast = 0;
+    private lastDusk = 0;
     private clouds: Mesh;
     private cloudMat: StandardMaterial;
     private flashLight: HemisphericLight;
@@ -48,6 +49,8 @@ export class Atmosphere {
     /** the clouds, the night sky with its stars and the Milky Way, and the moon */
     readonly deco: SkyDeco;
     private low = 0;
+    /** 0..1: how much of the low sun's colours is in the sky (sunrise, sunset), less behind cloud */
+    private dusk = 0;
     /** 0..1 how far the eyes are under the sea (eased; set by main) */
     underwater = 0;
     /** 0..1: how deep down in the sea the eyes are (main sets it): the daylight dies away to black */
@@ -151,7 +154,7 @@ export class Atmosphere {
         // (the sky box leaves the depth at the far plane, where the horizon haze is drawn: it shows over the sky, never the land)
         if (sky.material) sky.material.disableDepthWrite = true;
         this.apply(true);
-        this.deco.update(0, this.hour, this.sunDir, this.day, this.low, this.overcast);
+        this.deco.update(0, this.hour, this.sunDir, this.day, this.low, this.overcast, this.dusk);
     }
 
     addHours(h: number) { this.hour = (this.hour + h + 24) % 24; this.apply(true); }
@@ -169,7 +172,7 @@ export class Atmosphere {
         const night = this.hour >= 19.5 || this.hour < 5.5;
         this.hour = (this.hour + (dt * 24 * (night ? 1.7 : 0.93)) / this.dayLength) % 24;
         this.apply(false);
-        if (!this.ug) this.deco.update(dt, this.hour, this.sunDir, this.day, this.low, this.overcast);
+        if (!this.ug) this.deco.update(dt, this.hour, this.sunDir, this.day, this.low, this.overcast, this.dusk);
     }
 
     private apply(force: boolean) {
@@ -186,7 +189,9 @@ export class Atmosphere {
         const warm = new Color3(1.0, 0.42, 0.14), white = new Color3(1.0, 0.9, 0.76);
         this.sun.diffuse = Color3.Lerp(white, warm, low * 0.9);
         // a low sun is softer (the light comes through more air), so sunlit and shaded sides are closer together
-        this.sun.intensity = 6.5 * day * (1 - 0.35 * low);
+        // (and golden to the last: it does not fade with the daylight until it touches the sea)
+        const gold = 0.42 * smoothstep(-0.02, 0.01, sy) * (1 - smoothstep(0.1, 0.4, sy));
+        this.sun.intensity = 6.5 * Math.max(day, gold) * (1 - 0.35 * low);
         const my = -sy, up = smoothstep(-0.06, 0.22, my);
         this.moon.direction.copyFrom(this.sunDir);
         this.moon.intensity = 0.4 * (1 - day) * (0.25 + 0.75 * up);
@@ -197,6 +202,7 @@ export class Atmosphere {
         //      grass. (The cave fill light does this job above ground: one light fewer for every material.)
         const dusk = smoothstep(-0.16, 0.04, sy) * (1 - smoothstep(0.04, 0.32, sy));
         const nightK = 1 - smoothstep(-0.16, 0.02, sy);
+        this.dusk = smoothstep(-0.17, 0.0, sy) * (1 - smoothstep(0.06, 0.42, sy)) * 0.94 * (1 - this.overcast) * (1 - this.gloom);
         const fill = this.caveFill;
         fill.direction.set(0, 1, 0);
         const skyDay = new Color3(0.62, 0.76, 1.0), skyDusk = new Color3(0.95, 0.72, 0.66), skyNight = new Color3(0.42, 0.55, 0.95);
@@ -214,6 +220,9 @@ export class Atmosphere {
         this.skySun.set(this.sunDir.x, skyY, this.sunDir.z).normalize();
         sm.sunPosition = this.skySun.scale(100);
         sm.luminance = lerp(0.8, 0.12, smoothstep(SKY_MIN, 0.5, skyY)) * (1 - nightK);
+        // (the low sun's colours, painted over it in its own shader: see main)
+        const sl = Math.hypot(this.sunDir.x, this.sunDir.z) || 1;
+        sm.cameraOffset.set(this.dusk, this.sunDir.x / sl, this.sunDir.z / sl);
         // (hazier, so warmer and paler at the horizon, as the sun comes down)
         sm.turbidity = 5 + 9 * low * day;
         if (this.sunDisc) {
@@ -305,10 +314,10 @@ export class Atmosphere {
             // (the sunset glow dies away as the sun sinks below the horizon: once it has gone, the haze is the night's dark blue)
             // (and the daylight haze goes as fast as the sky darkens overhead, not when the sun is far below the horizon)
             const glow = smoothstep(-0.13, 0.03, sy), dg = dusk * glow, hzNight = 1 - smoothstep(-0.08, 0.15, sy);
-            const away = Color3.Lerp(Color3.Lerp(new Color3(0.7, 0.8, 0.92), new Color3(0.07, 0.09, 0.17), hzNight), new Color3(0.17, 0.15, 0.25).scale(0.4 + 0.6 * glow), dg);
-            const toSun = Color3.Lerp(Color3.Lerp(new Color3(0.86, 0.88, 0.9), new Color3(0.07, 0.09, 0.17), hzNight), new Color3(0.95, 0.52, 0.28).scale(0.35 + 0.65 * glow), dg);
+            const away = Color3.Lerp(Color3.Lerp(new Color3(0.50, 0.72, 0.97), new Color3(0.07, 0.09, 0.17), hzNight), new Color3(0.42, 0.31, 0.42).scale(0.35 + 0.65 * glow), dg);
+            const toSun = Color3.Lerp(Color3.Lerp(new Color3(0.72, 0.84, 0.96), new Color3(0.07, 0.09, 0.17), hzNight), new Color3(1.3, 0.62, 0.24).scale(0.3 + 0.7 * glow), dg);
             // (dimmed with the daylight: the night's exposure lift would otherwise make the band glow over a dark sky)
-            const dim = 0.45 + 0.55 * day;
+            const dim = 0.45 + 0.55 * Math.max(day, dg);
             // (in the desert: a warm dusty haze by day, the dunes melting into it a kilometre off)
             if (this.desert > 0) {
                 const k = this.desert * (1 - hzNight);
@@ -345,6 +354,7 @@ export class Atmosphere {
             }
         }
         if (Math.abs(ov + this.gloom - this.lastOvercast) > (this.slowSky ? 0.35 : 0.15)) { this.lastOvercast = ov + this.gloom; force = true; }
+        if (Math.abs(this.dusk - this.lastDusk) > (this.slowSky ? 0.4 : 0.15)) { this.lastDusk = this.dusk; force = true; }
         // re-capture the sky lighting every ~20 game minutes (or straight away when time jumps)
         const step = Math.abs(this.hour - this.lastCapture);
         if ((force || step > (this.slowSky ? 1.5 : 0.33)) && !this.capturing) void this.capture();

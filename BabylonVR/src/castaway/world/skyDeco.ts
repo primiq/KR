@@ -3,6 +3,7 @@
 // and a glowing moon with maria and craters. All of it is drawn round the camera (infinite distance), in front of the
 // scattering sky and behind everything else, so the sea's reflection picks it up too.
 import { type Color3, Constants, Effect, Matrix, Mesh, MeshBuilder, type Scene, ShaderMaterial, Vector2, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
+import { cloudTexture } from "../../island/tileNoise";
 import { NOISE_GLSL } from "../render/materials";
 
 const R = 450;               // the sky shell: inside the 1000 m sky box (whose faces are 500 m away), so it is not hidden behind it
@@ -63,7 +64,8 @@ uniform vec2 sunXZ;
 varying vec3 vDir;
 void main() {
     vec3 d = normalize(vDir);
-    float a = 1.0 - smoothstep(-0.01, 0.1, d.y);
+    float a = 1.0 - smoothstep(-0.01, 0.11, d.y);
+    if (a < 0.002) discard;
     float ts = pow(max(dot(normalize(d.xz + vec2(1e-5)), sunXZ), 0.0), 2.0);
     gl_FragColor = vec4(mix(hzAway, hzSun, ts), a * a * (3.0 - 2.0 * a));
 }`;
@@ -93,68 +95,79 @@ void main() {
     gl_FragColor = vec4(col, night * smoothstep(-0.05, 0.05, d.y));
 }`;
 
-// clouds: rolling masses drifting with the wind, lit from the sun's side, warm at sunset, silver under the moon
+// clouds: heaps of cumulus with flat dark bases and sunlit tops, drifting with the wind. Each pixel looks up through the
+// cloud layer in a few steps, from its base to its top (the heaps narrow as they rise), reading a small repeating picture of
+// billows (island/tileNoise.ts), so near the horizon you see their sides, not a flat pattern. Warm at sunset, silver by moon
 Effect.ShadersStore["skyCloudsFragmentShader"] = `
 precision highp float;
+uniform sampler2D noiseTex;
 uniform float time;
 uniform vec3 sunDir;
 uniform vec3 moonDir;
 uniform float day;
 uniform float low;
+uniform float dusk;
 uniform float moonUp;
 uniform float cover;
 uniform vec2 wind;
 varying vec3 vDir;
-${NOISE_GLSL}
-float fbm(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < OCTAVES; i++) { s += a * (cNoise(p) * 0.5 + 0.5); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
 void main() {
     vec3 d = normalize(vDir);
-    if (d.y < 0.0) discard;
-    // a flat cloud deck seen from below: the pattern stretches towards the horizon as it would
-    vec2 p = d.xz / (d.y + 0.12) * 1.15 + wind * time;
-    float t = time * 0.012;
+    if (d.y < 0.012) discard;
+    // a flat cloud deck seen from below: the pattern draws together towards the horizon as it would
+    vec2 dir = d.xz / (d.y + 0.11);
+    vec2 w = wind * time;
     // the weather across the sky: big slow banks where the clouds crowd together, and wide spells of clear blue between
-    float bank = cNoise(vec3(p * 0.14 + 4.1, t * 0.45)) * 0.5 + 0.5;
-    float bank2 = cNoise(vec3(p * 0.055 - 2.3, t * 0.25)) * 0.5 + 0.5;
-    float local = cover + (0.5 - bank) * 0.34 + (0.5 - bank2) * 0.2;
-    float n = fbm(vec3(p * 0.95, t));
-    // rounded billows on top (heaped cumulus, not flat smears)
-    float bil = 1.0 - abs(cNoise(vec3(p * 2.2, t * 1.3)));
-    n += (bil - 0.62) * 0.09;
-    // fine detail eats into the edges (cauliflower tops, wispy fringes)
-    float det = cNoise(vec3(p * 6.5, t * 2.0)) * 0.5 + 0.5;
-    n -= (det - 0.5) * 0.09 * (1.0 - smoothstep(local, local + 0.3, n));
-    float shape = smoothstep(local, local + 0.1, n);
-    // high cirrus: thin streaks far above, drifting faster, mostly where the low cloud has cleared
-    vec2 q = d.xz / (d.y + 0.05) * 0.5 + wind * time * 1.8;
-    float ci = cNoise(vec3(q.x * 0.35 + q.y * 0.2, q.y * 2.6 - q.x * 0.4, t * 0.6)) * 0.5 + 0.5;
-    ci *= cNoise(vec3(q * 0.9 + 7.0, t * 0.4)) * 0.5 + 0.5;
-    float cirrus = smoothstep(0.32, 0.6, ci) * (0.25 + 0.5 * bank) * 0.42;
-    if (shape < 0.003 && cirrus < 0.003) discard;
-    // self-shadow: how much more cloud lies a little towards the light
+    float bank = texture2D(noiseTex, (dir + w) * 0.021 + vec2(0.13, time * 0.00012)).b;
+    float need = cover + 0.18 + (0.5 - bank) * 0.55;
+    // high cirrus: thin streaks far above, drifting faster
+    vec2 q = d.xz / (d.y + 0.06) + w * 1.8;
+    float ci = texture2D(noiseTex, vec2(q.x * 0.05 + q.y * 0.03, q.y * 0.26 - q.x * 0.07)).a * texture2D(noiseTex, q * 0.047 + 0.4).b;
+    float cirrus = smoothstep(0.32, 0.8, ci) * 0.24;
     vec3 L = day > 0.02 ? sunDir : moonDir;
+    vec2 side = normalize(L.xz + 1e-4) * (0.10 - 0.05 * clamp(L.y, 0.0, 1.0));
+    float seen = 0.0, light = 0.0, sum = 0.0, thick = 0.0;
+    // fine billows eat into the heaps' sides (the same for every step: they must line up)
+    vec2 pm = dir * 1.06 + w;
+    float fine = texture2D(noiseTex, pm * 0.43 + vec2(0.37, 0.11) + time * 0.0004).g * 0.7 + texture2D(noiseTex, pm * 1.16).g * 0.3;
+    for (int i = 0; i < STEPS; i++) {
+        float h = (float(i) + 0.5) / float(STEPS);
+        vec2 p = dir * (1.0 + h * 0.12) + w;
+        float n = texture2D(noiseTex, p * 0.15).r;
+        // how far inside the heap this step is (it narrows towards the top)
+        float in0 = n - need + (fine - 0.55) * (0.2 + 0.16 * h);
+        float a = smoothstep(0.0, 0.13, in0 - h * h * 0.3) * (1.0 - seen);
+        if (a > 0.002) {
+            // the side turned to the light is bright, the other in its own shade; the tops catch the most, the base the least
 #ifdef LITE
-    float nl = n - 0.04;
+            float to = n + 0.03;
 #else
-    vec2 lp = p + normalize(L.xz + 1e-4) * 0.09;
-    float nl = fbm(vec3(lp * 0.95, t)) + (bil - 0.62) * 0.09;
+            float to = texture2D(noiseTex, (p + side) * 0.15).r;
 #endif
-    float lit = clamp(1.0 - (nl - n) * 3.4, 0.2, 1.2);
-    float thick = smoothstep(local, local + 0.32, n);
-    // towards the sun the edges glow (forward scattering)
-    float toward = pow(max(dot(d, L), 0.0), 6.0);
-    vec3 sunCol = mix(vec3(1.0, 0.98, 0.95), vec3(1.0, 0.55, 0.3), low);
-    // (the heaped middles are grey underneath, the thin edges bright: big clouds look big)
-    vec3 dayCol = sunCol * (lit * 1.25 + toward * (1.0 - thick) * 1.8) * mix(1.0, 0.58, thick * thick);
-    vec3 shade = mix(vec3(0.5, 0.57, 0.7), vec3(0.42, 0.3, 0.38), low);
-    dayCol = mix(shade * 0.85, dayCol, lit * 0.85 + 0.15);
-    vec3 nightCol = vec3(0.05, 0.065, 0.1) * (0.6 + 0.8 * lit * moonUp) + vec3(0.25, 0.3, 0.42) * toward * moonUp * (1.0 - thick) * 0.6;
-    vec3 col = mix(nightCol, dayCol * 2.4, day);
+            float face = clamp(0.5 + (n - to) * 3.4 + (fine - 0.5) * 0.7, 0.0, 1.0);
+            light += a * (0.05 + 0.45 * h + 0.62 * face) * (1.0 - 0.6 * smoothstep(0.05, 0.4, in0) * (1.0 - h));
+            sum += a;
+            thick = max(thick, in0);
+            seen += a;
+            if (seen > 0.97) break;
+        }
+    }
+    if (seen < 0.003 && cirrus < 0.003) discard;
+    float lit = clamp(light / max(sum, 1e-3), 0.0, 1.15);
+    // towards the sun the thin edges glow (the light comes through them)
+    float toward = pow(max(dot(d, L), 0.0), 7.0), thin = 1.0 - smoothstep(0.05, 0.3, thick);
+    vec3 sunCol = mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.56, 0.3), max(low * 0.75, dusk));
+    vec3 shade = mix(vec3(0.40, 0.48, 0.62), vec3(0.36, 0.27, 0.40), max(low * 0.7, dusk));
+    vec3 dayCol = mix(shade * 0.95, sunCol * 2.45, smoothstep(0.1, 0.95, lit)) + sunCol * toward * thin * 2.2;
+    dayCol *= 1.0 - 0.45 * dusk * (1.0 - 0.6 * toward);
+    vec3 nightCol = vec3(0.04, 0.052, 0.085) * (0.6 + 0.9 * lit * moonUp) + vec3(0.25, 0.3, 0.42) * toward * moonUp * thin * 0.6;
+    vec3 col = mix(nightCol, dayCol, day);
     // the cirrus: white silk by day, gold at sunset, faint silver by night
-    vec3 ciCol = mix(vec3(0.06, 0.07, 0.1) * (0.5 + moonUp), mix(vec3(1.0), vec3(1.0, 0.7, 0.45), low) * 2.2 * (1.0 + toward), day);
-    float fade = smoothstep(0.015, 0.22, d.y);
-    float a = shape * mix(0.75, 0.96, thick);
-    gl_FragColor = vec4(mix(ciCol, col, a / max(a + cirrus * (1.0 - a), 1e-4)), (a + cirrus * (1.0 - a)) * fade);
+    vec3 ciCol = mix(vec3(0.05, 0.06, 0.09) * (0.5 + moonUp), mix(vec3(1.9), vec3(1.5, 0.75, 0.5), max(low * 0.7, dusk)) * (1.0 + toward), day);
+    float fade = smoothstep(0.012, 0.16, d.y);
+    float a = min(seen, 1.0) * 0.97;
+    float o = a + cirrus * (1.0 - a);
+    gl_FragColor = vec4(mix(ciCol, col, a / max(o, 1e-4)), o * fade);
 }`;
 
 // stars: camera-facing quads round the sky, each with its own colour, size and twinkle; turned round the pole with the hour
@@ -169,6 +182,7 @@ uniform vec3 cameraPos;
 uniform vec3 camRight;
 uniform vec3 camUp;
 uniform float time;
+uniform float pixel;        // a pixel's size out at the stars (m)
 varying vec2 vUV;
 varying vec4 vTint;
 void main() {
@@ -179,8 +193,12 @@ void main() {
     tw = mix(tw, 1.0, smoothstep(0.0, 0.6, alt) * 0.4);
     vTint = vec4(tint.rgb, tint.a * tw * smoothstep(-0.02, 0.12, alt));
     vUV = star.xy;
+    // (never smaller than a few pixels, dimmer instead: a star smaller than a pixel came and went as you turned, and the
+    //  picture's sharpening and edge smoothing between them turned it into a black speck)
+    float size = max(star.z, pixel * 2.3);
+    vTint.a *= 0.15 + 0.85 * star.z / size;
     vec3 c = cameraPos + dir * ${R.toFixed(1)};
-    vec3 p = c + (camRight * star.x + camUp * star.y) * star.z;
+    vec3 p = c + (camRight * star.x + camUp * star.y) * size;
     gl_Position = viewProjection * vec4(p, 1.0);
 }`;
 Effect.ShadersStore["skyStarsFragmentShader"] = `
@@ -190,8 +208,8 @@ varying vec2 vUV;
 varying vec4 vTint;
 void main() {
     float r = length(vUV);
-    float core = exp(-r * r * 18.0), glow = exp(-r * r * 4.0) * 0.35;
-    float a = (core + glow) * vTint.a * night;
+    if (r > 1.0) discard;
+    float a = (exp(-r * r * 5.5) - 0.004) * vTint.a * night;
     if (a < 0.002) discard;
     gl_FragColor = vec4(vTint.rgb * a * 6.0, a);
 }`;
@@ -302,11 +320,11 @@ export class SkyDeco {
     /** fair-weather cloud cover: 0.62 a few puffs .. 0.4 a lot (the storm dome covers the rest) */
     cover = 0.56;
 
-    /** `lite`: low quality and headsets: fewer noise octaves and no self-shadowing in the clouds (they fill the sky, per pixel) */
+    /** `lite`: low quality and headsets: fewer steps through the clouds and simpler light on them (they fill the sky, per pixel) */
     constructor(private readonly scene: Scene, lite = false) {
-        const shell = (name: string, frag: string, uniforms: string[], alphaIndex: number, vert = "skyDome") => {
+        const shell = (name: string, frag: string, uniforms: string[], alphaIndex: number, vert = "skyDome", samplers: string[] = []) => {
             const m = MeshBuilder.CreateSphere(name, { diameter: R * 2, segments: 32, sideOrientation: Mesh.BACKSIDE }, scene);
-            const mat = new ShaderMaterial(`${name}Mat`, scene, { vertex: vert, fragment: frag }, { attributes: [VertexBuffer.PositionKind], uniforms: ["world", "viewProjection", ...uniforms], needAlphaBlending: true, defines: lite ? ["#define LITE", "#define OCTAVES 3"] : ["#define OCTAVES 5"] });
+            const mat = new ShaderMaterial(`${name}Mat`, scene, { vertex: vert, fragment: frag }, { attributes: [VertexBuffer.PositionKind], uniforms: ["world", "viewProjection", ...uniforms], samplers, needAlphaBlending: true, defines: lite ? ["#define LITE", "#define STEPS 4"] : ["#define STEPS 6"] });
             mat.backFaceCulling = false;
             mat.disableDepthWrite = true;
             m.material = mat; m.infiniteDistance = true; m.isPickable = false; m.applyFog = false; m.alphaIndex = alphaIndex;
@@ -316,7 +334,8 @@ export class SkyDeco {
         ({ m: this.night, mat: this.nightMat } = shell("skyNight", "skyNight", ["night", "skyRot"], 0));
         // (after the night sky and the stars, before the sun and the moon: they still set into the haze, not behind it)
         ({ m: this.horizon, mat: this.horizonMat } = shell("skyHorizon", "skyHorizon", ["hzAway", "hzSun", "sunXZ"], 1.5, "skyHorizon"));
-        ({ m: this.clouds, mat: this.cloudMat } = shell("skyClouds", "skyClouds", ["time", "sunDir", "moonDir", "day", "low", "moonUp", "cover", "wind"], 3));
+        ({ m: this.clouds, mat: this.cloudMat } = shell("skyClouds", "skyClouds", ["time", "sunDir", "moonDir", "day", "low", "moonUp", "cover", "wind", "dusk"], 3, "skyDome", ["noiseTex"]));
+        this.cloudMat.setTexture("noiseTex", cloudTexture(scene, lite ? 256 : 512));
 
         // ---- stars: the constellations, then a few thousand fainter ones crowding towards the Milky Way
         const pos: number[] = [], star: number[] = [], tint: number[] = [], idx: number[] = [];
@@ -351,7 +370,7 @@ export class SkyDeco {
         this.stars.setVerticesData("star", star, false, 4);
         this.stars.setVerticesData("tint", tint, false, 4);
         this.starMat = new ShaderMaterial("skyStarsMat", scene, { vertex: "skyStars", fragment: "skyStars" }, {
-            attributes: [VertexBuffer.PositionKind, "star", "tint"], uniforms: ["viewProjection", "skyRot", "cameraPos", "camRight", "camUp", "time", "night"], needAlphaBlending: true,
+            attributes: [VertexBuffer.PositionKind, "star", "tint"], uniforms: ["viewProjection", "skyRot", "cameraPos", "camRight", "camUp", "time", "night", "pixel"], needAlphaBlending: true,
         });
         this.starMat.alphaMode = Constants.ALPHA_ADD;
         this.starMat.disableDepthWrite = true;
@@ -394,6 +413,7 @@ export class SkyDeco {
         this.right.set(v[0], v[4], v[8]);
         this.up.set(v[1], v[5], v[9]);
         const p = cam.globalPosition;
+        this.starMat.setFloat("pixel", (2 * R) / (cam.getProjectionMatrix().m[5] * this.scene.getEngine().getRenderHeight()));
         for (const m of [this.starMat, this.moonMat, this.sunMat]) { m.setVector3("cameraPos", p); m.setVector3("camRight", this.right); m.setVector3("camUp", this.up); }
     }
 
@@ -409,8 +429,9 @@ export class SkyDeco {
         this.horizonMat.setVector2("sunXZ", new Vector2(sunDir.x / l, sunDir.z / l));
     }
 
-    update(dt: number, hour: number, sunDir: Vector3, day: number, low: number, overcast: number) {
+    update(dt: number, hour: number, sunDir: Vector3, day: number, low: number, overcast: number, dusk = 0) {
         this.time += dt;
+        this.cloudMat.setFloat("dusk", dusk);
         const night = (1 - Math.min(1, Math.max(0, (sunDir.y + 0.2) / 0.25))) * (1 - overcast);
         // the sky turns once a day round the celestial pole, which stands LAT above the northern horizon
         const turn = Matrix.RotationY(-(hour / 24) * Math.PI * 2 + 1.2);
@@ -436,7 +457,7 @@ export class SkyDeco {
         this.sunMat.setColor3("sunCol", { r: 1.0, g: 0.93 - 0.55 * warm, b: 0.8 - 0.7 * warm } as never);
         const sunVis = Math.min(1, Math.max(0, (sy + 0.03) / 0.05)) * (1 - overcast);
         // (dimmer low down, so the tone mapping keeps its colour instead of washing it out to white)
-        this.sunMat.setFloat("sunVis", sunVis * (1 - 0.55 * warm));
+        this.sunMat.setFloat("sunVis", sunVis * (1 - 0.25 * warm));
         this.sun.setEnabled(sunVis > 0.005);
         const cm = this.cloudMat;
         cm.setFloat("time", this.time);

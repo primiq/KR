@@ -1,9 +1,9 @@
-import { cullRenderTarget } from "./cull";
 import {
     type AbstractMesh,
     type BaseTexture,
-    MirrorTexture,
-    Plane,
+    BoundingInfo,
+    Matrix,
+    SubMesh,
     Color3,
     Color4,
     Constants,
@@ -25,6 +25,8 @@ import type { Quality } from "../environment";
 import type { Grabbable } from "../props";
 import { waterProbes } from "../waterProbes";
 import { RippleSimulation } from "./ripples";
+import { SeaMirror } from "./seaMirror";
+import { waterDetailTexture } from "./tileNoise";
 
 /** One Gerstner wave: direction (radians), wavelength (m), amplitude (m), steepness (0..1). */
 interface Wave {
@@ -33,6 +35,9 @@ interface Wave {
     amp: number;
     steep: number;
 }
+
+/** points across the seabed's height map */
+const SEABED_N = 256;
 
 const WAVES: Wave[] = [
     { dir: -1.75, length: 34, amp: 0.32, steep: 0.55 },
@@ -75,6 +80,7 @@ uniform vec4 seabedRect;
 uniform sampler2D ripples;
 uniform vec4 rippleRect;
 uniform vec3 cameraPos;
+uniform vec2 cell;
 varying vec3 vPos;
 varying vec3 vNormal;
 varying float vSeabed;
@@ -94,14 +100,18 @@ void main(void) {
     float depth = -sb;
     // Waves calm in the shallows and fade towards the horizon (they'd alias anyway).
     float att = 0.12 + 0.88 * smoothstep(0.0, 6.0, depth);
-    att *= 1.0 - smoothstep(220.0, 650.0, distance(xz, cameraPos.xz));
+    float eye = distance(xz, cameraPos.xz);
+    att *= 1.0 - smoothstep(220.0, 650.0, eye);
+    // (how far apart the grid's points are here: a wave shorter than a few of them cannot be drawn, only garbled into
+    //  regular streaks, so each fades out where the grid gets too coarse for it; the fine ripples carry on per pixel)
+    float gap = max(cell.x, eye * cell.y);
     vec3 p = vec3(xz.x, 0.0, xz.y);
     vec3 n = vec3(0.0, 1.0, 0.0);
     float crest = 0.0;
     for (int i = 0; i < NUM_WAVES; i++) {
         vec4 a = waveA[i]; // dir.x, dir.y, k, amp
         vec4 b = waveB[i]; // omega, Q, phase, 0
-        float A = a.w * att;
+        float A = a.w * att * (1.0 - smoothstep(0.16, 0.36, gap * a.z / 6.2832));
         float ph = a.z * dot(a.xy, xz) - b.x * time + b.z;
         float c = cos(ph);
         float s = sin(ph);
@@ -129,7 +139,6 @@ uniform samplerCube envMap;
 uniform sampler2D ripples;
 uniform sampler2D reflTex;
 uniform float useRefl;
-uniform vec2 screenSize;
 uniform vec4 rippleRect;
 uniform vec2 rippleTexel;
 uniform vec3 cameraPos;
@@ -154,12 +163,9 @@ varying float vSeabed;
 varying float vCrest;
 varying vec2 vRippleUV;
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-    vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-}
-float fbm(vec2 p) { float s = 0.0; float a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise(p); p *= 2.07; a *= 0.5; } return s; }
+// small ripples, foam lace and patchy noise (tileNoise.ts), with mip levels: smooth in the distance, no sparkle
+uniform sampler2D detail;
+uniform mat4 reflVP;
 
 #ifdef LAKE
 uniform sampler2D lakeMask;
@@ -201,18 +207,6 @@ void main(void) {
         float cell = rippleRect.z * rippleTexel.x;
         N = normalize(N + vec3(-(hr - hl), 0.0, -(hu - hd)) * rippleRect.w * 2.5 / (2.0 * cell));
     }
-#ifndef LITE
-    // Fine wind ripples on top of the swell.
-    vec2 q = vPos.xz;
-    float dn = 0.08;
-    float n0 = fbm(q * 0.9 + vec2(time * 0.35, time * 0.2));
-    float nx = fbm((q + vec2(dn, 0.0)) * 0.9 + vec2(time * 0.35, time * 0.2));
-    float nz = fbm((q + vec2(0.0, dn)) * 0.9 + vec2(time * 0.35, time * 0.2));
-    // (far away the ripples are smaller than a pixel: there they only made the glitter crawl with speckles, so they fade)
-    float fineK = 1.0 / (1.0 + dot(cameraPos - vPos, cameraPos - vPos) * 0.00003);
-    N = normalize(N + vec3(n0 - nx, 0.0, n0 - nz) * 1.4 * fineK);
-#endif
-
     vec3 toCam = cameraPos - vPos;
     float dist = length(toCam);
     vec3 V = toCam / dist;
@@ -221,17 +215,34 @@ void main(void) {
 #else
     bool under = camUnder > 0.5;
 #endif
+    // wind ripples on top of the swell: two sheets of them sliding over each other
+    vec2 q = vPos.xz;
+    vec4 d1 = texture2D(detail, q * 0.071 + vec2(time * 0.0105, time * 0.017));
+    vec4 d2 = texture2D(detail, vec2(q.y, -q.x) * 0.0213 + vec2(-time * 0.0052, time * 0.0034));
+    vec2 slope = (d1.rg - 0.5) * 0.17 + (vec2(-d2.g, d2.r) + vec2(0.5, -0.5)) * 0.2;
+    // (patches of ruffled and of smoother water, as gusts leave them)
+    slope *= 0.55 + 0.9 * d2.a;
+    N = normalize(N + vec3(slope.x, 0.0, slope.y));
+    // far off, each pixel holds many waves: their mean is a flat, slightly rough mirror, not one random wave facing you
+    float farK = smoothstep(25.0, 260.0, dist);
+    N = normalize(mix(N, vec3(0.0, 1.0, 0.0), 0.85 * farK));
     if (under) N = -N;
 
     float NdV = max(dot(N, V), 0.0);
-    float fresnel = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
+    float inv = 1.0 - NdV, inv2 = inv * inv;
+    float fresnel = 0.02 + 0.98 * inv2 * inv2 * inv;
+    // (a rough sea never gets to be a full mirror at a glancing angle: you look into the faces of its waves)
+    fresnel = mix(fresnel, 0.02 + 0.6 * inv2 * inv2, farK);
     vec3 R = reflect(-V, N);
-    R.y = abs(R.y);
+    R.y = abs(R.y) + 0.05 * farK;
     vec3 refl = textureCube(envMap, R).rgb;
     // the planar reflection (the island, the trees, the clouds, the moon and stars), when it is on: sampled where this point
     // is on screen, nudged by the waves (less far away, where the ripples are smaller than a pixel)
     if (useRefl > 0.5 && !under) {
-        vec2 suv = gl_FragCoord.xy / screenSize + N.xz * (0.035 / (1.0 + dist * 0.02));
+        // (where this point was on the screen when the mirror picture was taken: it is not redrawn every frame, and would
+        //  otherwise slide about as you turn)
+        vec4 rc = reflVP * vec4(vPos, 1.0);
+        vec2 suv = rc.xy / rc.w * 0.5 + 0.5 + N.xz * (0.045 / (1.0 + dist * 0.02));
         vec2 edge = smoothstep(vec2(0.0), vec2(0.04), suv) * smoothstep(vec2(1.0), vec2(0.96), suv);
         vec3 pr = texture2D(reflTex, clamp(suv, 0.002, 0.998)).rgb;
         // (the mirror picture only holds for water below the eye: a wave face above the horizon would show the reflection
@@ -270,14 +281,24 @@ void main(void) {
         col = mix(col, gloom + spec * 0.3, 0.65 * storm);
     }
 
-    // Foam: along the shoreline and on steep crests.
-    // Lacy foam right at the waterline, pulsing with the swell, plus streaks on the steepest crests.
-    float shore = 1.0 - smoothstep(0.0, 0.35 + 0.2 * sin(time * 0.8 + vPos.x * 0.15), depth);
-    float foamNoise = fbm(vPos.xz * 2.2 + vec2(time * 0.12, -time * 0.08));
-    float lace = smoothstep(0.45, 0.65, foamNoise);
+    // Foam: thin lines of it wash in along the depth contours, breaking up into lace behind them, thicker at the very edge;
+    // and streaks on the steepest crests.
+    vec4 fm = texture2D(detail, q * 0.19 + vec2(time * 0.006, -time * 0.004) + N.xz * 0.05);
+    float lace = smoothstep(0.2, 0.62, fm.b + (fm.a - 0.5) * 0.5);
+    float still = -vSeabed;                         // depth of the still water: the lines follow the shape of the shore
+    float wob = (d2.a - 0.5) * 2.6 + (fm.a - 0.5) * 0.7;
+    float ph = fract(still * 0.85 + time * 0.085 + wob);
+    float wash = smoothstep(0.0, 0.06, ph) * (1.0 - smoothstep(0.06, 0.62, ph));
+    float zone = (1.0 - smoothstep(0.25, 1.4, still)) * smoothstep(-0.5, 0.1, still);
+#ifdef LAKE
+    zone = 0.0;
+#endif
+    float shore = 1.0 - smoothstep(0.0, 0.3 + 0.16 * sin(time * 0.8 + wob * 3.0), depth);
+    float edge0 = clamp(shore * (0.25 + 0.9 * lace) + zone * wash * (lace * 0.9 + 0.35 * smoothstep(0.75, 1.0, wash)), 0.0, 1.0);
     // (a storm whips the sea white: whitecaps on every big crest, and they still show at night)
-    float foam = clamp(shore * lace * 1.2 + smoothstep(0.7 - 0.4 * storm, 1.0, vCrest) * lace * (0.8 + 0.7 * storm), 0.0, 1.0);
-    col = mix(col, vec3(0.9, 0.93, 0.95) * max(0.35 * daylight + 0.65 * length(sunColor) * 0.2, 0.2 * storm), foam * 0.75);
+    float foam = clamp(edge0 + smoothstep(0.7 - 0.4 * storm, 1.0, vCrest) * lace * (0.8 + 0.7 * storm), 0.0, 1.0);
+    vec3 foamCol = vec3(0.9, 0.93, 0.97) * (vec3(0.38 * daylight) + sunColor * 0.13);
+    col = mix(col, max(foamCol, vec3(0.18 * storm)), foam * 0.8);
     // the swell readable in the gloom: crests a shade lighter than the troughs
     col += vec3(0.03, 0.07, 0.075) * storm * clamp(vCrest * 1.4 + 0.35, 0.0, 1.2);
     // lightning lights the sea up for a moment (the surface, the foam, and the sky in it)
@@ -294,7 +315,10 @@ void main(void) {
     vec3 horizon = textureCube(envMap, normalize(vec3(-V.x, 0.02, -V.z))).rgb;
     // (given a horizon colour, the same one the sky's horizon haze and the fog use, so there is no seam where the sea ends)
     if (hzSunXZ.z > 0.5) horizon = mix(hzAway, hzSun, pow(max(dot(normalize(-V.xz + vec2(1e-5)), hzSunXZ.xy), 0.0), 2.0));
-    float haze = smoothstep(150.0, 680.0, dist);
+    // (from a low eye the last few hundred metres are only a few pixels tall: the haze starts early enough to be a soft
+    //  band there, and is complete before the water's edge)
+    float haze = smoothstep(40.0, 640.0, dist);
+    haze = 1.0 - (1.0 - haze) * (1.0 - haze * 0.6);
     col = mix(col, horizon, haze);
     alpha = mix(alpha, 1.0, haze);
 
@@ -308,7 +332,6 @@ export class Ocean {
     private readonly waveA: Float32Array;
     private readonly waveB: Float32Array;
     private time = 0;
-    private readonly gridStep: number;
     private props: Grabbable[] = [];
     private player: WaterBody | null = null;
     private readonly splash: ParticleSystem;
@@ -321,7 +344,12 @@ export class Ocean {
     /** 0..1: the sea glows where it breaks (Castaway's bioluminescent nights) */
     bio = 0;
     /** the planar reflection, when turned on (enableReflection) */
-    private reflection: MirrorTexture | null = null;
+    private reflection: SeaMirror | null = null;
+    private readonly detail: RawTexture;
+    /** the grid's spacing: at least this many metres, and this share of the distance */
+    private readonly cell: [number, number];
+    /** the seabed's heights as they went into its texture (see waterInView) */
+    private bed!: Float32Array;
     /** a lightning flash (0..1): the sea lights up with the sky */
     flash = 0;
     /** the colour the far sea fades into (looking away from the sun, towards it, and where the sun is): null, the sky's own */
@@ -334,26 +362,64 @@ export class Ocean {
     boxes: number[] = new Array(64).fill(0);
 
     /**
-     * Mirror the scene in the sea: a reduced-size HDR render of what `include` picks, reflected about sea level, refreshed
+     * Mirror the scene in the sea: a reduced-size HDR render (island/seaMirror.ts), reflected about sea level, refreshed
      * every `refreshRate` frames. Without it the sea reflects only the sky's cube map.
      */
-    enableReflection(ratio: number, refreshRate: number, include: (m: AbstractMesh) => boolean) {
-        const mt = new MirrorTexture("oceanReflection", { ratio }, this.scene, false, Constants.TEXTURETYPE_HALF_FLOAT);
-        mt.mirrorPlane = new Plane(0, -1, 0, -0.05);
-        mt.refreshRate = refreshRate;
-        // The list: every mesh but the sea, kept up to date as meshes come and go. (Not Babylon's renderListPredicate: with
-        // one, it empties and refills the list every frame, and an emptied list marks every material in the scene as
-        // needing its lights worked out again, so every material was re-prepared every frame: a large share of the CPU.)
-        // What `include` picks, and only what the mirrored view can see, is chosen each frame from it.
-        const list: AbstractMesh[] = this.scene.meshes.filter((m) => m !== this.mesh);
-        mt.renderList = list;
-        this.scene.onNewMeshAddedObservable.add((m) => { if (m !== this.mesh) list.push(m); });
-        this.scene.onMeshRemovedObservable.add((m) => { const i = list.indexOf(m); if (i >= 0) list.splice(i, 1); });
-        cullRenderTarget(mt, this.scene, false, include);
-        mt.clearColor = new Color4(0, 0, 0, 1);
-        this.reflection = mt;
-        this.scene.customRenderTargets.push(mt);
-        return mt;
+    enableReflection(ratio: number, refreshRate: number, smallest: number, skip: (m: AbstractMesh) => boolean) {
+        this.reflection = new SeaMirror(this.scene, this.mesh, ratio, refreshRate, smallest, skip);
+        return this.reflection;
+    }
+
+    private lakeSeen = -100;
+    private seenAt = -100;
+    private look = 0;
+    /**
+     * Could any water be on screen now? A fan of lines from the eye over the island's height map: where the ground hides
+     * the sea (looking inland, down in the jungle) the mirror picture need not be drawn at all. Errs on the side of yes.
+     */
+    waterInView(): boolean {
+        const f = this.scene.getFrameId();
+        if (f - this.lakeSeen < 3) return true;
+        if (!this.mesh.isEnabled()) return false;
+        if (this.seaSeen()) this.seenAt = f;
+        return f - this.seenAt < 20;
+    }
+    private seaSeen(): boolean {
+        const cam = this.scene.activeCamera;
+        if (!cam) return true;
+        const { minX, minZ, size } = this.opts.seabed, e = cam.globalPosition, n = SEABED_N, bed = this.bed;
+        if (e.x < minX || e.z < minZ || e.x > minX + size || e.z > minZ + size) return true;
+        // the view's spread, sideways and up and down (from the corners and the edges' middles)
+        const w = cam.getWorldMatrix().m, pr = cam.getProjectionMatrix().m, tx = 1 / pr[0], ty = 1 / pr[5], fw = this.scene.useRightHandedSystem ? -1 : 1;
+        const fx = w[8] * fw, fz = w[10] * fw, az0 = Math.atan2(fz, fx);
+        let lo = 0, hi = 0, eLo = 9, eHi = -9;
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+            const a = i * tx, b = j * ty;
+            const x = fx + w[0] * a + w[4] * b, y = w[9] * fw + w[1] * a + w[5] * b, z = fz + w[2] * a + w[6] * b, h = Math.hypot(x, z);
+            if (h < 0.35 * Math.abs(y)) return true;      // (looking nearly straight up or down)
+            const s = y / h;
+            if (s < eLo) eLo = s; if (s > eHi) eHi = s;
+            let da = Math.atan2(z, x) - az0;
+            if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
+            if (da < lo) lo = da; if (da > hi) hi = da;
+        }
+        const top = 0.35 + this.rough * 3, RAYS = 30, off = (this.look = (this.look + 0.382) % 1);
+        for (let k = 0; k < RAYS; k++) {
+            const a = az0 + lo + ((hi - lo) * (k + off)) / RAYS, dx = Math.cos(a), dz = Math.sin(a);
+            let ridge = -1e9;
+            for (let r = 0.5; r < 700; r += Math.max(1.5, r * 0.05)) {
+                const u = ((e.x + dx * r - minX) / size) * n, v = ((e.z + dz * r - minZ) / size) * n;
+                const h = u < 0 || v < 0 || u >= n || v >= n ? -40 : bed[(v | 0) * n + (u | 0)];
+                if (h < top) {
+                    const s = (top - e.y) / r;
+                    if (s >= ridge && s > eLo - 0.06 && s < eHi + 0.06) return true;
+                }
+                // (a little lower than it is: the map is coarse, and the shore must not hide behind its own beach)
+                const g = (h - 0.7 - e.y) / r;
+                if (g > ridge) ridge = g;
+            }
+        }
+        return false;
     }
 
     constructor(
@@ -367,30 +433,51 @@ export class Ocean {
         this.waveB = new Float32Array(n * 4);
         this.setWaves(0);
 
-        // Grid denser near the centre (which follows the camera) and sparse towards the horizon.
-        const res = q === "high" ? 256 : q === "medium" ? 192 : 128;
-        const inner = 34;
-        const outer = 700;
-        const map = (u: number) => u * inner + Math.sign(u) * Math.abs(u) ** 3 * (outer - inner);
-        const positions: number[] = [];
-        const indices: number[] = [];
-        for (let j = 0; j <= res; j++) {
-            for (let i = 0; i <= res; i++) positions.push(map((i / res) * 2 - 1), 0, map((j / res) * 2 - 1));
-        }
-        for (let j = 0; j < res; j++) {
-            for (let i = 0; i < res; i++) {
-                const a = j * (res + 1) + i;
-                indices.push(a, a + res + 1, a + 1, a + 1, a + res + 1, a + res + 2);
+        // Rings of points round the camera, close together near you and further apart in proportion to the distance, so every
+        // part of the sea gets about the same detail on screen; in sectors, so the ones behind you are not drawn.
+        const [segs, near, grow] = q === "high" ? [192, 0.36, 1.034] : q === "medium" ? [144, 0.46, 1.044] : [108, 0.56, 1.057];
+        const outer = 760, radii: number[] = [];
+        for (let r = near * 0.5, d = near; r < outer; r += d) { radii.push(r); d = Math.max(near, r * (grow - 1)); }
+        radii.push(outer);
+        this.cell = [near, Math.max((2 * Math.PI) / segs, grow - 1)];
+        const positions: number[] = [0, 0, 0], indices: number[] = [], SECT = 6, per = segs / SECT, starts: number[] = [];
+        radii.forEach((r, i) => {
+            // (every other ring turned half a step: no spokes)
+            for (let k = 0; k < segs; k++) { const a = ((k + (i & 1) * 0.5) / segs) * Math.PI * 2; positions.push(Math.cos(a) * r, 0, Math.sin(a) * r); }
+        });
+        const at = (i: number, k: number) => 1 + i * segs + (k % segs);
+        for (let s = 0; s < SECT; s++) {
+            starts.push(indices.length);
+            for (let k = s * per; k < (s + 1) * per; k++) {
+                indices.push(0, at(0, k), at(0, k + 1));
+                for (let i = 0; i + 1 < radii.length; i++) {
+                    const a = at(i, k), b = at(i, k + 1), c = at(i + 1, k), d = at(i + 1, k + 1);
+                    if (i & 1) indices.push(a, c, d, a, d, b); else indices.push(a, c, b, b, c, d);
+                }
             }
         }
-        this.gridStep = (2 * inner) / res;
+        starts.push(indices.length);
         const vd = new VertexData();
         vd.positions = positions;
         vd.indices = indices;
         this.mesh = new Mesh("ocean", scene);
         vd.applyToMesh(this.mesh);
-        this.mesh.alwaysSelectAsActiveMesh = true;
         this.mesh.isPickable = false;
+        // (bounds with room for the biggest waves; one part for each sector)
+        const TALL = 25;
+        this.mesh.doNotSyncBoundingInfo = true;
+        this.mesh.subMeshes = [];
+        for (let s = 0; s < SECT; s++) {
+            const sm = new SubMesh(0, 0, positions.length / 3, starts[s], starts[s + 1] - starts[s], this.mesh, undefined, false);
+            const lo = new Vector3(0, -TALL, 0), hi = new Vector3(0, TALL, 0);
+            for (let k = 0; k <= per; k++) {
+                const a = ((s * per + k + 0.5) / segs) * Math.PI * 2, x = Math.cos(a) * outer, z = Math.sin(a) * outer;
+                lo.x = Math.min(lo.x, x); lo.z = Math.min(lo.z, z); hi.x = Math.max(hi.x, x); hi.z = Math.max(hi.z, z);
+            }
+            sm.setBoundingInfo(new BoundingInfo(lo.addInPlaceFromFloats(-8, 0, -8), hi.addInPlaceFromFloats(8, 0, 8)));
+        }
+        this.mesh.setBoundingInfo(new BoundingInfo(new Vector3(-outer, -TALL, -outer), new Vector3(outer, TALL, outer)));
+        this.detail = waterDetailTexture(scene, q === "mobile" ? 256 : 512, q === "mobile" ? 4 : 8);
 
         this.ripples = new RippleSimulation(scene, q === "mobile" ? 128 : 256, q === "mobile" ? 24 : 32);
 
@@ -402,9 +489,9 @@ export class Ocean {
             { vertex: "ocean", fragment: "ocean" },
             {
                 attributes: ["position"],
-                uniforms: ["world", "viewProjection", "time", "waveA", "waveB", "seabedRect", "rippleRect", "rippleTexel", "cameraPos", "sunDir", "sunColor", "shallowColor", "deepColor", "daylight", "bio", "useRefl", "screenSize", "hzAway", "hzSun", "hzSunXZ", "flash", "rough", "camUnder", "holeA", "holeB", "boxA", "boxB"],
-                samplers: ["seabed", "ripples", "envMap", "reflTex"],
-                defines: [`#define NUM_WAVES ${n}`, ...(q === "mobile" ? ["#define LITE"] : [])],
+                uniforms: ["world", "viewProjection", "time", "waveA", "waveB", "seabedRect", "rippleRect", "rippleTexel", "cameraPos", "sunDir", "sunColor", "shallowColor", "deepColor", "daylight", "bio", "useRefl", "hzAway", "hzSun", "hzSunXZ", "flash", "rough", "camUnder", "cell", "reflVP", "holeA", "holeB", "boxA", "boxB"],
+                samplers: ["seabed", "ripples", "envMap", "reflTex", "detail"],
+                defines: [`#define NUM_WAVES ${n}`],
                 needAlphaBlending: true,
             },
         );
@@ -424,9 +511,12 @@ export class Ocean {
             e.setVector3("cameraPos", cam.globalPosition);
             e.setFloat4("seabedRect", opts.seabed.minX, opts.seabed.minZ, opts.seabed.size, 0);
             const r = this.ripples;
-            e.setFloat4("rippleRect", r.origin.x, r.origin.y, r.worldSize, r.enabled ? 1 : 0);
+            // (no ripples at the moment: their square is put out of the way, so no pixel looks them up)
+            const rip = r.enabled && !r.still;
+            e.setFloat4("rippleRect", rip ? r.origin.x : 1e6, r.origin.y, r.worldSize, rip ? 1 : 0);
             e.setFloat2("rippleTexel", 1 / r.size, 1 / r.size);
             e.setTexture("ripples", r.texture);
+            e.setFloat2("cell", this.cell[0], this.cell[1]);
             e.setArray4("holeA", this.holes.slice(0, 16));
             e.setArray4("holeB", this.holes.slice(16, 32));
             e.setArray4("boxA", this.boxes.slice(0, 32));
@@ -442,7 +532,6 @@ export class Ocean {
 
     /** the sea's look, shared by every water surface drawn with its shader (the light, the sky, the reflection) */
     private bindCommon(e: Effect) {
-        const scene = this.scene;
         e.setFloat("time", this.time);
         e.setFloat("daylight", this.daylight);
         e.setFloat("bio", this.bio);
@@ -453,11 +542,11 @@ export class Ocean {
         if (hz) { e.setColor3("hzAway", hz.away); e.setColor3("hzSun", hz.toSun); }
         e.setFloat3("hzSunXZ", hz?.sunX ?? 0, hz?.sunZ ?? 0, hz ? 1 : 0);
         const rf = this.reflection;
-        const on = !!rf && this.reflectOn;
+        const on = !!rf && this.reflectOn && rf.drawn;
         e.setFloat("useRefl", on ? 1 : 0);
-        e.setTexture("reflTex", rf ?? this.ripples.texture);
-        const eng = scene.getEngine();
-        e.setFloat2("screenSize", eng.getRenderWidth(), eng.getRenderHeight());
+        e.setTexture("reflTex", rf?.texture ?? this.ripples.texture);
+        e.setMatrix("reflVP", rf?.viewProjection ?? Matrix.IdentityReadOnly);
+        e.setTexture("detail", this.detail);
     }
 
     /**
@@ -469,9 +558,9 @@ export class Ocean {
         const sea = this.mesh.material as unknown as { _vectors3?: Record<string, Vector3>; _colors3?: Record<string, Color3>; _textures?: Record<string, BaseTexture> };
         const mat = new ShaderMaterial(name, this.scene, { vertex: name, fragment: "ocean" }, {
             attributes: ["position"],
-            uniforms: ["world", "viewProjection", "time", "cameraPos", "sunDir", "sunColor", "shallowColor", "deepColor", "daylight", "bio", "useRefl", "screenSize", "hzAway", "hzSun", "hzSunXZ", "flash", "rough", "rippleRect", "rippleTexel", "lakeRect", ...uniforms],
-            samplers: ["ripples", "envMap", "reflTex", "lakeMask", ...samplers],
-            defines: ["#define LAKE", ...(this.opts.quality === "mobile" ? ["#define LITE"] : [])],
+            uniforms: ["world", "viewProjection", "time", "cameraPos", "sunDir", "sunColor", "shallowColor", "deepColor", "daylight", "bio", "useRefl", "hzAway", "hzSun", "hzSunXZ", "flash", "rough", "rippleRect", "rippleTexel", "lakeRect", "reflVP", ...uniforms],
+            samplers: ["ripples", "envMap", "reflTex", "detail", "lakeMask", ...samplers],
+            defines: ["#define LAKE"],
             needAlphaBlending: true,
         });
         mat.backFaceCulling = false;
@@ -479,6 +568,7 @@ export class Ocean {
         mat.onBindObservable.add(() => {
             const e = mat.getEffect(); if (!e) return;
             this.bindCommon(e);
+            this.lakeSeen = this.scene.getFrameId();
             // (the sun as the sea has it this moment: the sky sets it on the sea's material)
             const sd = sea._vectors3?.sunDir, sc = sea._colors3?.sunColor;
             if (sd) e.setVector3("sunDir", sd);
@@ -495,7 +585,7 @@ export class Ocean {
     }
 
     /** the reflection mirrors about this height (the sea's level; the oasis pond's in the desert) */
-    setMirrorLevel(y: number) { if (this.reflection) this.reflection.mirrorPlane = new Plane(0, -1, 0, y - 0.05); }
+    setMirrorLevel(y: number) { if (this.reflection) this.reflection.level = y; }
 
     /** Height of the water surface at (x, z) (Gerstner swell; ripples are cosmetic). */
     private rough = 0;
@@ -564,12 +654,13 @@ export class Ocean {
     // ---------------------------------------------------------------------------
 
     private createSeabedTexture(): RawTexture {
-        const size = 256;
+        const size = SEABED_N, bed = this.bed = new Float32Array(size * size);
         const { minX, minZ, size: world } = this.opts.seabed;
         const data = new Uint16Array(size * size * 4);
         for (let j = 0; j < size; j++) {
             for (let i = 0; i < size; i++) {
                 const h = this.opts.seabedAt(minX + ((i + 0.5) / size) * world, minZ + ((j + 0.5) / size) * world);
+                bed[j * size + i] = h;
                 data[(j * size + i) * 4] = ToHalfFloat(h);
                 data[(j * size + i) * 4 + 3] = ToHalfFloat(1);
             }
@@ -664,9 +755,8 @@ export class Ocean {
         const cam = this.scene.activeCamera;
         if (!cam) return;
         const cp = cam.globalPosition;
-        // The grid follows the camera in whole grid steps so it doesn't swim.
-        this.mesh.position.x = Math.round(cp.x / this.gridStep) * this.gridStep;
-        this.mesh.position.z = Math.round(cp.z / this.gridStep) * this.gridStep;
+        this.mesh.position.x = cp.x;
+        this.mesh.position.z = cp.z;
 
         // Player wading and splashing.
         const player = this.player;
