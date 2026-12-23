@@ -1,7 +1,7 @@
-import { Color3, Constants, PBRMaterial, type Scene, StandardMaterial, Texture } from "@babylonjs/core";
+import { Color3, Constants, type Effect, PBRMaterial, RawTexture, type Scene, StandardMaterial, Texture } from "@babylonjs/core";
 import { PBRCustomMaterial } from "@babylonjs/materials";
-import { Assets } from "../../config";
-import { resolveAsset } from "../../environment";
+import groundDetailJpg from "../assets/ground/ground_detail.jpg?url";
+import groundReliefJpg from "../assets/ground/ground_relief.jpg?url";
 import { FoliagePlugin } from "./foliage";
 
 /** GLSL value noise in [-1, 1] (stands in for three's mx_noise_float in Castaway's node materials). */
@@ -45,122 +45,130 @@ export function foliageMaterial(scene: Scene, name: string, amp: number, push = 
     });
 }
 
-let rockTex: { color: Texture; normal: Texture } | null = null;
-async function rockTextures(scene: Scene) {
-    if (rockTex) return rockTex;
-    const [c, n] = await Promise.all([resolveAsset(Assets.rockColor.local, Assets.rockColor.remote), resolveAsset(Assets.rockNormal.local, Assets.rockNormal.remote)]);
-    const color = new Texture(c, scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
-    const normal = new Texture(n, scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
-    normal.gammaSpace = false;
-    rockTex = { color, normal };
-    return rockTex;
+/** the ground's and the rocks' two packed textures (scripts/build-ground.py), shared by the terrain and every stone.
+ *  `lean`: a small GPU (the low preset, phones, headsets): no relief on either, fewer texture reads */
+export const groundDetail = { lean: false };
+let ground: { detail: Texture; relief: Texture } | null = null;
+let groundWait: RawTexture | null = null;
+export async function loadGroundTextures(scene: Scene): Promise<void> {
+    if (ground) return;
+    const tex = (url: string) => {
+        const t = new Texture(url, scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
+        // (three measurements side by side, not a colour)
+        t.gammaSpace = false;
+        t.anisotropicFilteringLevel = groundDetail.lean ? 4 : 8;
+        return t;
+    };
+    ground = { detail: tex(groundDetailJpg), relief: tex(groundReliefJpg) };
+}
+/** sets `detailTex` and `reliefTex` for a material (called from its onBind): plain grey, which changes nothing, until they arrive */
+export function bindGroundTextures(scene: Scene, e: Effect, relief: boolean): void {
+    if (!ground) void loadGroundTextures(scene);
+    groundWait ??= RawTexture.CreateRGBATexture(new Uint8Array([128, 128, 128, 255]), 1, 1, scene, false, false, Texture.NEAREST_SAMPLINGMODE);
+    e.setTexture("detailTex", ground!.detail.isReady() ? ground!.detail : groundWait);
+    if (relief) e.setTexture("reliefTex", ground!.relief.isReady() ? ground!.relief : groundWait);
 }
 
 /**
- * The island's rocks, two quite different stones. Boulders (stone): pale grey granite, flecked dark and white with a few
- * glinting quartz grains, weathered darker in patches, moss on the tops and a dark wet band at the waterline, over a real
- * photographed rock texture (for its detail only) sampled tri-planar in world space.
- * `ore`: a near-black iron-rich rock threaded with veins of polished metal (brassy, silvery, with a tarnished rainbow sheen)
- * that mirror the sky, and tiny crystals in them that glint as you move.
+ * The island's rocks, two quite different stones. Boulders (stone): weathered warm grey stone in broken slabs with dark
+ * cracks, speckled with grains, moss and lichen on the tops and a dark wet band at the waterline, from the ground's packed
+ * textures laid on from three sides in world space.
+ * `ore`: a charcoal iron-rich rock with rusty stains, threaded with veins of polished metal (brassy, silvery, with a hint of
+ * a tarnished rainbow sheen) that mirror the sky, and tiny crystals in them that glint as you move.
  */
 export function rockMaterial(scene: Scene, ore = false, local = false): PBRCustomMaterial {
     return once(`rock:${ore}:${local}`, () => {
         const m = new PBRCustomMaterial(ore ? "oreRock" : local ? "rockLocal" : "rock", scene);
+        const lean = groundDetail.lean;
         // (`local`: worked out on the mesh's own coordinates, for something that moves (a furnace on a raft): the stone goes
         //  with it instead of sliding over it)
         if (local) { m.Vertex_Definitions("varying vec3 vLocP; varying vec3 vLocN;"); m.Vertex_MainEnd("vLocP = positionUpdated; vLocN = normalUpdated;"); }
         m.metallic = 0;
         m.roughness = ore ? 0.6 : 0.82;
-        m.AddUniform("rockTex", "sampler2D", null as never);
-        m.AddUniform("rockReady", "float", 0);
+        m.AddUniform("detailTex", "sampler2D", null as never);
+        m.AddUniform("reliefTex", "sampler2D", null as never);
         m.AddUniform("rockWet", "float", 0);
-        m.Fragment_Definitions((local ? "varying vec3 vLocP; varying vec3 vLocN;\n" : "") + NOISE_GLSL + `
-float rockVein(vec3 wp) {
+        // (worked out once, with the colour, and used again further down)
+        m.Fragment_Definitions((local ? "varying vec3 vLocP; varying vec3 vLocN;\n" : "") + "float rockRough = 0.82; float rockMetal = 0.0; vec3 rockN = vec3(0.0);\n" + (ore ? NOISE_GLSL + `
+float rockVein(vec3 wp, float wob) {
     // seams running through the rock, and nuggets where they swell
-    float v = abs(cNoise(wp * 1.7 + 7.0) + cNoise(wp * 5.0) * 0.18);
-    float seam = 1.0 - smoothstep(0.05, 0.16, v);
-    float nug = smoothstep(0.66, 0.8, cNoise(wp * 2.2 + 13.0) * 0.5 + 0.5);
+    float v = abs(cNoise(wp * 1.7 + 7.0) + wob * 0.22);
+    float seam = 1.0 - smoothstep(0.05, 0.13, v);
+    float nug = smoothstep(0.68, 0.8, cNoise(wp * 2.2 + 13.0) * 0.5 + 0.5 + wob * 0.05);
     return max(seam, nug);
 }
-`);
+` : ""));
         m.Fragment_Custom_Albedo(`
             vec3 wp = ${local ? "(vLocP + vec3(0.0, 2.0, 0.0))" : "vPositionW"};
             vec3 nW = normalize(${local ? "vLocN" : "vNormalW"});
-            float n1 = cNoise(wp * 0.7), n2 = cNoise(wp * 4.0), n3 = cNoise(wp * 14.0), n4 = cNoise(wp * 1.9 + 5.0);
-            // the photographed rock, for its grain and pits only (its colour is the stone's own)
-            float det = 1.0;
-            if (rockReady > 0.5) {
-                vec3 bw = pow(abs(nW), vec3(4.0)); bw /= (bw.x + bw.y + bw.z);
-                vec3 t = toLinearSpace(texture2D(rockTex, wp.zy * 0.35).rgb) * bw.x + toLinearSpace(texture2D(rockTex, wp.xz * 0.35).rgb) * bw.y + toLinearSpace(texture2D(rockTex, wp.xy * 0.35).rgb) * bw.z;
-                det = 0.55 + 1.6 * dot(t, vec3(0.3, 0.5, 0.2));
-            }
+            vec3 bw = max(abs(nW) - 0.3, 0.0); bw /= (bw.x + bw.y + bw.z);
+            vec2 px = wp.zy * 0.43 + 0.37, py = wp.xz * 0.43, pz = wp.xy * 0.43 + 0.71;
+            // r and g: fine grains, b: the stone's slabs (light) and cracks (dark)
+            vec3 t = texture2D(detailTex, px).rgb * bw.x + texture2D(detailTex, py).rgb * bw.y + texture2D(detailTex, pz).rgb * bw.z;
+            // big soft patches: one slanting look at the cloudy channel
+            float cloud = (texture2D(reliefTex, wp.xz * 0.17 + wp.y * vec2(0.11, -0.13)).b - 0.5) * 2.4;
+            float grain = t.r - 0.5, slab = t.b;
             ${ore ? `
-            // dark host rock, blue-black with rusty stains
-            vec3 col = mix(vec3(0.055, 0.058, 0.066), vec3(0.11, 0.1, 0.1), n1 * 0.5 + 0.5) * det;
-            col = mix(col, vec3(0.26, 0.11, 0.04), smoothstep(0.35, 0.8, n4) * 0.5);
+            // charcoal host rock with rusty stains
+            vec3 col = mix(vec3(0.07, 0.066, 0.062), vec3(0.125, 0.112, 0.1), slab) * (0.35 + 1.3 * slab) * (1.0 + grain * 0.7);
+            col = mix(col, vec3(0.24, 0.1, 0.035) * (0.5 + slab), smoothstep(0.05, 0.6, cloud + slab - 0.5) * 0.6);
             // the veins: brass to silver, with a thin-film rainbow where the metal has tarnished
-            float vein = rockVein(wp);
-            float hue = n2 * 0.5 + 0.5;
-            vec3 metal = mix(vec3(0.95, 0.74, 0.38), vec3(0.86, 0.87, 0.9), smoothstep(0.3, 0.8, n1 * 0.5 + 0.5));
-            vec3 film = 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + hue * 1.7 + dot(nW, vec3(0.3, 0.6, 0.2))));
-            metal = mix(metal, metal * film * 1.3, smoothstep(0.55, 0.9, cNoise(wp * 6.0 + 3.0) * 0.5 + 0.5) * 0.6);
-            col = mix(col, metal, vein);` : `
-            // granite: pale grey, flecked
-            vec3 col = mix(vec3(0.34, 0.335, 0.325), vec3(0.22, 0.215, 0.21), n1 * 0.5 + 0.5) * det;
-            float fleck = cNoise(wp * 38.0), fleck2 = cNoise(wp * 31.0 + 11.0);
-            col = mix(col, vec3(0.06, 0.06, 0.065), smoothstep(0.45, 0.65, fleck) * 0.85);
-            col = mix(col, vec3(0.7, 0.68, 0.66), smoothstep(0.5, 0.7, fleck2) * 0.5);
-            col = mix(col, vec3(0.62, 0.48, 0.44), smoothstep(0.55, 0.75, cNoise(wp * 23.0 + 4.0)) * 0.35);
-            // weathering: darker, browner patches and streaks running down from the top
-            col *= 0.8 + 0.25 * smoothstep(-0.5, 0.6, n4);
-            col = mix(col, col * vec3(0.78, 0.72, 0.62), smoothstep(0.2, 0.8, cNoise(vec3(wp.x * 3.0, wp.y * 0.4, wp.z * 3.0))) * 0.45);
-            float crack = smoothstep(0.9, 0.975, 1.0 - abs(n4));
-            col = mix(col, vec3(0.03, 0.03, 0.03), crack * 0.7);
-            float lichen = smoothstep(0.55, 0.8, n3 + n2 * 0.5) * smoothstep(0.2, 0.8, nW.y);
-            col = mix(col, vec3(0.62, 0.64, 0.42) * (0.8 + n2 * 0.3), lichen * 0.4);`}
-            float moss = smoothstep(0.7, 0.96, nW.y) * smoothstep(-0.2, 0.5, n1 + wp.y * 0.05);
-            col = mix(col, vec3(0.11, 0.2, 0.024) * (0.8 + n2 * 0.3), moss * ${ore ? "0.4" : "0.75"});
+            float vein = rockVein(wp, (slab - 0.5) * 2.0 + cloud * 0.4);
+            vec3 metal = mix(vec3(0.95, 0.72, 0.36), vec3(0.84, 0.84, 0.86), smoothstep(-0.3, 0.5, cloud));
+            vec3 film = 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + cloud * 0.8 + dot(nW, vec3(0.3, 0.6, 0.2))));
+            metal = mix(metal, metal * film * 1.3, smoothstep(0.1, 0.6, -cloud) * 0.35) * (0.75 + 0.5 * slab);
+            col = mix(col, metal, vein);
+            rockMetal = vein * 0.85;
+            rockRough = mix(0.8, 0.24 + 0.2 * (t.g - 0.4), vein);
+            ` : `
+            // weathered grey stone, warmer and cooler in patches
+            vec3 col = mix(vec3(0.27, 0.245, 0.208), vec3(0.4, 0.368, 0.315), clamp(0.5 + cloud * 0.6, 0.0, 1.0));
+            col *= (0.12 + 1.55 * slab) * (1.0 + grain * 0.75);
+            // browner towards the foot, where earth and damp stain it, and rain streaks down the sides
+            col = mix(col, col * vec3(0.8, 0.68, 0.54), smoothstep(0.35, -0.5, nW.y + cloud * 0.5) * 0.65);
+            // pale lichen in blotches on the sunny side
+            float lichen = smoothstep(0.1, 0.45, cloud * 0.7 + (t.g - 0.5) + (slab - 0.5) * 0.8 - 0.12) * smoothstep(0.0, 0.7, nW.y);
+            col = mix(col, vec3(0.4, 0.4, 0.27) * (0.5 + slab), lichen * 0.45);
+            rockRough = 0.9 - 0.16 * slab;`}
+            float moss = smoothstep(0.62, 0.95, nW.y + (0.5 - slab) * 0.55) * smoothstep(-0.35, 0.3, cloud + (t.g - 0.5) * 0.7);
+            col = mix(col, vec3(0.085, 0.125, 0.02) * (0.25 + 1.5 * t.g), moss * ${ore ? "0.4" : "0.8"});
+            rockRough = mix(rockRough, 0.95, moss * ${ore ? "0.4" : "0.8"});
             // dark and wet where the sea reaches, and all over after rain
-            col *= 0.55 + smoothstep(0.0, 1.0, wp.y) * 0.45;
+            float shore = ${local ? "0.0" : "1.0 - smoothstep(0.0, 1.0, wp.y)"};
+            col *= 1.0 - 0.45 * shore;
             col *= 1.0 - 0.38 * rockWet;
+            rockRough = mix(rockRough, 0.32, shore);
+            // (rain: a film of water over the whole stone, glossier still in its hollows)
+            rockRough = mix(rockRough, min(rockRough, mix(0.16, 0.3, slab)), rockWet);
+            ${lean ? "" : `
+            // the relief of the slabs and cracks, from the same three sides
+            vec2 rx = texture2D(reliefTex, px).rg - 0.5, ry = texture2D(reliefTex, py).rg - 0.5, rz = texture2D(reliefTex, pz).rg - 0.5;
+            rockN = -(vec3(0.0, rx.y, rx.x) * bw.x + vec3(ry.x, 0.0, ry.y) * bw.y + vec3(rz.x, rz.y, 0.0) * bw.z) * (1.0 - 0.6 * moss) * ${ore ? "1.3" : "1.7"};`}
             surfaceAlbedo = col;
         `);
-        m.Fragment_Custom_MetallicRoughness(ore ? `
-            float veinM = rockVein(vPositionW);
-            metallicRoughness.r = veinM * 0.85;
-            metallicRoughness.g = mix(0.78, 0.2 + 0.12 * (cNoise(vPositionW * 9.0) * 0.5 + 0.5), veinM);
-            metallicRoughness.g = mix(metallicRoughness.g, min(metallicRoughness.g, 0.3), rockWet);
-        ` : `
-            // quartz grains glint, the wet foot of the rock shines; the rest is matt
-            float q = smoothstep(0.55, 0.72, cNoise(${local ? "vLocP" : "vPositionW"} * 31.0 + 11.0));
-            float wetR = ${local ? "0.0" : "1.0 - smoothstep(0.0, 1.0, vPositionW.y)"};
-            metallicRoughness.g = mix(mix(0.82, 0.32, q), 0.3, wetR);
-            // (rain: a film of water over the whole stone, glossier still in its hollows)
-            metallicRoughness.g = mix(metallicRoughness.g, mix(0.16, 0.3, smoothstep(-0.4, 0.6, cNoise(${local ? "vLocP" : "vPositionW"} * 2.3))), rockWet);
+        // (`local`: its relief is worked out in the mesh's own axes and it may be turned: left out there)
+        if (!lean && !local) m.Fragment_Before_Lights("normalW = normalize(normalW + rockN);");
+        m.Fragment_Custom_MetallicRoughness(`
+            metallicRoughness.r = rockMetal;
+            metallicRoughness.g = rockRough;
         `);
         if (ore) {
             // tiny crystals in the veins: a pin-prick of light that comes and goes as you move
             m.Fragment_Before_FragColor(`
-                {
+                if (rockMetal > 0.05) {
                     vec3 cp = floor(vPositionW * 22.0);
                     float h = fract(sin(dot(cp, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
                     vec3 vd = normalize(vEyePosition.xyz - vPositionW);
                     float tw = pow(max(0.0, sin(dot(vd, vec3(17.0, 23.0, 19.0)) + h * 40.0)), 24.0);
-                    finalColor.rgb += vec3(1.0, 0.92, 0.75) * tw * step(0.93, h) * rockVein(vPositionW) * 1.4;
+                    finalColor.rgb += vec3(1.0, 0.92, 0.75) * tw * step(0.93, h) * rockMetal * 1.6;
                 }
             `);
         }
         m.onBindObservable.add(() => {
             const e = m.getEffect();
             if (!e) return;
-            e.setFloat("rockReady", rockTex?.color.isReady() ? 1 : 0);
+            bindGroundTextures(scene, e, true);
             e.setFloat("rockWet", local ? 0 : surfaceWet.v);
-            if (rockTex) e.setTexture("rockTex", rockTex.color);
-        });
-        void rockTextures(scene).then((t) => {
-            m.bumpTexture = t.normal;
-            t.normal.uScale = t.normal.vScale = 1;
-            m.bumpTexture.level = ore ? 0.45 : 0.75;
         });
         return m;
     });

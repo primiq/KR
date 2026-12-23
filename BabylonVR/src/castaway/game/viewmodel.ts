@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { tok } from "../render/bake";
 import { ThreeMirror } from "../render/mirror";
 import { ViewModel as Hands, type ViewState, VM_LIGHT, tickViewMaterials, setViewSkin as setHandSkin } from "./hands";
+import { barkGeo, flakedGeo, huskGeo, pickGeo, ringsGeo, softGeo, stickGeo, stoneGeo } from "./heldGeo";
 import { ITEMS, type ItemId } from "./items";
 
 const T = {
@@ -25,19 +26,19 @@ export function heldModel(id: ItemId): THREE.Group {
     const def = ITEMS[id];
     const head = id.startsWith("diamond") ? T.diamond : id.startsWith("metal") ? T.steel : T.stone;
     const model = def.tool?.model;
-    if (model === "rock") g.add(m(new THREE.IcosahedronGeometry(0.075, 1).scale(1, 0.8, 1), T.stone, 0, 0.04, 0));
+    if (model === "rock") g.add(m(stoneGeo(0.07, 1, 0.82), T.stone, 0, 0.04, 0));
     else if (model === "hatchet") {
-        g.add(m(new THREE.CylinderGeometry(0.016, 0.02, 0.5, 7), T.handle, 0, 0.18, 0));
-        g.add(m(new THREE.BoxGeometry(0.03, 0.09, 0.15).translate(0, 0, 0.06), head, 0, 0.38, 0));
+        g.add(m(stickGeo(0.02, 0.016, 0.5, -0.07, 2), T.handle));
+        // (the blade reaches out along +z)
+        const pts: [number, number][] = [[-0.024, -0.03], [0.02, -0.036], [0.075, -0.06], [0.118, -0.07], [0.134, -0.02], [0.134, 0.03], [0.118, 0.075], [0.075, 0.06], [0.02, 0.038], [-0.024, 0.032]];
+        g.add(m((head === T.stone ? flakedGeo(pts, 0.042, 3) : flakedGeo(pts, 0.026, 3)).rotateY(-Math.PI / 2), head, 0, 0.38, 0));
         g.add(m(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 7), T.rope, 0, 0.36, 0));
     } else if (model === "pickaxe") {
-        g.add(m(new THREE.CylinderGeometry(0.016, 0.02, 0.56, 7), T.handle, 0, 0.2, 0));
-        const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.03, 0.42, 6).rotateX(Math.PI / 2), head);
-        pick.position.set(0, 0.44, 0);
-        g.add(pick);
+        g.add(m(stickGeo(0.02, 0.016, 0.56, -0.08, 4), T.handle));
+        g.add(m(pickGeo(0.2, 0.07, head === T.stone ? 0.018 : 0.013, 0.026, head === T.stone).rotateY(Math.PI / 2), head, 0, 0.45, 0));
     } else if (model === "spear") {
-        g.add(m(new THREE.CylinderGeometry(0.014, 0.016, 1.5, 6), T.handle, 0, 0.3, 0));
-        g.add(m(new THREE.ConeGeometry(0.03, 0.14, 5), T.stone, 0, 1.12, 0));
+        g.add(m(stickGeo(0.016, 0.014, 1.5, -0.45, 6), T.handle));
+        g.add(m(flakedGeo([[0, -0.03], [0.026, 0.02], [0.019, 0.075], [0, 0.15], [-0.019, 0.075], [-0.026, 0.02]], 0.026, 9), T.stone, 0, 1.06, 0));
     } else if (model === "rod") {
         g.add(m(new THREE.CylinderGeometry(0.008, 0.016, 1.4, 6), T.handle, 0, 0.6, 0));
     } else if (id === "torch") {
@@ -80,28 +81,28 @@ export function heldModel(id: ItemId): THREE.Group {
         g.add(m(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 10).rotateZ(Math.PI / 2), T.paper, 0, 0.02, 0));
     } else if (id === "wood") {
         // a short log: bark round it, pale cut ends
-        g.add(m(new THREE.CylinderGeometry(0.045, 0.05, 0.32, 9), T.bark, 0, 0.06, 0));
-        for (const y of [-0.1, 0.22]) g.add(m(new THREE.CylinderGeometry(0.043, 0.043, 0.006, 9), T.woodEnd, 0, y + (y < 0 ? -0.001 : 0.001), 0));
+        g.add(m(barkGeo(0.046, 0.32, 3), T.bark, 0, 0.06, 0));
+        g.add(m(ringsGeo(0.043, 0.22, true), T.woodEnd), m(ringsGeo(0.046, -0.1, false, 4), T.woodEnd));
     } else if (id === "fiber") {
         for (let k = 0; k < 7; k++) { const a = (k / 7) * Math.PI * 2; g.add(m(new THREE.CylinderGeometry(0.006, 0.004, 0.3, 4), T.straw, Math.cos(a) * 0.016, 0.06, Math.sin(a) * 0.016)); }
         g.add(m(new THREE.CylinderGeometry(0.026, 0.026, 0.03, 8), T.rope, 0, 0.02, 0));
     } else if (id === "metal") {
         g.add(m(new THREE.BoxGeometry(0.06, 0.13, 0.035), T.steel, 0, 0.05, 0));
     } else if (id === "metal_ore") {
-        g.add(m(new THREE.IcosahedronGeometry(0.065, 1).scale(1, 0.8, 1), T.stone, 0, 0.04, 0));
+        g.add(m(stoneGeo(0.064, 13, 0.8, 12, 0.5), T.stone, 0, 0.04, 0));
         for (const [x, y, z] of [[0.04, 0.06, 0.03], [-0.05, 0.03, 0.02], [0.01, 0.08, -0.05]]) g.add(m(new THREE.IcosahedronGeometry(0.018, 0), T.orange, x, y, z));
     } else if (id === "coal") {
         g.add(m(new THREE.IcosahedronGeometry(0.055, 0).scale(1, 0.85, 1.1), T.soot, 0, 0.04, 0));
     } else if (id === "stone") {
-        g.add(m(new THREE.IcosahedronGeometry(0.065, 1).scale(1, 0.75, 1.1), T.stone, 0, 0.04, 0));
+        g.add(m(stoneGeo(0.064, 7, 0.75, 9), T.stone, 0, 0.04, 0));
     } else if (id === "diamond") {
         g.add(m(new THREE.OctahedronGeometry(0.045, 0).scale(1, 1.4, 1), T.diamond, 0, 0.06, 0));
     } else if (id === "berries") {
         for (const [x, y, z] of [[0, 0.04, 0], [0.025, 0.06, 0.01], [-0.024, 0.055, 0.012], [0.008, 0.07, -0.022], [-0.01, 0.085, 0.005]]) g.add(m(new THREE.SphereGeometry(0.02, 8, 6), T.red, x, y, z));
     } else if (id === "coconut" || id === "roasted_coconut") {
-        g.add(m(new THREE.SphereGeometry(0.07, 10, 8).scale(1, 1.1, 1), T.item, 0, 0.06, 0));
+        g.add(m(huskGeo(0.068, 0.075, 5), T.item, 0, 0.06, 0));
     } else if (id === "raw_meat" || id === "cooked_meat" || id === "frozen_meat") {
-        g.add(m(new THREE.SphereGeometry(0.06, 10, 8).scale(1.3, 0.55, 1), T.item, 0, 0.04, 0));
+        g.add(m(softGeo(0.078, 0.034, 0.06, 4, 0.35, 0.1), T.item, 0, 0.04, 0));
         g.add(m(new THREE.CylinderGeometry(0.01, 0.01, 0.1, 6).rotateZ(Math.PI / 2), T.white, 0.07, 0.04, 0));
     } else if (id === "raw_fish" || id === "cooked_fish") {
         g.add(m(new THREE.SphereGeometry(0.04, 10, 8).scale(0.55, 2.2, 1), T.item, 0, 0.08, 0));
