@@ -464,7 +464,8 @@ export function makeBora(R: PlayerRig, look: Look): BoraBody | null {
     if (n === 'Body') m.material = mat('skin' + look.skin, () => std('#ffffff', 0.75, { map: skinFor(look.skin) }));
     else if (n === 'Hair') { m.material = mat('hair' + look.hair, () => std(look.hair, 0.95)); if (look.hairStyle === 5) m.visible = false; hide.add(m); }
     else if (n === 'Beard') { m.material = mat('hair' + look.hair, () => std(look.hair, 0.95)); m.visible = look.beardStyle !== 2; if (look.beardStyle === 1 && T!.beardShort) m.geometry = T!.beardShort; hide.add(m); }
-    else if (n === 'Pant') { m.material = mat('pants' + look.pants, () => std(look.pants, 0.9)); m.visible = look.pantsStyle === 1; }
+    // (kept under long trousers as their seat: his body has no skin there, so without them there was a gap at the hips)
+    else if (n === 'Pant') m.material = look.pantsStyle === 1 ? mat('pants' + look.pants, () => std(look.pants, 0.9)) : mat('cloth' + look.pants, () => std(look.pants, 0.95, { side: THREE.DoubleSide }));
     else if (/eyebrow/.test(n)) { m.material = mat('brow' + look.hair, () => std(look.hair, 0.9, { map: T!.brow, alphaTest: 0.4, side: THREE.DoubleSide })); hide.add(m); }
     else if (/eyelash/.test(n)) { m.material = mat('lash', () => std('#2a1e18', 0.9, { map: T!.lash, alphaTest: 0.4, side: THREE.DoubleSide })); hide.add(m); }
     else if (/eyes/.test(n)) { const iris = (m.material as THREE.Material).name === 'purple'; m.material = iris ? mat('iris' + look.eye, () => std(look.eye, 0.4)) : mat('eyeWhite', () => std('#f2efe8', 0.35)); hide.add(m); }
