@@ -70,7 +70,6 @@ export class Footprints {
     this.frame++;
     for (const w of walkers) {
       const t = this.track.get(w.key);
-      const ground = heightAt(w.x, w.z);
       if (!t) { this.track.set(w.key, { x: w.x, z: w.z, side: 1, seen: this.frame }); continue; }
       t.seen = this.frame;
       const dx = w.x - t.x, dz = w.z - t.z, d = Math.hypot(dx, dz);
@@ -78,6 +77,7 @@ export class Footprints {
       const P = PRINT[w.kind], stride = P[2] * (w.fast ? 1.3 : 1);
       if (d < stride) continue;
       t.x = w.x; t.z = w.z;
+      const ground = heightAt(w.x, w.z);   // (only when a step is due: this ran for every animal in every frame)
       if (w.y > ground + 0.35 || ground > SAND_TOP) continue;  // in the air, or off the sand
       const yaw = Math.atan2(-dx, -dz), rx = Math.cos(yaw), rz = -Math.sin(yaw);   // right of the direction of travel
       if (w.kind === 'flipper') { for (const s of [-1, 1]) this.stamp(w.x + rx * P[3] * s, w.z + rz * P[3] * s, yaw + s * 0.5, P[0], P[1]); }

@@ -321,6 +321,8 @@ export interface Animal {
   lungeX: number; lungeZ: number;
   /** jaguar: which way it circles (+1/-1), a creep/freeze timer, how many times it has lunged, enraged by wounds */
   circ: number; beat: number; lunges: number;
+  /** the ground it stood on when last looked up: where, and the height and lean found there */
+  lie?: { x: number; z: number; yaw: number; t: number; y: number; tp: number; tr: number };
   /** multiplayer client: last state the host told us about */
   net?: { x: number; z: number; yaw: number; st: number; hp: number; seen: number };
 }
@@ -499,14 +501,19 @@ export class Fauna {
   /** Ground-following, slope lean, walk cycle: shared by the simulated and the puppet animals. */
   private animate(a: Animal, sdt: number, crouch: number) {
     const root = a.rig.root;
-    // follow the ground, lean with the slope
-    const gy = heightAt(a.x, a.z);
-    a.y += (gy - a.y) * Math.min(1, sdt * 14);
-    const L = a.kind === 'crab' ? 0.18 : 0.55, W = a.kind === 'crab' ? 0.15 : 0.3;
-    const sx = Math.sin(a.yaw), cz = Math.cos(a.yaw);
-    const hf = heightAt(a.x + sx * L, a.z + cz * L), hb = heightAt(a.x - sx * L, a.z - cz * L);
-    const hr = heightAt(a.x + cz * W, a.z - sx * W), hl = heightAt(a.x - cz * W, a.z + sx * W);
-    const tp = -Math.atan2(hf - hb, 2 * L) * (a.kind === 'crab' ? 0.7 : 1), tr = Math.atan2(hr - hl, 2 * W) * 0.8;
+    // follow the ground, lean with the slope (the ground is only asked about again once the animal has moved or turned, and
+    // now and then in case a cellar was dug under it)
+    const g = a.lie ??= { x: NaN, z: 0, yaw: 0, t: 0, y: 0, tp: 0, tr: 0 };
+    if (g.x !== a.x || g.z !== a.z || g.yaw !== a.yaw || --g.t < 0) {
+      g.x = a.x; g.z = a.z; g.yaw = a.yaw; g.t = 30; g.y = heightAt(a.x, a.z);
+      const L = a.kind === 'crab' ? 0.18 : 0.55, W = a.kind === 'crab' ? 0.15 : 0.3;
+      const sx = Math.sin(a.yaw), cz = Math.cos(a.yaw);
+      const hf = heightAt(a.x + sx * L, a.z + cz * L), hb = heightAt(a.x - sx * L, a.z - cz * L);
+      const hr = heightAt(a.x + cz * W, a.z - sx * W), hl = heightAt(a.x - cz * W, a.z + sx * W);
+      g.tp = -Math.atan2(hf - hb, 2 * L) * (a.kind === 'crab' ? 0.7 : 1); g.tr = Math.atan2(hr - hl, 2 * W) * 0.8;
+    }
+    a.y += (g.y - a.y) * Math.min(1, sdt * 14);
+    const tp = g.tp, tr = g.tr;
     const k = Math.min(1, sdt * 8);
     a.pitch += (tp + crouch * 0.1 - a.pitch) * k; a.roll += (tr - a.roll) * k;
     if (a.kind === 'crab') { a.pitch = 0; a.roll *= 0.5; }

@@ -1,5 +1,6 @@
 // (first: patches Babylon's lighting snippet before anything compiles a shader)
 import "./render/shadowFade";
+import { onlyShownMeshes } from "./render/frameCost";
 import { MenuBackdrop } from "./render/menuBackdrop";
 import { diagEngine, diagStage, SAFE } from "./ui/diag";
 import { setTelemetry, startTelemetry, telemetryOn, track } from "./net/telemetry";
@@ -324,6 +325,7 @@ async function main() {
     scene.clearColor = new Color4(0.55, 0.75, 0.95, 1);
     scene.skipPointerMovePicking = true;
     scene.autoClear = false;
+    onlyShownMeshes(scene);
     driveWind(scene);
 
     // ---- the menu comes first: nothing of the island is built until you start a game (single player or a room)

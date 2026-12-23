@@ -212,6 +212,7 @@ class Avatar {
     this.R.body.add(makeNamePlate(name));
     const tag = nameTag(name); tag.position.set(0, TAG_Y, 0);
     this.tag = tag; this.bar.sprite.position.set(0, TAG_Y - 0.14, 0);
+    this.R.rig.userData.rig = true; // (one draw for the whole jointed body, render/mirror.ts)
     this.group.add(this.R.rig, tag, this.bar.sprite);
     this.group.frustumCulled = false;
   }
