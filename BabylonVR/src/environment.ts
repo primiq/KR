@@ -61,6 +61,8 @@ export type ProgressFn = (fraction: number, label: string) => void;
 
 /** Prefer the locally fetched copy of an asset, falling back to the remote URL. */
 export async function resolveAsset(local: string, remote: string): Promise<string> {
+    // (the published build always has them: asking first cost a round trip per picture, for some of them twice)
+    if (import.meta.env.PROD) return local;
     try {
         const res = await fetch(local, { method: "HEAD" });
         const type = res.headers.get("content-type") ?? "";
@@ -132,17 +134,4 @@ export function addShadowCasterFn(shadows: CascadedShadowGenerator) {
         shadows.addShadowCaster(mesh);
         mesh.receiveShadows = true;
     };
-}
-
-export async function loadLocation(id: LocationId, scene: Scene, quality: Quality, onProgress: ProgressFn): Promise<Environment> {
-    if (id === "island") {
-        const { createIsland } = await import("./locations/island");
-        return createIsland(scene, quality, onProgress);
-    }
-    if (id === "forest") {
-        const { createForest } = await import("./locations/forest");
-        return createForest(scene, quality, onProgress);
-    }
-    const { createAtrium } = await import("./locations/atrium");
-    return createAtrium(scene, quality, onProgress);
 }

@@ -1,6 +1,7 @@
 // (first: patches Babylon's lighting snippet before anything compiles a shader)
 import "./render/shadowFade";
 import { onlyShownMeshes } from "./render/frameCost";
+import "./render/babylonParts";
 import { MenuBackdrop } from "./render/menuBackdrop";
 import { diagEngine, diagStage, SAFE } from "./ui/diag";
 import { setTelemetry, startTelemetry, telemetryOn, track } from "./net/telemetry";
@@ -31,6 +32,7 @@ import {
     StandardMaterial,
     PBRMaterial,
     Quaternion,
+    RenderTargetTexture,
     Scene,
     SSAO2RenderingPipeline,
     UniversalCamera,
@@ -96,7 +98,7 @@ import { Avatars, playerColor } from "./net/avatars";
 import { eraseSaves, exportSaves, guestKey, importSaves, lastSaved, LAYOUT, loadChar, loadWorld, migrateWorld, newWorldId, saveChar, saveWorld, setOnSaveProblem } from "./net/save";
 import { type PState, Session } from "./net/session";
 import { WorldSync } from "./net/sync";
-import { cleanCode, setTurn, type TransportKind } from "./net/transport";
+import { cleanCode, fetchPeerjs, setTurn, type TransportKind } from "./net/transport";
 import { applyChar, applyWorld, captureChar, captureWorld } from "./net/world";
 import { getPref, setPref } from "./core/prefs";
 import { settings, onSetting, setSetting } from "./core/settings";
@@ -122,8 +124,11 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const params = new URLSearchParams(location.search);
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 let lastProgress = performance.now();
+/** `f`: 0 to 1 while the island is built (its shaders from 0.92), 1 to 2 for the warm-up behind the loading screen */
 function progress(f: number, text: string) {
-    $("loading-bar").style.width = `${Math.round(f * 100)}%`;
+    // (each part gets the share of the bar it takes in time, so the bar moves steadily instead of leaping to the end and staying)
+    const bar = f <= 0.8 ? f * 0.375 : f <= 0.92 ? 0.3 + (f - 0.8) * 2.5 : f <= 1 ? 0.6 + (f - 0.92) * 2.5 : 0.8 + (f - 1) * 0.2;
+    $("loading-bar").style.width = `${Math.round(bar * 100)}%`;
     $("loading-text").textContent = text;
     lastProgress = performance.now();
     diagStage(text);
@@ -326,7 +331,7 @@ async function main() {
     engine.onContextLostObservable.add(() => {
         try { saveBeforeReload(); } catch { /* best effort */ }
         $("loading").classList.remove("hidden");
-        progress(1, "The graphics were reset by your computer.");
+        progress(2, "The graphics were reset by your computer.");
         loadingNote("Your island is saved. The game reloads by itself as soon as the graphics are back. If nothing happens, close every window of this browser and open it again.");
         if (document.pointerLockElement) document.exitPointerLock();
     });
@@ -421,7 +426,7 @@ async function main() {
     progress(0.05, "Painting the sky…");
     await nextFrame();
     const SUN = sunDirection();
-    const { skybox, env } = await createSky(scene, SUN, q.tier);
+    const { skybox, env } = await createSky(scene, SUN, q.tier, false);
     {
         // Castaway's clear tropical sky: little haze and glare, so the blue overhead is deep and the clouds stand out against it
         const sm = skybox.material as SkyMaterial;
@@ -1059,6 +1064,11 @@ async function main() {
     let ssao: SSAO2RenderingPipeline | null = null;
     const setAO = (on: boolean) => {
         if (on && !ssao && !headset && !params.has("nossao")) {
+            // (its depth and normals are for the picture on the screen only. Babylon also drew them for every other render
+            //  target, the sea's mirror and the far trees' pictures among them, into three more textures each that stayed)
+            const plain = (t: unknown) => { if (t instanceof RenderTargetTexture) t.noPrePassRenderer = true; };
+            scene.textures.forEach(plain);
+            scene.onNewTextureAddedObservable.add(plain);
             ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera]);
             ssao.radius = 1.6;
             ssao.totalStrength = 1.0;
@@ -1114,7 +1124,7 @@ async function main() {
         try {
             // (a headset draws a little under its recommended resolution: about a third fewer pixels, hardly softer)
             // (no controller models: you see your own hands, vr/vr.ts)
-            xr = await scene.createDefaultXRExperienceAsync({ disableDefaultUI: true, disableTeleportation: true, optionalFeatures: true, inputOptions: { doNotLoadControllerMeshes: true }, outputCanvasOptions: { canvasOptions: { framebufferScaleFactor: headset ? 0.8 : 1 } } });
+            xr = await (await import("./vr/xrParts")).startXR(scene, { disableDefaultUI: true, disableTeleportation: true, optionalFeatures: true, inputOptions: { doNotLoadControllerMeshes: true }, outputCanvasOptions: { canvasOptions: { framebufferScaleFactor: headset ? 0.8 : 1 } } });
             // the pointer you aim at the menus with: bright red, and a red dot where it lands (the grey one was hard to see)
             {
                 const ps = xr.pointerSelection;
@@ -1538,7 +1548,7 @@ async function main() {
         settled = true;
         input.enabled = false;
         $("loading").classList.remove("hidden");
-        progress(1, "Almost there…");
+        progress(1.8, "Almost there…");
         const t0 = performance.now();
         let smooth = 0;
         const recent: number[] = [];
@@ -1561,6 +1571,7 @@ async function main() {
         diagStage("playing");
         track("play", { vr: !!vrActive() });
         started = true;
+        setTimeout(fetchPeerjs, 15000);
         setNameLocked(true);
         settle();
         game.sfx.init();
@@ -1642,13 +1653,17 @@ async function main() {
                 game.hud.setInventory(false);
                 phase = 2; smooth = 0; return;
             }
-            // (smooth for this device: no frame much slower than its usual one, for a good while, and at least a few
-            //  seconds in so the slower things (the sky's lighting, the far plants, the sea's reflection) have come in)
+            // (smooth for this device: no stall, a frame of twice its usual time, for a good while, and at least a few
+            //  seconds in so the slower things (the sky's lighting, the far plants, the sea's reflection) have come in. A
+            //  frame a little late now and then does not count against it: one used to start the wait over, and a slow
+            //  phone sat out the whole 25 seconds)
             recent.push(dt); if (recent.length > 60) recent.shift();
             const usual = [...recent].sort((a, b) => a - b)[Math.floor(recent.length / 2)];
-            smooth = dt < Math.max(22, usual * 1.35) && dt < 120 ? smooth + 1 : 0;
-            progress(1, `Getting everything ready… ${Math.min(99, Math.round(Math.max(el / 3000, smooth / 60) * 100))}%`);
-            if ((smooth >= 60 && el > 3000) || el > 25000) {
+            smooth = dt < Math.max(34, usual * 2) ? smooth + 1 : 0;
+            // (the bar only ever goes forward: by the clock, up to the last few percent, which wait for the smooth frames)
+            const k = Math.min(0.97, 1 - Math.exp(-el / 2200));
+            progress(1 + k, `Getting everything ready… ${Math.round(k * 100)}%`);
+            if ((smooth >= 45 && el > 3000) || el > 12000) {
                 scene.onAfterRenderObservable.remove(obs);
                 warmed = true;
                 $("loading").classList.add("hidden");

@@ -8,7 +8,7 @@ import type { Quality } from "../environment";
  * spherical harmonics and its specular mips are GGX-prefiltered, so PBR materials and the
  * ocean reflect exactly the sky you see.
  */
-export async function createSky(scene: Scene, sunDirection: Vector3, quality: Quality): Promise<{ skybox: Mesh; env: RenderTargetTexture }> {
+export async function createSky(scene: Scene, sunDirection: Vector3, quality: Quality, light = true): Promise<{ skybox: Mesh; env: RenderTargetTexture }> {
     const sky = new SkyMaterial("sky", scene);
     sky.backFaceCulling = false;
     sky.useSunPosition = true;
@@ -34,7 +34,11 @@ export async function createSky(scene: Scene, sunDirection: Vector3, quality: Qu
     probe.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
     const cube = probe.cubeTexture;
 
+    // (`light` off: the caller works the sky's light out itself before anything is drawn, as Castaway's day and night do. Done
+    //  here too it was the slowest step of loading, 4096 samples a pixel, and thrown away moments later)
+    // (the sky's shader is compiled first either way: a sky drawn before it is ready comes out black)
     await sky.forceCompilationAsync(skybox);
+    if (!light) { scene.environmentTexture = cube; return { skybox, env: cube }; }
     cube.render();
     cube.sphericalPolynomial = await CubeMapToSphericalPolynomialTools.ConvertCubeMapTextureToSphericalPolynomial(cube);
     await new HDRFiltering(scene.getEngine()).prefilter(cube);
