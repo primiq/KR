@@ -236,6 +236,11 @@ void main(void) {
     vec3 R = reflect(-V, N);
     R.y = abs(R.y) + 0.05 * farK;
     vec3 refl = textureCube(envMap, R).rgb;
+    // (that picture is the clear sky alone: the haze along the horizon goes over it, and the grey of an overcast)
+    if (hzSunXZ.z > 0.5) {
+        float low = 1.0 - smoothstep(0.0, 0.16, R.y);
+        refl = mix(refl, mix(hzAway, hzSun, pow(max(dot(normalize(R.xz + vec2(1e-5)), hzSunXZ.xy), 0.0), 2.0)), max(low * 0.85, 0.93 * (hzSunXZ.z - 1.0)));
+    }
     // the planar reflection (the island, the trees, the clouds, the moon and stars), when it is on: sampled where this point
     // is on screen, nudged by the waves (less far away, where the ripples are smaller than a pixel)
     if (useRefl > 0.5 && !under) {
@@ -353,7 +358,7 @@ export class Ocean {
     /** a lightning flash (0..1): the sea lights up with the sky */
     flash = 0;
     /** the colour the far sea fades into (looking away from the sun, towards it, and where the sun is): null, the sky's own */
-    horizon: { away: Color3; toSun: Color3; sunX: number; sunZ: number } | null = null;
+    horizon: { away: Color3; toSun: Color3; sunX: number; sunZ: number; grey?: number } | null = null;
     /** the reflection can be paused (in a headset, underground...) without throwing it away */
     reflectOn = true;
     /** submarines' hulls cut out of the surface: 4 x (x, y, z, yaw), then 4 x (half sizes, on) */
@@ -448,9 +453,11 @@ export class Ocean {
         const at = (i: number, k: number) => 1 + i * segs + (k % segs);
         for (let s = 0; s < SECT; s++) {
             starts.push(indices.length);
-            for (let k = s * per; k < (s + 1) * per; k++) {
-                indices.push(0, at(0, k), at(0, k + 1));
-                for (let i = 0; i + 1 < radii.length; i++) {
+            // (the far rings first: the sea is see-through, so what is drawn later covers what was before it, and a near crest must
+            //  cover the waves behind it)
+            for (let i = radii.length - 2; i >= -1; i--) {
+                for (let k = s * per; k < (s + 1) * per; k++) {
+                    if (i < 0) { indices.push(0, at(0, k), at(0, k + 1)); continue; }
                     const a = at(i, k), b = at(i, k + 1), c = at(i + 1, k), d = at(i + 1, k + 1);
                     if (i & 1) indices.push(a, c, d, a, d, b); else indices.push(a, c, b, b, c, d);
                 }
@@ -540,7 +547,7 @@ export class Ocean {
         e.setFloat("camUnder", this.underwater ? 1 : 0);
         const hz = this.horizon;
         if (hz) { e.setColor3("hzAway", hz.away); e.setColor3("hzSun", hz.toSun); }
-        e.setFloat3("hzSunXZ", hz?.sunX ?? 0, hz?.sunZ ?? 0, hz ? 1 : 0);
+        e.setFloat3("hzSunXZ", hz?.sunX ?? 0, hz?.sunZ ?? 0, hz ? 1 + (hz.grey ?? 0) : 0);
         const rf = this.reflection;
         const on = !!rf && this.reflectOn && rf.drawn;
         e.setFloat("useRefl", on ? 1 : 0);

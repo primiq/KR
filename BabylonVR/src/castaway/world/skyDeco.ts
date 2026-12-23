@@ -123,7 +123,7 @@ void main() {
     // high cirrus: thin streaks far above, drifting faster
     vec2 q = d.xz / (d.y + 0.06) + w * 1.8;
     float ci = texture2D(noiseTex, vec2(q.x * 0.05 + q.y * 0.03, q.y * 0.26 - q.x * 0.07)).a * texture2D(noiseTex, q * 0.047 + 0.4).b;
-    float cirrus = smoothstep(0.32, 0.8, ci) * 0.24;
+    float cirrus = smoothstep(0.38, 0.85, ci) * 0.2;
     vec3 L = day > 0.02 ? sunDir : moonDir;
     vec2 side = normalize(L.xz + 1e-4) * (0.10 - 0.05 * clamp(L.y, 0.0, 1.0));
     float seen = 0.0, light = 0.0, sum = 0.0, thick = 0.0;
@@ -137,20 +137,18 @@ void main() {
         // how far inside the heap this step is (it narrows towards the top)
         float in0 = n - need + (fine - 0.55) * (0.2 + 0.16 * h);
         float a = smoothstep(0.0, 0.13, in0 - h * h * 0.3) * (1.0 - seen);
-        if (a > 0.002) {
-            // the side turned to the light is bright, the other in its own shade; the tops catch the most, the base the least
+        // the side turned to the light is bright, the other in its own shade; the tops catch the most, the base the least
+        // (no texture reads behind a branch: some phones pick the wrong mip level there)
 #ifdef LITE
-            float to = n + 0.03;
+        float to = n + 0.03;
 #else
-            float to = texture2D(noiseTex, (p + side) * 0.15).r;
+        float to = texture2D(noiseTex, (p + side) * 0.15).r;
 #endif
-            float face = clamp(0.5 + (n - to) * 3.4 + (fine - 0.5) * 0.7, 0.0, 1.0);
-            light += a * (0.05 + 0.45 * h + 0.62 * face) * (1.0 - 0.6 * smoothstep(0.05, 0.4, in0) * (1.0 - h));
-            sum += a;
-            thick = max(thick, in0);
-            seen += a;
-            if (seen > 0.97) break;
-        }
+        float face = clamp(0.5 + (n - to) * 3.4 + (fine - 0.5) * 0.7, 0.0, 1.0);
+        light += a * (0.05 + 0.45 * h + 0.62 * face) * (1.0 - 0.6 * smoothstep(0.05, 0.4, in0) * (1.0 - h));
+        sum += a;
+        thick = max(thick, in0 * step(0.002, a));
+        seen += a;
     }
     if (seen < 0.003 && cirrus < 0.003) discard;
     float lit = clamp(light / max(sum, 1e-3), 0.0, 1.15);
