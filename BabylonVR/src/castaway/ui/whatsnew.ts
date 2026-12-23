@@ -6,6 +6,18 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-30", title: "A prettier island that runs lighter everywhere",
+        items: [
+            "Trees, grass and flowers are fuller: leafy crowns instead of smooth blobs, more grass around you, and distant trees that keep their shape.",
+            "New ground: pale rippled sand, grass that creeps raggedly into the beach, bare earth on slopes and real rock on the hills. Boulders and the stones in your hand look like stone.",
+            "The sea is clearer near the shore and mirrors the island properly, and the clouds, sunsets and nights are richer.",
+            "Things you hold are better made: tools with bound grips, scaly fish, bark on the wood. Skin tones look right in every light.",
+            "Much less work for your device: the game now draws the same beach in about a third of the steps on phones and Quest, and fewer still on computers.",
+            "Less to download before you can play, and the menu opens far quicker the first time.",
+            "The old castaway no longer has a gap at the hips when wearing long trousers.",
+        ],
+    },
+    {
         date: "2026-12-29", title: "A fast menu, and thumbs the right way round",
         items: [
             "Opening the menu to craft no longer drags the game down. The moment it opens, the island behind it is kept as a still picture, so the game no longer draws the whole world under the menu every frame. Everything keeps running underneath, and the island is back the moment you close it.",

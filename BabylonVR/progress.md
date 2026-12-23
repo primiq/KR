@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2026-11-12 (islet resources, raft deck, sea storm, wave crest fix)
+Last updated: 2026-12-30 (looks and speed pass on every platform)
 
 ## The project in one paragraph
 
@@ -70,6 +70,27 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Looks and speed pass on every platform** (five parallel passes, merged and measured together). Draw calls and
+  triangles looking inland from the beach, before and after: High 1037 / 3.3M to 293 / 1.53M, Medium 1279 / 1.76M to
+  190 / 878k, Low 377 / 663k to 120 / 325k, phone 409 / 680k to 120 / 334k, headset 374 / 663k to 116 / 325k. Measure
+  again with `tests/smoke/audit.cjs` (software rendering: trust the counts, not the milliseconds).
+  - Draws: `render/rig.ts` joins rigid parts into one draw per material (`userData.rig`); the mirror skins on the GPU;
+    `userData.seen` is how far away a thing is still drawn; `render/frameCost.ts` skips hidden meshes early.
+  - Plants: `LodField` in `render/inst.ts`, one mesh per detail level per plant shape, culled to the view. New canopies,
+    grass and flowers. Fallen or chopped trees still work through the same slots.
+  - Ground: `world/terrain.ts` is ONE mesh with stitched levels of detail per tile (there is no `terrain.tiles` any more).
+    Textures are `assets/ground/ground_detail.jpg` and `ground_relief.jpg` (packed). `terrain.coarse(n)` gives a rough copy
+    that shares its buffers.
+  - Sea and sky: `island/seaMirror.ts` picks what the reflection draws: far shapes for trees, the coarse ground, nothing
+    small. `island/tileNoise.ts` holds the shared noise and dusk colours.
+  - Loading: `scripts/babylon-deep-imports.mjs` (build plugin) imports Babylon piece by piece. A Babylon feature that works
+    by side effect must be named in `render/babylonParts.ts`; `?babylonparts` lists missing ones. PeerJS and the VR parts
+    (`vr/xrParts.ts`) load on demand; `render/unpackModel.ts` unpacks the models.
+  - Menu: `vr/guiFast.ts` patches two private Babylon GUI methods: check it when upgrading Babylon.
+  - Not tried on a real phone or Quest, nor in a real multiplayer room. Known leftovers: grass on Low hills is thin, storm
+    water stays turquoise, the water slide is about 98k triangles, multiview is off.
+  - Cloudflare: a red mark on a commit can come from the separate preview build (`wrangler preview` from the repo root),
+    not from the live site's build.
 - **Menu: the world is a still picture behind it** (`render/menuBackdrop.ts`, replaces the 20 fps throttle in the render
   loop). On the first frame the flat-screen board is open, the scene is rendered once with the board's layer masked out
   and the canvas is copied into a DynamicTexture (in `onAfterRenderObservable`, before the browser composites). From then
