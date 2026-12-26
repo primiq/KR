@@ -94,6 +94,7 @@ import { getOutfit, onOutfitChange, setPlayerOutfit } from "./net/outfit";
 import { SKINS } from "./net/playerModel";
 import { setupCustomise, setNameLocked } from "./ui/customise";
 import { setViewSkin } from "./game/viewmodel";
+import { fpArmsPending } from "./game/fpArms";
 import { Avatars, playerColor } from "./net/avatars";
 import { eraseSaves, exportSaves, guestKey, importSaves, lastSaved, LAYOUT, loadChar, loadWorld, migrateWorld, newWorldId, saveChar, saveWorld, setOnSaveProblem } from "./net/save";
 import { type PState, Session } from "./net/session";
@@ -1447,7 +1448,7 @@ async function main() {
             progress(0.92 + 0.08 * (ok / Math.max(1, ms.length)), `Preparing the island… ${Math.round((100 * ok) / Math.max(1, ms.length))}%`);
             // (all of them: the last few are often the ones that would show first far out at sea; unless it stalls)
             if (ok > bestOk) { bestOk = ok; tBest = performance.now(); }
-            if (ok >= ms.length || performance.now() - tBest > 6000 || performance.now() - t0 > 60000) {
+            if ((ok >= ms.length && !fpArmsPending()) || performance.now() - tBest > 6000 || performance.now() - t0 > 60000) {
                 if (ok < ms.length) console.warn("castaway: not ready after warm-up:", ms.filter((m) => !m.isReady(true)).map((m) => m.name).slice(0, 20).join(", "));
                 break;
             }
@@ -1957,7 +1958,7 @@ async function main() {
     // a hidden tab stops rendering: keep the room in step anyway (a host who alt-tabs must not freeze everyone else)
     setInterval(() => { if (document.hidden) sync?.update(0.1); }, 100);
 
-    Object.assign(window as unknown as Record<string, unknown>, { Wind, scene, engine, game, player, sites, caves, heightAt, weather, cats, sky, dive, air, cat, vegetation, terrain, ocean, input, clock, camera, getSync: () => sync, doSave, camp, narrator, mozzie, locs, towns, waterfall, seabed, desert, lava, board, Avatars });
+    Object.assign(window as unknown as Record<string, unknown>, { Wind, scene, engine, game, setViewSkin, player, sites, caves, heightAt, weather, cats, sky, dive, air, cat, vegetation, terrain, ocean, input, clock, camera, getSync: () => sync, doSave, camp, narrator, mozzie, locs, towns, waterfall, seabed, desert, lava, board, Avatars });
 }
 
 /** something stopped the game from starting: say so where it can be seen, in words a player can act on */

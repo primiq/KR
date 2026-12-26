@@ -2,6 +2,7 @@ import { BoundingInfo, Color3, Constants, DynamicTexture, type Material, Matrix,
 import * as THREE from "three";
 import { meshFromThree } from "./geometry";
 import { VColorGlowPlugin } from "./vcGlow";
+import { dressSkin } from "./skin";
 import { shadowCasters, shadowEpoch } from "./inst";
 import { type PartMatrices, RigMesh, skinnedMesh } from "./rig";
 
@@ -186,6 +187,7 @@ export class ThreeMirror {
             if (m.polygonOffset) p.zOffset = m.polygonOffsetFactor;
             // glow from the vertex colours; emissive / opacity that the game changes over time (a town's windows at night)
             if (m.userData.vcGlow) new VColorGlowPlugin(p, m.userData.vcGlow);
+            if (m.userData.skin) dressSkin(p);
             if (m.userData.liveEmissive) this.liveMats.push({ m: anyM, p });
             b = p;
         } else {

@@ -163,6 +163,21 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
 }
 #endif
 `,
+                // the shine is on the side of a leaf you see: from below, looking up at the sun, there is none (the normals of a
+                // crown's cards point out of the crown, so there it skimmed straight past them and burnt them out to white)
+                CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+#ifdef FOLIAGE
+{
+    float folSee = smoothstep(-0.05, 0.4, dot(normalW, viewDirectionW));
+#ifdef SPECULARTERM
+    finalSpecularScaled *= folSee;
+#endif
+#ifdef REFLECTION
+    finalRadianceScaled *= folSee;
+#endif
+}
+#endif
+`,
                 // leaves are waxy and a little glossy, bark is dry and dull: the light skims off a frond and sinks into a trunk
                 CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: `
 #ifdef FOLIAGE

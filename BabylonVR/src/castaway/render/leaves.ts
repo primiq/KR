@@ -131,35 +131,34 @@ export function leafTexture(scene: Scene): RawTexture {
 }
 
 let CROWN: RawTexture | null = null;
-/** The jungle trees' leaf cards: a ragged spray of small leaves on twigs, dark ones deep inside, lighter ones on top. */
+/** The jungle trees' leaf cards: a spray of small leaves on forking twigs, open and ragged, dark ones underneath, lit ones on top. */
 export function crownTexture(scene: Scene): RawTexture {
     if (CROWN && CROWN.getScene() === scene) return CROWN;
     const S = size, R = S * R0, cx = R / 2, cy = S - R / 2, ctx = sheet(S, S), rnd = rng(11);
-    const tone = (): RGB => { const w = rnd() * rnd(); return [206 + 44 * w, 224 + 8 * w, 176 - 40 * w]; };
-    // the shade inside: a solid middle (the crown's core shows this part, world/plants.ts CORE_UV) under dark leaves lying every way
-    ctx.fillStyle = "rgb(58,64,48)";
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.29, 0, 7); ctx.fill();
-    for (let i = 0; i < 330; i++) {
-        const a = i * 2.39996, k = Math.sqrt((i + 0.5) / 330) * R * 0.34, l = R * (0.06 + rnd() * 0.035);
-        broadLeaf(ctx, cx + Math.sin(a) * k, cy - Math.cos(a) * k, a + (rnd() - 0.5) * 4, l, l * 0.33, tone(), 0.26 + rnd() * 0.24, false);
-    }
-    const twig = (x: number, y: number, ang: number, len: number, shade: number) => {
-        ctx.strokeStyle = css([120, 104, 78], shade); ctx.lineWidth = S * 0.004;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(ang) * len, y - Math.cos(ang) * len); ctx.stroke();
-        for (let i = 0; i < 6; i++) {
-            const k = (i + 0.2) / 6, px = x + Math.sin(ang) * len * k, py = y - Math.cos(ang) * len * k, l = R * (0.082 - 0.022 * k) * (0.8 + rnd() * 0.4);
-            for (const sg of [-1, 1]) broadLeaf(ctx, px, py, ang + sg * (0.7 + rnd() * 0.5), l, l * 0.31, tone(), shade * (0.78 + rnd() * 0.32));
+    const tone = (): RGB => { const w = rnd() * rnd(); return [204 + 46 * w, 222 + 10 * w, 172 - 40 * w]; };
+    /** a twig with leaves both ways along it, one at its end; `fork`: side twigs on it, shorter */
+    const twig = (x: number, y: number, ang: number, len: number, shade: number, fork: number) => {
+        const bend = (rnd() - 0.5) * 0.5, n = Math.max(3, Math.round(len / (R * 0.03)));
+        let px = x, py = y, a = ang;
+        for (let i = 0; i < n; i++) {
+            const k = (i + 0.5) / n, nx = px + Math.sin(a) * len / n, ny = py - Math.cos(a) * len / n;
+            ctx.strokeStyle = css([128, 110, 80], shade * 0.9); ctx.lineWidth = S * (0.0014 + 0.0026 * (1 - k)) * (fork ? 1.3 : 1);
+            ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny); ctx.stroke();
+            if (fork && i > 0 && i % 2 === 1) twig(nx, ny, a + (i % 4 === 1 ? 1 : -1) * (0.55 + rnd() * 0.45), len * (0.52 - 0.28 * k) * (0.8 + rnd() * 0.4), shade * (0.86 + rnd() * 0.2), fork - 1);
+            const l = R * (0.056 - 0.014 * k) * (0.75 + rnd() * 0.5);
+            for (const sg of [-1, 1]) if (rnd() < 0.93) broadLeaf(ctx, nx, ny, a + sg * (0.6 + rnd() * 0.65), l, l * (0.27 + rnd() * 0.08), tone(), shade * (0.74 + rnd() * 0.36));
+            px = nx; py = ny; a += bend / n;
         }
-        broadLeaf(ctx, x + Math.sin(ang) * len, y - Math.cos(ang) * len, ang + (rnd() - 0.5) * 0.4, R * 0.075, R * 0.022, tone(), shade * 1.05);
+        broadLeaf(ctx, px, py, a + (rnd() - 0.5) * 0.4, R * 0.05, R * 0.0155, tone(), shade * 1.06);
     };
-    for (let i = 0; i < 34; i++) {
-        const a = i * 0.1848 + rnd() * 0.12, r = R * (0.13 + rnd() * 0.17);
-        twig(cx + Math.sin(a) * r, cy - Math.cos(a) * r, a + (rnd() - 0.5) * 0.9, R * (0.1 + rnd() * 0.1), 0.55 + rnd() * 0.22);
+    // the shade underneath, then the twigs over it, each pass a little lighter
+    for (let i = 0; i < 130; i++) {
+        const a = i * 2.39996, k = Math.sqrt((i + 0.5) / 130) * R * 0.2, l = R * (0.045 + rnd() * 0.025);
+        broadLeaf(ctx, cx + Math.sin(a) * k, cy - Math.cos(a) * k, a + (rnd() - 0.5) * 4, l, l * 0.33, tone(), 0.3 + rnd() * 0.22, false);
     }
-    for (let i = 0; i < 24; i++) {
-        const a = i * 2.39996 + 0.7, r = R * 0.26 * Math.sqrt((i + 0.2) / 24);
-        twig(cx + Math.sin(a) * r, cy - Math.cos(a) * r, a + (rnd() - 0.5) * 2, R * 0.13, 0.76 + rnd() * 0.24);
-    }
+    const reach = [0.47, 0.3, 0.5, 0.24, 0.42, 0.5, 0.27, 0.46, 0.33];
+    for (let i = 0; i < 9; i++) { const a = i * 0.698 + 0.3 + (rnd() - 0.5) * 0.3; twig(cx + Math.sin(a) * R * 0.04, cy - Math.cos(a) * R * 0.04, a, R * reach[i] * 0.86, 0.55 + rnd() * 0.14, 1); }
+    for (let i = 0; i < 8; i++) { const a = i * 0.785 + rnd() * 0.5; twig(cx + Math.sin(a) * R * 0.05, cy - Math.cos(a) * R * 0.05, a, R * (0.22 + rnd() * 0.13), 0.78 + rnd() * 0.2, 1); }
     return (CROWN = leafSheet(scene, "crownLeaves", ctx, true));
 }
 

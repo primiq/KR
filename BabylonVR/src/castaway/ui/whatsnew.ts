@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-01", title: "Hands with real skin, trees with real boughs",
+        items: [
+            "Your hands have real skin: creases where the fingers bend, lines across the palm, veins and tendons on the back, wrinkled knuckles and proper fingernails, in every skin tone.",
+            "Jungle trees are made of forking boughs that end in sprays of small leaves, with sky showing between them, instead of a few round clumps.",
+            "Leaves no longer burn out to white when you look up at the sun through them.",
+        ],
+    },
+    {
         date: "2026-12-31", title: "A sea you can see through, and real palm fronds",
         items: [
             "New water: clear turquoise shallows, sunlight rippling over the sand, fine ripples close up, broken reflections and softer, frothier foam.",

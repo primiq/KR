@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2026-12-31 (more photographic: water, plants, colour)
+Last updated: 2027-01-01 (hands with painted skin, jungle trees with boughs)
 
 ## The project in one paragraph
 
@@ -19,7 +19,7 @@ through rings of open sea to an Arctic. Multiplayer is peer to peer (PeerJS), th
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2026-12-11): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-01): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -69,6 +69,22 @@ screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, 
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
+
+- **Hands with real skin, jungle trees with real boughs.**
+  - Skin: `scripts/build-hands.py` lays the arm out for painting (the left arm copies the right's layout) and, with
+    `--rest FILE.npz`, writes its rest shape; `scripts/build-hand-skin.py FILE.npz` paints two pictures from it
+    (`assets/hands/hand_relief*.webp`, `hand_tone*.webp`; `_s` are the half size ones for Low). Everything is worked out on
+    the 3D shape from the joints, so there are no seams. Run `node scripts/pack-models.mjs src/castaway/assets/hands/hands.glb`
+    after rebuilding the model. `render/skin.ts` (SkinPlugin, set by `userData.skin` on the three material) tints the pictures
+    with the player's own colour and adds the red light that comes out of skin just past the shadow's edge.
+  - The forearm is stretched evenly to the rig's length (`net/bora.ts` makeArm): all of the stretch used to be at the wrist.
+  - The old jointed hand no longer shows while the model loads: the loading screen waits for it (`fpArmsPending`).
+  - Trees (`world/plants.ts` buildJungleTree): each mass of the crown is 9 to 13 small sprays on twigs of its own, no opaque
+    cores; leaves in `render/leaves.ts` crownTexture are drawn at their true size (they were about 25 cm long).
+  - `render/foliage.ts`: no shine on a leaf seen from its far side (it burnt leaves near the sun to white, most on headsets).
+  - Measured against the build before (software rendering, whole frame): phone the same; headset 4 to 5% slower on the beach
+    and under a tree, the same in the forest. Draw calls +1, triangles +3 to 5% in the jungle.
+  - The smoke test's `ONLY` is one plain piece of a check's name, not a pattern: "a|b" matches nothing and still exits 0.
 
 - **More photographic: water, plants, light and colour.**
   - Water (`src/island/ocean.ts`): clear by path length, the bottom's own colour done in the terrain shader (`below`), three

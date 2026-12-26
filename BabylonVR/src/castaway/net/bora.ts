@@ -337,8 +337,8 @@ export function makeArm(A: ArmData, m: THREE.Material, parent: THREE.Object3D): 
       z.set(0, 0, 1).applyQuaternion(wristQ); z.addScaledVector(y, -z.dot(y)).normalize(); x.crossVectors(y, z);
       fq.setFromRotationMatrix(b.makeBasis(x, y, z));
       // (a model kept to its own shape: the rig's forearm is longer than its own, so it is filled out to match, thicker
-      //  towards the elbow)
-      if (A.keep) { put(0, fq, E, sv.set(1.3, 1, 1.3)); put(1, fq, mid.lerpVectors(E, W, 0.5), vb.set(1.12, 1, 1.12)); }
+      //  towards the elbow, and evenly longer all the way: left to the last stretch, the wrist's creases were smeared)
+      if (A.keep) { const k = E.distanceTo(W) / (A.fore * SCALE); put(0, fq, E, sv.set(1.3, k, 1.3)); put(1, fq, mid.lerpVectors(E, W, 0.5), vb.set(1.12, k, 1.12)); }
       else { put(0, fq, E); put(1, fq, mid.lerpVectors(E, W, 0.5)); }
       // (no elbow, in a headset: your body's own arm reaches the wrist, so the forearm folds away into it)
       if (!j.elbow) for (const i of [0, 1]) { world[i].compose(W, Q.copy(fq).multiply(A.frameInv[i]), mid.setScalar(SCALE * 1e-3)); }

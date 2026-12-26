@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { ARMOR_TIER_COLOR, ITEMS, type ItemId } from './items';
 import type { BoraArm } from '../net/bora';
 import { barkGeo, flakedGeo, huskGeo, join, paint, pickGeo, ringsGeo, softGeo, stickGeo, stoneGeo, vnoise } from './heldGeo';
-import { fpArmsReady, loadFpArms, makeFpArm } from './fpArms';
+import { fpArmsPending, fpArmsReady, loadFpArms, makeFpArm } from './fpArms';
 
 export interface ViewState {
   speed: number;       // horizontal speed m/s (0..7)
@@ -61,14 +61,15 @@ const SKIN_ARM = mat('#c98f66', 0.7, { rim: 0.3 });
 const SKIN_F = mat('#c98f66', 0.7, { rim: 0.3, vc: true });
 /** the realistic arms (game/fpArms.ts) */
 /* (little light of their own: more of it washed out the shading, and pale skin to chalk) */
-const SKIN_REAL = mat('#c98f66', 0.56, { emis: 0.17 });
+const SKIN_REAL = mat('#c98f66', 0.5, { emis: 0.1 });
+SKIN_REAL.userData.skin = true;
 /** recolour the first-person hands to the chosen skin */
 export function setViewSkin(hex: string) {
   SK_BASE.set(hex).multiplyScalar(0.96);
   for (const m of [SKIN_ARM, SKIN_F, SKIN_REAL]) { m.color.copy(SK_BASE); m.emissive.copy(SK_BASE); }
   // (blue sky light bleached the palest tones to grey: a touch of warmth against it, none for the darker ones)
   const pale = Math.min(1, Math.max(0, (SK_BASE.g - 0.25) / 0.35));
-  SKIN_REAL.color.g *= 1 - 0.1 * pale; SKIN_REAL.color.b *= 1 - 0.24 * pale; SKIN_REAL.emissive.copy(SKIN_REAL.color);
+  SKIN_REAL.color.multiplyScalar(0.92 - 0.22 * pale); SKIN_REAL.color.g *= 1 - 0.08 * pale; SKIN_REAL.color.b *= 1 - 0.2 * pale; SKIN_REAL.emissive.copy(SKIN_REAL.color);
 }
 const WOOD = mat('#8b5e34', 0.8, { emis: 0.2 });
 const WOOD_D = mat('#5f3f22');
@@ -716,7 +717,8 @@ class HandRig {
 
   /**
    * The arm you see: the realistic forearm and hand (game/fpArms.ts, whatever body you chose, in your skin tone), posed
-   * from this rig's elbow, wrist, fingers and thumb. Until its model has loaded the rig's own jointed hand shows.
+   * from this rig's elbow, wrist, fingers and thumb. It is loaded before play starts; the
+   * rig's own jointed hand shows only if that fails.
    * Call after the rig's matrices are up to date.
    */
   syncArm(withArm: boolean) {
@@ -727,7 +729,7 @@ class HandRig {
         if (this.real) this.real.mesh.renderOrder = 1001;
       }
     }
-    const on = !!this.real;
+    const on = !!this.real || fpArmsPending();
     this.handMesh.visible = !on; this.forearm.visible = !on; this.sleeve.visible = !on;
     this.real?.pose({ elbow: withArm ? this.arm : null, wrist: this.g, fingers: this.fingers.map((f) => [f.p, f.m, f.d] as [THREE.Object3D, THREE.Object3D, THREE.Object3D]), thumb: [this.tb, this.ts] });
   }

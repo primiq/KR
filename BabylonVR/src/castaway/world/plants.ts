@@ -10,8 +10,6 @@ const leaf = (h: string) => {
   return c.setRGB(Math.min(r, g * 0.96) * 0.72, g * 0.72, b * 0.72);
 };
 
-/** (the crown texture's solid middle: render/leaves.ts crownTexture: its middle u, v and how far out there is no gap) */
-const CORE_UV: [number, number, number] = [0.47, 0.47, 0.26];
 
 /** Buttress roots flaring out of the base so trunks look planted instead of stuck in. */
 function addRoots(b: GeoBuilder, rnd: () => number, n: number, spread: number, size: number, c0: THREE.Color, c1: THREE.Color, coarse = false) {
@@ -106,10 +104,11 @@ function addBough(b: GeoBuilder, from: THREE.Vector3, to: THREE.Vector3, r0: num
 }
 
 /**
- * Broad-leaf jungle tree: a tall straight trunk whose boughs carry several clumps of leaves. Each clump is a dark, plain
- * core with leaf cards over it (render/leaves.ts crownTexture): most lie against the clump like shingles, some stand out
- * of it so its outline is broken by real leaves. Every corner's normal points out of the crown, so it is lit as one mass.
- * `detail`: 2 close up, 1 the near version for phones and headsets, 0 far away (the same clumps, fewer and larger cards).
+ * Broad-leaf jungle tree: a tall straight trunk whose boughs fork into the crown's masses, each of them many small sprays of
+ * leaves on twigs of their own, with sky showing between. A spray is a few leaf cards (render/leaves.ts crownTexture) round
+ * the twig's end: most lie over it like shingles, some stand up out of it, so the outline is ragged. Every corner's normal
+ * points out of its spray and out of the crown, and the leaves are darker the deeper they lie, so it is lit as one tree.
+ * `detail`: 2 close up, 1 the near version for phones and headsets, 0 far away (the same sprays, fewer and larger cards).
  */
 export function buildJungleTree(seed: number, detail: 0 | 1 | 2 = 2): THREE.BufferGeometry {
   const rnd = mulberry32(seed), coarse = detail === 0;
@@ -147,48 +146,58 @@ export function buildJungleTree(seed: number, detail: 0 | 1 | 2 = 2): THREE.Buff
     const foot = new THREE.Vector3(top.x * t * t, h, top.z * t * t);
     if (q.c.distanceTo(foot) > 0.8) addBough(b, foot, q.c, 0.15, 0.06, bark, t * t * 0.25, 0.4);
   }
-  // the cores: opaque, so the crown is never see-through and the leaves over it can be few. In the shade of the leaves.
-  for (const q of clumps) addBlob(b, q.c, q.r * 0.8, dark[q.k].clone().multiplyScalar(1.1), light[q.k].clone().multiplyScalar(1.2), { lump: 0, upBias: 0.4, sway: 0.5, flutter: 0.1, squash: SQ, seed: q.seed, coarse: true, uv: CORE_UV });
-  // the leaves
-  const rr = mulberry32(seed * 131 + 7);
+  // the sprays: spread over each mass, mostly its top and sides, none inside another mass
+  const rr = mulberry32(seed * 131 + 7), golden = Math.PI * (3 - Math.sqrt(5));
+  interface Spray { c: THREE.Vector3; r: number; q: Clump; g: THREE.Color; deep: number }
+  const sprays: Spray[] = [];
+  const buried = (p: THREE.Vector3, own: Clump) => clumps.some((q) => q !== own && ((p.x - q.c.x) ** 2 + ((p.y - q.c.y) / SQ) ** 2 + (p.z - q.c.z) ** 2) < (q.r * 0.62) ** 2);
+  for (const q of clumps) {
+    const n = Math.round(5 + q.r * 1.9), spin = rr() * 6.28;
+    for (let i = 0; i < n; i++) {
+      const y = 1 - 1.62 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), a = spin + i * golden + (rr() - 0.5) * 0.6, out = 0.6 + rr() * 0.36;
+      const c = new THREE.Vector3(q.c.x + Math.cos(a) * r * q.r * out, q.c.y + y * q.r * SQ * out, q.c.z + Math.sin(a) * r * q.r * out);
+      const j = [rr(), rr(), rr()];
+      if (buried(c, q)) continue;
+      const g = light[(q.k + (j[0] < 0.3 ? 1 : 0)) % 3].clone().multiplyScalar(0.86 + j[1] * 0.3);
+      if (j[2] < 0.12) g.lerp(leaf('#a8a040'), 0.45);     // (a yellowing one here and there)
+      sprays.push({ c, r: 0.62 + j[2] * 0.75 + q.r * 0.07, q, g, deep: 1 - out });
+    }
+  }
+  if (!coarse) for (const p of sprays) {
+    if (detail === 1 && p.r < 1.1) continue;
+    addBough(b, p.q.c, p.c, 0.05, 0.018, bark, 0.4, 0.5);
+  }
   const P = new THREE.Vector3();
-  const card = (c: THREE.Vector3, face: THREE.Vector3, size: number, q: Clump) => {
+  const card = (c: THREE.Vector3, face: THREE.Vector3, size: number, q: Spray, bright: number) => {
     const side = new THREE.Vector3().crossVectors(Math.abs(face.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up, face).normalize().applyAxisAngle(face, rr() * Math.PI * 2);
     const vert = new THREE.Vector3().crossVectors(face, side).normalize();
-    const g0 = dark[q.k], g1 = light[(q.k + (rr() < 0.25 ? 1 : 0)) % 3], tone = 0.82 + rr() * 0.32;
+    const g0 = dark[q.q.k], tone = bright * (0.88 + rr() * 0.24);
     const v = (sx: number, sy: number, lift: number): Vtx => {
       P.copy(c).addScaledVector(side, sx * size * 0.5).addScaledVector(vert, sy * size * 0.5).addScaledVector(face, lift * size);
       const p = P.clone();
-      // out of its own clump, out of the whole crown and a little up
-      const n = p.clone().sub(q.c).divideScalar(q.r); n.y /= SQ;
-      n.normalize().multiplyScalar(0.7).addScaledVector(p.clone().sub(mid).normalize(), 0.5).addScaledVector(up, 0.4).normalize();
-      // lighter towards the top of the crown and of each clump, darker underneath and deep inside
-      const l = Math.max(0, Math.min(1, 0.5 * (p.y - lo) / (hi - lo) + 0.5 * ((p.y - q.c.y) / (q.r * SQ) * 0.5 + 0.5)));
-      return { p, n, c: g0.clone().lerp(g1, 0.12 + 0.88 * l).multiplyScalar(tone * (0.92 + 0.62 * l)), s: 0.5, f: 0.35, uv: [(sx * 0.5 + 0.5) * 0.94, (sy * 0.5 + 0.5) * 0.94] };
+      // out of its own spray, out of the whole crown and a little up
+      const n = p.clone().sub(q.c).divideScalar(q.r); n.y += 0.25;
+      n.normalize().multiplyScalar(0.75).addScaledVector(p.clone().sub(mid).normalize(), 0.45).addScaledVector(up, 0.3).normalize();
+      // lighter on top of each spray and towards the top of the crown; dark under it, and where it hides behind others
+      const l = Math.max(0, Math.min(1, 0.4 * (p.y - lo) / (hi - lo) + 0.6 * ((p.y - q.c.y) / q.r * 0.55 + 0.5) - q.deep * 0.45));
+      return { p, n, c: g0.clone().lerp(q.g, 0.08 + 0.92 * l).multiplyScalar(tone * (0.62 + 0.86 * l)), s: 0.5, f: 0.4, uv: [(sx * 0.5 + 0.5) * 0.94, (sy * 0.5 + 0.5) * 0.94] };
     };
-    const A = v(-1, -1, -0.09), B = v(1, -1, -0.09), C = v(1, 1, -0.09), D = v(-1, 1, -0.09);
+    const A = v(-1, -1, -0.1), B = v(1, -1, -0.1), C = v(1, 1, -0.1), D = v(-1, 1, -0.1);
     if (detail < 2) { b.quad(A, B, C, D); return; }
-    // (close up: the middle raised, so the card curves round the clump)
-    const M = v(0, 0, 0.06);
+    // (close up: the middle raised, so the card curves over the twig)
+    const M = v(0, 0, 0.09);
     b.tri(A, B, M); b.tri(B, C, M); b.tri(C, D, M); b.tri(D, A, M);
   };
-  const buried = (p: THREE.Vector3, own: Clump) => clumps.some((q) => q !== own && ((p.x - q.c.x) ** 2 + ((p.y - q.c.y) / SQ) ** 2 + (p.z - q.c.z) ** 2) < (q.r * 0.82) ** 2);
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  const N = detail === 2 ? 22 : detail === 1 ? 13 : 7, size = detail === 2 ? 1.02 : detail === 1 ? 1.25 : 1.6;
-  for (const q of clumps) {
+  const N = detail === 2 ? 6 : 2, size = detail === 2 ? 1.75 : detail === 1 ? 2.2 : 2.5;
+  for (const q of sprays) {
     const spin = rr() * 6.28;
     for (let i = 0; i < N; i++) {
-      const y = 1 - (2 * (i + 0.5)) / N, r = Math.sqrt(1 - y * y), a = spin + i * golden;
-      const o = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
-      const at = new THREE.Vector3(q.c.x + o.x * q.r * 0.86, q.c.y + o.y * q.r * 0.86 * SQ, q.c.z + o.z * q.r * 0.86);
-      const j0 = rr(), j1 = rr();
-      if (buried(at, q)) continue;
-      // every third one stands on edge, out of the clump: the leaves that break its outline
-      const edge = i % 3 === 1;
-      const face = edge ? new THREE.Vector3().crossVectors(o, new THREE.Vector3(j0 - 0.5, 1.2, j1 - 0.5)).normalize()
-        : o.clone().add(new THREE.Vector3((j0 - 0.5) * 0.9, 0.15, (j1 - 0.5) * 0.9)).normalize();
-      if (edge) at.addScaledVector(o, q.r * 0.1);
-      card(at, face, q.r * size * (0.85 + rr() * 0.3), q);
+      // the first over the top, the next round its sides, every third standing up through it
+      const stand = i % 3 === 1, a = spin + i * golden, y = i === 0 ? 0.75 : stand ? 0.1 : 0.45 - 0.9 * (i / N), r = Math.sqrt(1 - y * y);
+      const o = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), j0 = rr() - 0.5, j1 = rr() - 0.5;
+      const face = stand ? new THREE.Vector3(Math.cos(a) + j0 * 0.6, 0.25 + j1 * 0.5, Math.sin(a) + j1 * 0.6).normalize() : o.clone().add(new THREE.Vector3(j0 * 0.8, 0.35, j1 * 0.8)).normalize();
+      const at = q.c.clone().addScaledVector(o, q.r * (stand ? 0.15 : 0.42));
+      card(at, face, q.r * size * (0.72 + rr() * 0.56), q, i === 0 ? 1.06 : 1);
     }
   }
   const g = b.build();
