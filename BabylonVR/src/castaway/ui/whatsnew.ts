@@ -6,6 +6,16 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2026-12-31", title: "A sea you can see through, and real palm fronds",
+        items: [
+            "New water: clear turquoise shallows, sunlight rippling over the sand, fine ripples close up, broken reflections and softer, frothier foam.",
+            "Palms have proper fronds with dozens of narrow leaflets, old ones hanging, dead ones brown, and they throw feathery shadows.",
+            "Grass is made of fine blades instead of thick spikes, and it now lies in the shade when a tree stands over it.",
+            "Bushes and trees have veined leaves, each its own shade of green.",
+            "More natural light and colour: greens are no longer neon, and the sky and shadows are softer.",
+        ],
+    },
+    {
         date: "2026-12-30", title: "A prettier island that runs lighter everywhere",
         items: [
             "Trees, grass and flowers are fuller: leafy crowns instead of smooth blobs, more grass around you, and distant trees that keep their shape.",

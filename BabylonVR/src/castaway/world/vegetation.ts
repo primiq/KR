@@ -9,8 +9,8 @@ import { meshFromThree } from "../render/geometry";
 import { type FieldLevel, ImpGroup, Inst, LodField, shadowCasters } from "../render/inst";
 import { foliageMaterial, rockMaterial } from "../render/materials";
 import { GrassLodPlugin, GrassMode } from "../render/grassLod";
-import { bakeCard, bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
-import { crownTexture, leafTexture } from "../render/leaves";
+import { bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
+import { crownTexture, frondTexture, grassTexture, LEAF_CUT, leafTexture, smallLeaves } from "../render/leaves";
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
 import { heightAt, inCut, riverDist, rockiness, slopeAt } from "./island";
@@ -424,35 +424,17 @@ export class Vegetation {
      * so a ring reads several times as thick for fewer triangles than its single tufts.
      */
     private async makeGrassCards() {
-        const tuft = this.turf(false), parts: THREE.BufferGeometry[] = [];
-        const rr = mulberry32(4242);
-        // (each ring's cells are twice the size of the one inside it: four times fewer tufts, so a card holds four times
-        //  what a near spot does; lite: one near tuft (as before) and cards of 4)
-        const nearN = this.impLite ? 1 : 2;
-        for (let k = 0; k < nearN * 4; k++) {
-            const a = rr() * Math.PI * 2, d = Math.sqrt(rr()) * 0.5, s = 0.8 + rr() * 0.45;
-            const g = tuft.clone();
-            g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rr() * 6.28), new THREE.Vector3(s, s, s)));
-            parts.push(g);
-        }
-        const clump = mergeGeometries(parts)!;
-        // (a card shows a whole clump's tips at once, where the single tufts show more of their dark bases and the soil:
-        //  toned a little greener and darker so the cards sit with the tufts)
-        {
-            const c = clump.getAttribute("color");
-            for (let k = 0; k < c.count; k++) c.setXYZ(k, c.getX(k) * 0.72, c.getY(k) * 0.86, c.getZ(k) * 0.8);
-        }
-        const HW = 0.82, HT = 0.7;
-        const tex = await bakeCard(this.scene, clump, HW, HT, this.impLite ? 256 : 512, this.impLite ? 128 : 256, [0.3, 0.45, 0.1]);
-        // (the picture holds the vertex colours as they are, already linear: not an sRGB photo to be converted)
-        tex.gammaSpace = false;
+        const tuft = this.turf(false);
+        // (each ring's cells are twice the size of the one inside it: four times fewer tufts, so a clump holds four times
+        //  what a near spot does; lite: one near tuft)
+        const nearN = this.impLite ? 1 : 2, HW = 0.82, HT = 0.62, tex = grassTexture(this.scene);
         // two crossed cards, their normals up like the tufts' (so the light falls on them the same way), the tops swaying
         const card = new THREE.BufferGeometry();
         const P: number[] = [], N: number[] = [], U: number[] = [], S: number[] = [], Fl: number[] = [], I: number[] = [];
         for (const [cx, cz] of [[1, 0], [0, 1]]) {
             const b = P.length / 3;
             for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
-                P.push((u * 2 - 1) * HW * cx, v * HT, (u * 2 - 1) * HW * cz); N.push(0, 1, 0); U.push(u, v); S.push(v * v); Fl.push(v * 0.4);
+                P.push((u * 2 - 1) * HW * cx, v * HT, (u * 2 - 1) * HW * cz); N.push(0, 1, 0); U.push(u * 1.3 + cz * 0.37, v * 0.985); S.push(v * v); Fl.push(v * 0.4);
             }
             I.push(b, b + 1, b + 2, b, b + 2, b + 3);
         }
@@ -481,6 +463,7 @@ export class Vegetation {
                     const q = meshFromThree(`${m.mesh.name}_x3`, nearClump, this.scene);
                     q.material = m.mesh.material;
                     q.isPickable = false;
+                    q.receiveShadows = this.q.shadows;
                     q.alwaysSelectAsActiveMesh = true;
                     m.setImpostor(q);
                 }
@@ -506,6 +489,7 @@ export class Vegetation {
                     const q = meshFromThree(`${m.mesh.name}_clump`, midClump, this.scene);
                     q.material = m.mesh.material;
                     q.isPickable = false;
+                    q.receiveShadows = this.q.shadows;
                     q.alwaysSelectAsActiveMesh = true;
                     m.setImpostor(q);
                 }
@@ -521,12 +505,14 @@ export class Vegetation {
                 mat.useAlphaFromAlbedoTexture = true;
                 mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
                 mat.metallicF0Factor = 0.2;
-                mat.alphaCutOff = 0.45;
+                mat.alphaCutOff = LEAF_CUT;
+                mat.twoSidedLighting = false;
                 mat.backFaceCulling = false;
                 if (!this.grassMats.includes(mat)) this.grassMats.push(mat);
                 const q = meshFromThree(name, card, this.scene);
                 q.material = mat;
                 q.isPickable = false;
+                    q.receiveShadows = this.q.shadows;
                 q.alwaysSelectAsActiveMesh = true;
                 m.setImpostor(q);
             }
@@ -536,7 +522,7 @@ export class Vegetation {
     /** one spot's grass: its blades spread over as much ground as the spot stands for */
     private turf(far: boolean) {
         const lite = this.q.grassTier === "low", spread = this.q.grassTier === "high" ? 0.34 : lite ? 0.5 : 0.42;
-        return far ? buildTurf(lite ? 8 : 6, spread, 1.7, 9) : buildTurf(lite ? 15 : 9, spread, 1.1, 5);
+        return far ? buildTurf(lite ? 2 : 3, spread, 0.62, 1, 9) : buildTurf(lite ? 4 : 6, spread, 0.4, lite ? 1 : 2, 5);
     }
 
     /** a plain copy of a tree's geometry (for the felling animation) */
@@ -563,8 +549,12 @@ export class Vegetation {
         const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
         const spawn = avoids[0];
         const extra = avoids.slice(1);
-        const leaflets = q.name === "high" ? 16 : q.name === "medium" ? 12 : 9;
+        if (q.name === "low") smallLeaves();
         const palmMat = foliageMaterial(scene, "palm", 0.55);
+        palmMat.albedoTexture = frondTexture(scene);
+        palmMat.useAlphaFromAlbedoTexture = true;
+        palmMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+        palmMat.alphaCutOff = LEAF_CUT;
         const treeMat = foliageMaterial(scene, "jungle", 0.28, false, 1.6);
         // (the crown's leaf cards, like the bushes': each card lit as part of the round crown, from either side)
         treeMat.albedoTexture = crownTexture(scene);
@@ -690,15 +680,15 @@ export class Vegetation {
 
         // ---- palms
         const lite = q.name === "low";
-        const palmGeos = [11, 23, 37].map((s) => buildPalm(s, leaflets, false, lite));
-        this.impKinds.set("palm", { geos: palmGeos, mat: palmMat, tiles: [], clear: [0.12, 0.3, 0.05] });
+        const palmGeos = [11, 23, 37].map((s) => buildPalm(s, lite ? 1 : 2));
+        this.impKinds.set("palm", { geos: palmGeos, mat: palmMat, tiles: [], clear: [0.06, 0.1, 0.03], tex: palmMat.albedoTexture, cut: 0.4 });
         reseed(101);
         const palms = scatter(CANON.palms, rnd, 4.5, 300, (x, z, h, s) => {
             if (h < 1.6 || h > 13 || s > 0.5 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
             const c = cluster.fbm(x * 0.02, z * 0.02, 2) * 0.5 + 0.5;
             return sstep(1.6, 3.2, h) * (1 - sstep(9, 14, h)) * (0.25 + 0.75 * c) + 0.05;
         }, avoids);
-        const palmRefs = instanced("palm", palmGeos, palmMat, palms, -0.15, [0.85, 1.25], true, 0.3, false, [11, 23, 37].map((s) => buildPalm(s, leaflets, true)));
+        const palmRefs = instanced("palm", palmGeos, palmMat, palms, -0.15, [0.85, 1.25], true, 0.3, false, [11, 23, 37].map((s) => buildPalm(s, 0)));
 
         // ---- jungle trees
         const treeGeos = [5, 17].map((s) => buildJungleTree(s, lite ? 1 : 2));
@@ -792,8 +782,6 @@ export class Vegetation {
             for (let i = 1; i < P.count; i++) if (P.getY(i) > P.getY(best)) best = i;
             return new THREE.Vector3(P.getX(best), P.getY(best) - 0.25, P.getZ(best));
         });
-        // (the plainer palms of phones keep the full ones' tops: where birds sit, and how far a felled one reaches)
-        if (lite) palmGeos.forEach((g, i) => { const P = buildPalm([11, 23, 37][i], leaflets).getAttribute("position"); let b = 0; for (let k = 1; k < P.count; k++) if (P.getY(k) > P.getY(b)) b = k; g.userData.top = [P.getX(b), P.getY(b), P.getZ(b)]; });
         const palmTop = tops(palmGeos), treeTop = tops(treeGeos);
         const perch = (ref: InstRef, top: THREE.Vector3, palm: boolean) => {
             const v = top.clone().applyMatrix4(ref.base);
@@ -954,6 +942,12 @@ export class Vegetation {
                 const mat = foliageMaterial(scene, name, 0.5, true, 0.35);
                 if (!this.grassMats.includes(mat)) this.grassMats.push(mat);
                 mat.metallicF0Factor = 0.2;
+                mat.albedoTexture = grassTexture(scene);
+                mat.useAlphaFromAlbedoTexture = true;
+                mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+                mat.alphaCutOff = LEAF_CUT;
+                mat.backFaceCulling = false;
+                mat.twoSidedLighting = false;
                 if (!mat.pluginManager?.getPlugin("GrassLod")) new GrassLodPlugin(mat, t.r0, t.r1, R[2], mode);
                 const mesh = new Inst(name, this.turf(t.far), mat, n, scene);
                 mesh.count = 0;
@@ -1010,7 +1004,7 @@ export class Vegetation {
         // ---- the desert oasis (through the secret room's sand door, ~20 km off): palms to fell, berry bushes, bushes, a rocky
         //      outcrop by the pond and stones out in the sand, just like the island's (nodes appended after everything else)
         {
-            const oPalm = instanced("oasisPalm", palmGeos, palmMat, oasis.palms, -0.15, [0, 0], true, 0.3, false, [11, 23, 37].map((s) => buildPalm(s, leaflets, true)), 120);
+            const oPalm = instanced("oasisPalm", palmGeos, palmMat, oasis.palms, -0.15, [0, 0], true, 0.3, false, [11, 23, 37].map((s) => buildPalm(s, 0)), 120);
             oasis.palms.forEach((p, i) => addTree("palm", p, oPalm[i], 0.32 * p.scale, palmGeos[i % palmGeos.length]));
             instanced("oasisBush", bushGeos, bushMat, oasis.bushes, -0.05, [0, 0], false, 0.5, true, [3, 8, 14].map((s) => buildBush(s, "plain", true)), 50);
             const bFull = instanced("oasisBerry", [buildBush(21, "berry"), buildBush(22, "berry")], bushMat, oasis.berries, -0.05, [0, 0], false, 0, false, [21, 22].map((s) => buildBush(s, "berry", true)), 50);
@@ -1082,14 +1076,14 @@ export class Vegetation {
             };
             const ISLET_BUILD = 1000;
             // (PC impostors: the islets' palms seen from the sea as pictures, out to where they are built)
-            this.impKinds.set("isletPalm", { geos: [palmGeos[0]], mat: palmMat, tiles: [], clear: [0.12, 0.3, 0.05], from: 0, to: ISLET_BUILD, reach: true });
+            this.impKinds.set("isletPalm", { geos: [palmGeos[0]], mat: palmMat, tiles: [], clear: [0.06, 0.1, 0.03], tex: palmMat.albedoTexture, cut: 0.4, from: 0, to: ISLET_BUILD, reach: true });
             this.buildIslets = (px: number, pz: number) => {
                 // (the nearest one not made yet, one per call: no stall)
                 let best: (typeof lazy)[number] | null = null, bd = ISLET_BUILD;
                 for (const l of lazy) { if (l.built) continue; const d = Math.hypot(l.g.x - px, l.g.z - pz); if (d < bd) { bd = d; best = l; } }
                 if (!best) return;
                 best.built = true;
-                farPalm ??= buildPalm(11, leaflets, true); farStone ??= buildRockGeometry(1, 1); farOre ??= buildRockGeometry(4, 1);
+                farPalm ??= buildPalm(11, 0); farStone ??= buildRockGeometry(1, 1); farOre ??= buildRockGeometry(4, 1);
                 const { g } = best;
                 fill("isletPalm", palmGeos[0], palmMat, farPalm, g.palms, best.pr, best.pn, -0.15, 0.3, 120);
                 fill("isletBoulder", rockGeos[0], rockMaterial(scene), farStone, g.stones, best.sr, best.sn, -0.2, 0.75, 80);

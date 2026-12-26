@@ -4,6 +4,7 @@ import { clamp, lerp, Noise2D, smoothstep } from "../core/noise";
 import type { Quality } from "../core/quality";
 import { heightAt, rockiness, TERRAIN_SIZE } from "./island";
 import { POOL_GLSL, POOL_RECTS, poolRectsTexture } from "../game/building";
+import { causticTexture } from "../../island/tileNoise";
 import { bindGroundTextures, groundDetail, loadGroundTextures, surfaceWet } from "../render/materials";
 
 /** Tiles per side: each one picks its own level of detail. */
@@ -138,6 +139,7 @@ export class Terrain {
         m.Fragment_Definitions("varying vec4 vGround; float terrRough = 0.92; vec3 terrN = vec3(0.0);" + (pools ? POOL_GLSL : ""));
         m.AddUniform("detailTex", "sampler2D", null as never);
         if (!lean) m.AddUniform("reliefTex", "sampler2D", null as never);
+        m.AddUniform("causticTex", "sampler2D", null as never);
         m.AddUniform("time", "float", 0);
         m.AddUniform("sunDirW", "vec3", null as never);
         m.AddUniform("rainWet", "float", 0);
@@ -148,6 +150,11 @@ export class Terrain {
         m.Fragment_Custom_Albedo(`
             ${pools ? "// (no ground inside a pool's basin: its tiled walls and floor are there instead)\n            if (poolN > 0.5 && inPool(vPositionW)) discard;" : ""}
             vec2 wxz = vPositionW.xz;
+            // (under the sea, seen from above it: the bottom wavers as the ripples bend the light)
+            if (vPositionW.y < -0.05 && vEyePosition.y > 0.0) {
+                float bendK = min(-vPositionW.y, 1.5) * 0.045;
+                wxz += ${lean ? "vec2(sin(wxz.y * 3.7 + time * 1.7), sin(wxz.x * 3.3 - time * 1.5)) * 1.5" : "vec2(sin(wxz.y * 3.1 + time * 1.7) + sin(wxz.y * 5.3 - wxz.x * 2.0 + time * 2.3), sin(wxz.x * 2.7 - time * 1.5) + sin(wxz.x * 4.9 + wxz.y * 2.4 - time * 2.1))"} * bendK;
+            }
             float hgt = vPositionW.y;
             vec3 nW = normalize(vNormalW);
             float slope = 1.0 - nW.y;
@@ -169,13 +176,15 @@ export class Terrain {
             float ripK = smoothstep(-0.35, 0.5, nA + nB * 0.6) * (1.0 - wet) * smoothstep(26.0, 5.0, eyeD) * smoothstep(0.09, 0.02, slope);
             float ripS = sin(rip);
             sand *= 1.0 + ripS * 0.055 * ripK;
-            sand = mix(sand, sand * vec3(0.5, 0.45, 0.4), wet);
+            // (the strip the waves wash is dark with water; under the sea it is pale coral sand)
+            float sunk = 1.0 - smoothstep(-0.9, -0.1, hgt);
+            sand = mix(sand, mix(sand * vec3(0.5, 0.45, 0.4), sand * vec3(1.05, 1.18, 1.5), sunk), wet);
 
             // ---- grass: lush and yellower patches, dry on the ridges, deep green in the hollows and the forest
             float lush = clamp(0.5 + nA * 0.45 + (0.5 - bend) * 0.9 + nB * 0.25, 0.0, 1.0);
             float jungleMask = smoothstep(10.0, 24.0, hgt + nA * 7.0);
-            vec3 green = mix(vec3(0.145, 0.165, 0.026), vec3(0.07, 0.15, 0.018), lush);
-            green = mix(green, vec3(0.038, 0.085, 0.013), jungleMask * (0.4 + 0.4 * lush));
+            vec3 green = mix(vec3(0.135, 0.152, 0.05), vec3(0.082, 0.122, 0.034), lush);
+            green = mix(green, vec3(0.042, 0.056, 0.02), jungleMask * (0.4 + 0.4 * lush));
             green *= max(0.12, 0.05 + 1.35 * d1.g + 0.55 * d2.g);
             // fallen leaves and bare earth between the plants, more of it as the ground gets steeper
             vec3 soil = mix(vec3(0.17, 0.112, 0.062), vec3(0.105, 0.075, 0.043), lush) * (0.2 + 1.0 * d1.r + 0.6 * d2.g);
@@ -191,7 +200,7 @@ export class Terrain {
             rockMask = max(rockMask * smoothstep(1.0, 4.0, hgt), clamp(vGround.x * 1.15 + (nB + rag) * 0.12, 0.0, 1.0));
             vec3 rock = mix(vec3(0.3, 0.262, 0.205), vec3(0.2, 0.178, 0.148), clamp(0.5 + nB * 0.6, 0.0, 1.0)) * (0.2 + 0.85 * d1.b + 0.75 * d2.b);
             float moss = smoothstep(0.35, 0.8, lush + (d1.g - 0.5) + rag * 0.2 - slope) * smoothstep(3.0, 9.0, hgt);
-            rock = mix(rock, vec3(0.06, 0.09, 0.016) * (0.3 + 1.4 * d1.g), moss * 0.7);
+            rock = mix(rock, vec3(0.062, 0.078, 0.026) * (0.3 + 1.4 * d1.g), moss * 0.7);
             col = mix(col, rock, rockMask);
 
             // how rough each surface is: dry sand dull, the sea-washed strip glossy, the grass and the forest floor in
@@ -213,7 +222,7 @@ export class Terrain {
             terrN = vec3(-rel.x, 0.0, -rel.y);`}
             // underwater: red is absorbed first, then green, so the shelf fades to turquoise and blue
             float below = max(-hgt, 0.0);
-            col *= exp(-vec3(0.5, 0.16, 0.08) * below);
+            col *= exp(-vec3(0.85, 0.11, 0.075) * below);
             surfaceAlbedo = col;
         `);
         if (!lean) m.Fragment_Before_Lights("normalW = normalize(normalW + terrN);");
@@ -223,21 +232,28 @@ export class Terrain {
         m.Fragment_Before_FragColor(`
             if (vPositionW.y < 0.05 && vPositionW.y > -10.0) {
                 float d = -vPositionW.y;
-                vec2 q = vPositionW.xz * 0.62;
-                float c = 0.0;
-                for (int i = 0; i < 3; i++) {
-                    q += vec2(sin(q.y * 1.7 + time * 0.9 + float(i)), cos(q.x * 1.3 - time * 0.7 + float(i) * 1.7)) * 0.45;
-                    c += abs(sin(q.x + q.y));
-                }
-                float caustic = pow(1.0 - c / 3.0, 5.0) * 3.2;
+                // two sheets of the web sliding over each other, bright only where both are; softer the deeper it is
+                vec2 q = vPositionW.xz + vec2(sin(vPositionW.z * 0.7 + time * 0.6), cos(vPositionW.x * 0.6 - time * 0.5)) * 0.12;
+                float soft = min(d * 0.35, 2.5);
+                ${lean ? "float web = texture2D(causticTex, q * 0.26 + vec2(time * 0.012, -time * 0.009), soft).g;" : `float c1 = texture2D(causticTex, q * 0.29 + vec2(time * 0.021, time * 0.013), soft).r;
+                float c2 = texture2D(causticTex, vec2(q.x * 0.6 - q.y * 0.8, q.x * 0.8 + q.y * 0.6) * 0.23 - vec2(time * 0.017, -time * 0.019), soft).r;
+                float web = min(c1, c2);`}
+                float caustic = web * 5.0 - 0.72;
                 float sunAmt = max(-sunDirW.y, 0.0);
-                finalColor.rgb += vec3(0.7, 0.95, 1.0) * caustic * sunAmt * exp(-d * 0.22) * smoothstep(0.0, 0.3, d);
+                float lit = 1.0 + caustic * 1.1 * sunAmt * exp(-d * 0.14) * smoothstep(0.0, 0.35, d);
+            #ifndef IMAGEPROCESSINGPOSTPROCESS
+                // (a headset: the colour has been through the film curve and gamma by now, where the same light changes less)
+                lit = pow(max(lit, 0.05), 0.4);
+            #endif
+                finalColor.rgb *= lit;
             }
         `);
+        const caustics = causticTexture(this.scene, lean);
         m.onBindObservable.add(() => {
             const e = m.getEffect();
             if (!e) return;
             e.setFloat("time", this.time);
+            e.setTexture("causticTex", caustics);
             e.setFloat3("sunDirW", sun.x, sun.y, sun.z);
             bindGroundTextures(this.scene, e, !lean);
             e.setFloat("rainWet", surfaceWet.v);

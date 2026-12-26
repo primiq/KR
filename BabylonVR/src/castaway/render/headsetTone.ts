@@ -7,8 +7,16 @@ function wrap(src: string): string {
     if (src.includes("hsMainRaw")) return src;
     const re = /void\s+main\s*\(\s*(void)?\s*\)/;
     if (!re.test(src)) return src;
+    // Something see-through is blended over a picture that already went through the curve, where faint light added on top
+    // counts for far too much (clear water turned to milk). A shader that can say roughly what light is behind it (hsBehind)
+    // gets the colour that, blended this way, comes to what blending first and the curve afterwards would have given.
+    const plain = "gl_FragColor.rgb = hsTone(gl_FragColor.rgb);";
+    const blend = src.includes("hsBehind")
+        ? `if (hsBehind.r < 0.0) { ${plain} } else { float a = clamp(gl_FragColor.a, 0.0, 1.0); gl_FragColor.rgb = clamp((hsTone(gl_FragColor.rgb * a + hsBehind * (1.0 - a)) - hsTone(hsBehind) * (1.0 - a)) / max(a, 0.02), 0.0, 1.0); }`
+        : plain;
     // (the new main goes where the old one was: Babylon declares WebGL2's colour output just before the first main)
-    return src.replace(re, `void hsMainRaw();\n${ACES}\nvoid main(void) { hsMainRaw(); vec3 c = hsAces(max(gl_FragColor.rgb, vec3(0.0)) * 0.8); c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.35); gl_FragColor.rgb = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }\nvoid hsMainRaw()`);
+    return src.replace(re, `void hsMainRaw();\n${ACES}\nvec3 hsTone(vec3 x) { vec3 c = hsAces(max(x, vec3(0.0)) * 0.8); c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.08); return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
+void main(void) { hsMainRaw(); ${blend} }\nvoid hsMainRaw()`);
 }
 
 /**

@@ -177,6 +177,7 @@ uniform vec4 holeB[4];
 // boxes: the decks of rafts (same layout), so a wave rising over the logs is not drawn across the deck
 uniform vec4 boxA[8];
 uniform vec4 boxB[8];
+vec3 hsBehind = vec3(-1.0);
 void main(void) {
     for (int i = 0; i < 8; i++) {
         if (boxB[i].w < 0.5) continue;
@@ -215,13 +216,21 @@ void main(void) {
 #else
     bool under = camUnder > 0.5;
 #endif
-    // wind ripples on top of the swell: two sheets of them sliding over each other
+    // wind ripples on top of the swell: three sheets of them, each a third of the size of the last and sliding its own way.
+    // The finest is only there close to you, where you can make single ripples out
     vec2 q = vPos.xz;
     vec4 d1 = texture2D(detail, q * 0.071 + vec2(time * 0.0105, time * 0.017));
     vec4 d2 = texture2D(detail, vec2(q.y, -q.x) * 0.0213 + vec2(-time * 0.0052, time * 0.0034));
-    vec2 slope = (d1.rg - 0.5) * 0.17 + (vec2(-d2.g, d2.r) + vec2(0.5, -0.5)) * 0.2;
+    vec2 slope = (d1.rg - 0.5) * 0.3 + (vec2(-d2.g, d2.r) + vec2(0.5, -0.5)) * 0.2;
+    float nearK = 1.0 - smoothstep(6.0, 45.0, dist);
+#ifdef FINE
+    if (nearK > 0.0) {
+        vec4 d3 = texture2D(detail, vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 0.231 + vec2(time * 0.031, -time * 0.023));
+        slope += (d3.rg - 0.5) * 0.3 * nearK;
+    }
+#endif
     // (patches of ruffled and of smoother water, as gusts leave them)
-    slope *= 0.55 + 0.9 * d2.a;
+    slope *= 0.5 + 1.0 * d2.a;
     N = normalize(N + vec3(slope.x, 0.0, slope.y));
     // far off, each pixel holds many waves: their mean is a flat, slightly rough mirror, not one random wave facing you
     float farK = smoothstep(25.0, 260.0, dist);
@@ -247,34 +256,48 @@ void main(void) {
         // (where this point was on the screen when the mirror picture was taken: it is not redrawn every frame, and would
         //  otherwise slide about as you turn)
         vec4 rc = reflVP * vec4(vPos, 1.0);
-        vec2 suv = rc.xy / rc.w * 0.5 + 0.5 + N.xz * (0.045 / (1.0 + dist * 0.02));
-        vec2 edge = smoothstep(vec2(0.0), vec2(0.04), suv) * smoothstep(vec2(1.0), vec2(0.96), suv);
+        // (ripples smear a mirror image mostly up and down: three looks along that line, as far apart as the water is ruffled)
+        vec2 suv = rc.xy / rc.w * 0.5 + 0.5 + N.xz * vec2(0.09, 0.14) / (1.0 + dist * 0.03);
+        float smear = 0.022 / (1.0 + dist * 0.012);
+        vec2 edge = smoothstep(vec2(-0.12), vec2(-0.02), suv) * smoothstep(vec2(1.12), vec2(1.02), suv);
+#ifdef FINE
+        vec3 pr = texture2D(reflTex, clamp(suv, 0.002, 0.998)).rgb * 0.4 + texture2D(reflTex, clamp(suv + vec2(0.0, smear), 0.002, 0.998)).rgb * 0.3
+            + texture2D(reflTex, clamp(suv - vec2(0.0, smear), 0.002, 0.998)).rgb * 0.3;
+#else
         vec3 pr = texture2D(reflTex, clamp(suv, 0.002, 0.998)).rgb;
+#endif
         // (the mirror picture only holds for water below the eye: a wave face above the horizon would show the reflection
         // of whatever is under the sea plane there, so it fades back to the sky's own reflection)
         edge *= smoothstep(-0.01, 0.06, V.y);
         refl = mix(refl, pr, edge.x * edge.y);
-        // calm water a little more mirror-like than Fresnel alone, even looking straight down (where it is otherwise ~2%),
-        // so you can see yourself (and the palms) in it; not in the shallows, where you see the sand
-        fresnel = max(fresnel, 0.13 * smoothstep(0.05, 0.7, max(vPos.y - vSeabed, 0.0)) * edge.x * edge.y);
+        // (a touch more mirror-like than bare Fresnel, so you can still make yourself and the palms out in calm water)
+        fresnel = max(fresnel, 0.05 * smoothstep(0.05, 0.7, max(vPos.y - vSeabed, 0.0)) * edge.x * edge.y);
     }
 
     // Sun glitter: a sharp core plus a broad sheen.
     vec3 L = -sunDir;
     vec3 H = normalize(L + V);
     float NdH = max(dot(N, H), 0.0);
-    // (the needle-sharp core only near you; in the distance the broad sheen carries the sun's path)
-    float coreK = 1.0 / (1.0 + dist * dist * 0.00008);
-    vec3 spec = sunColor * (pow(NdH, 900.0) * 40.0 * coreK + pow(NdH, 120.0) * (0.8 + 1.0 * (1.0 - coreK)));
+    // (needle-sharp glints on single ripples near you; in the distance a broad sheen carries the sun's path)
+    float coreK = 1.0 / (1.0 + dist * dist * 0.00012);
+    vec3 spec = sunColor * (pow(NdH, 1400.0) * 55.0 * coreK + pow(NdH, 180.0) * (0.7 + 1.2 * (1.0 - coreK)));
 
     // Water body: absorption by depth, plus light scattered through wave crests.
     float depth = max(vPos.y - vSeabed, 0.0);
-    vec3 body = mix(shallowColor, deepColor, 1.0 - exp(-depth * 0.22));
+    // (how far the look goes through the water: straight down it is the depth, at a slant up to half as far again)
+    float path = depth / max(0.66, sqrt(1.0 - (1.0 - V.y * V.y) * 0.565));
+    // the water's own light: a pale turquoise haze over the shallows' bright sand, a clean dark blue over the deep
+    vec3 body = mix(shallowColor, vec3(0.006, 0.22, 0.33), 1.0 - exp(-depth * 0.35));
+    body = mix(body, deepColor, 1.0 - exp(-depth * 0.085));
     float sss = pow(max(dot(V, normalize(vec3(-L.x, 0.25, -L.z))), 0.0), 3.0) * clamp(vCrest * 2.5 + 0.2, 0.0, 1.0);
     body += shallowColor * sss * 0.6 * length(sunColor) * 0.2;
     body *= 0.4 * daylight + 0.6 * max(dot(N, L), 0.0) * length(sunColor) * 0.18;
 
-    vec3 col = under ? mix(body * 0.6, refl * 0.3, fresnel) : mix(body, refl, fresnel) + spec;
+    // clear tropical water: the sand shows through several metres of it (what the water does to the bottom's own colour is
+    // done where the bottom is drawn). clear: the share of the bottom's light that gets through; the rest is the body's
+    float clear = exp(-path * 0.24), alpha = 1.0 - (1.0 - fresnel) * clear;
+    // (divided by how solid the water is, as it is blended by that: the mirrored light and the glints keep their full strength)
+    vec3 col = under ? mix(body * 0.8 + shallowColor * 0.16 * daylight, refl * 0.35, fresnel) : (refl * fresnel + body * (1.0 - fresnel) * (1.0 - clear) + spec) / max(alpha, 0.02);
     // a storm: under a grey sky the sea reflects one flat grey and the swell vanishes into it. Shade it by its own shape
     // instead (the tops lighter, the steep sides dark, the crests lighter still), so you can see how big the waves are
     float storm = clamp((rough - 0.3) / 1.1, 0.0, 1.0);
@@ -288,8 +311,14 @@ void main(void) {
 
     // Foam: thin lines of it wash in along the depth contours, breaking up into lace behind them, thicker at the very edge;
     // and streaks on the steepest crests.
+    // (two sizes of bubbles over each other, torn by the slow noise, so it froths and thins instead of lying like a net)
     vec4 fm = texture2D(detail, q * 0.19 + vec2(time * 0.006, -time * 0.004) + N.xz * 0.05);
-    float lace = smoothstep(0.2, 0.62, fm.b + (fm.a - 0.5) * 0.5);
+#ifdef FINE
+    float froth = texture2D(detail, vec2(q.y, -q.x) * 0.67 + N.xz * 0.1 - vec2(time * 0.011, 0.0)).b;
+#else
+    float froth = 0.3 + 0.5 * d1.a * fm.b;
+#endif
+    float lace = smoothstep(0.32, 0.85, fm.b * 0.62 + froth * 0.5 + (fm.a - 0.5) * 0.7);
     float still = -vSeabed;                         // depth of the still water: the lines follow the shape of the shore
     float wob = (d2.a - 0.5) * 2.6 + (fm.a - 0.5) * 0.7;
     float ph = fract(still * 0.85 + time * 0.085 + wob);
@@ -302,8 +331,10 @@ void main(void) {
     float edge0 = clamp(shore * (0.25 + 0.9 * lace) + zone * wash * (lace * 0.9 + 0.35 * smoothstep(0.75, 1.0, wash)), 0.0, 1.0);
     // (a storm whips the sea white: whitecaps on every big crest, and they still show at night)
     float foam = clamp(edge0 + smoothstep(0.7 - 0.4 * storm, 1.0, vCrest) * lace * (0.8 + 0.7 * storm), 0.0, 1.0);
-    vec3 foamCol = vec3(0.9, 0.93, 0.97) * (vec3(0.38 * daylight) + sunColor * 0.13);
-    col = mix(col, max(foamCol, vec3(0.18 * storm)), foam * 0.8);
+    vec3 foamCol = vec3(0.9, 0.93, 0.97) * (vec3(0.45 * daylight) + sunColor * 0.2);
+    float fk = foam * 0.85, solid = mix(alpha, 1.0, fk);
+    col = mix(col * alpha, max(foamCol, vec3(0.18 * storm)), fk) / max(solid, 0.02);
+    alpha = solid;
     // the swell readable in the gloom: crests a shade lighter than the troughs
     col += vec3(0.03, 0.07, 0.075) * storm * clamp(vCrest * 1.4 + 0.35, 0.0, 1.2);
     // lightning lights the sea up for a moment (the surface, the foam, and the sky in it)
@@ -311,8 +342,6 @@ void main(void) {
     // Bioluminescence (Castaway's glowing nights): the breaking water and foam light up blue
     col += vec3(0.12, 0.62, 1.0) * bio * (foam * 1.6 + smoothstep(0.45, 1.0, vCrest) * 0.5 + shore * 0.4) * (0.7 + 0.3 * sin(time * 2.3 + vPos.x * 0.7 + vPos.z * 0.5));
 
-    // Shallow water is clear; deep water is opaque.
-    float alpha = clamp(1.0 - exp(-depth * 1.6) + fresnel * 0.6 + foam, 0.0, 1.0);
     if (under) alpha = 0.92;
     else alpha = max(alpha, storm);
 
@@ -326,6 +355,8 @@ void main(void) {
     haze = 1.0 - (1.0 - haze) * (1.0 - haze * 0.6);
     col = mix(col, horizon, haze);
     alpha = mix(alpha, 1.0, haze);
+    // (the sunlit bottom behind the water, for headsets: see render/headsetTone.ts)
+    if (!under) hsBehind = vec3(0.5, 0.48, 0.42) * exp(-vec3(0.85, 0.11, 0.075) * depth) * (vec3(0.45 * daylight) + sunColor * 0.2);
 
     gl_FragColor = vec4(col, alpha);
 }`;
@@ -498,7 +529,7 @@ export class Ocean {
                 attributes: ["position"],
                 uniforms: ["world", "viewProjection", "time", "waveA", "waveB", "seabedRect", "rippleRect", "rippleTexel", "cameraPos", "sunDir", "sunColor", "shallowColor", "deepColor", "daylight", "bio", "useRefl", "hzAway", "hzSun", "hzSunXZ", "flash", "rough", "camUnder", "cell", "reflVP", "holeA", "holeB", "boxA", "boxB"],
                 samplers: ["seabed", "ripples", "envMap", "reflTex", "detail"],
-                defines: [`#define NUM_WAVES ${n}`],
+                defines: [`#define NUM_WAVES ${n}`, ...(q === "mobile" ? [] : ["#define FINE"])],
                 needAlphaBlending: true,
             },
         );
@@ -507,8 +538,8 @@ export class Ocean {
         mat.setTexture("envMap", opts.env);
         mat.setColor3("sunColor", opts.sunColor);
         mat.setVector3("sunDir", opts.sunDirection.normalizeToNew());
-        mat.setColor3("shallowColor", new Color3(0.07, 0.62, 0.62));
-        mat.setColor3("deepColor", new Color3(0.004, 0.05, 0.12));
+        mat.setColor3("shallowColor", new Color3(0.02, 0.48, 0.53));
+        mat.setColor3("deepColor", new Color3(0.003, 0.035, 0.085));
         mat.onBindObservable.add(() => {
             const cam = scene.activeCamera!;
             const e = mat.getEffect()!;
@@ -567,7 +598,7 @@ export class Ocean {
             attributes: ["position"],
             uniforms: ["world", "viewProjection", "time", "cameraPos", "sunDir", "sunColor", "shallowColor", "deepColor", "daylight", "bio", "useRefl", "hzAway", "hzSun", "hzSunXZ", "flash", "rough", "rippleRect", "rippleTexel", "lakeRect", "reflVP", ...uniforms],
             samplers: ["ripples", "envMap", "reflTex", "detail", "lakeMask", ...samplers],
-            defines: ["#define LAKE"],
+            defines: ["#define LAKE", ...(this.opts.quality === "mobile" ? [] : ["#define FINE"])],
             needAlphaBlending: true,
         });
         mat.backFaceCulling = false;

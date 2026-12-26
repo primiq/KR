@@ -208,7 +208,7 @@ export class Atmosphere {
         const skyDay = new Color3(0.62, 0.76, 1.0), skyDusk = new Color3(0.95, 0.72, 0.66), skyNight = new Color3(0.42, 0.55, 0.95);
         fill.diffuse = Color3.Lerp(Color3.Lerp(skyDay, skyNight, nightK), skyDusk, dusk);
         fill.groundColor = Color3.Lerp(Color3.Lerp(new Color3(0.42, 0.33, 0.22), new Color3(0.12, 0.13, 0.2), nightK), new Color3(0.5, 0.38, 0.32), 0.6 * dusk);
-        fill.intensity = 0.25 * day + 0.7 * dusk + 0.16 * dusk * this.sun.intensity + 0.34 * nightK * (0.55 + 0.45 * up);
+        fill.intensity = 0.5 * day + 0.7 * dusk + 0.16 * dusk * this.sun.intensity + 0.34 * nightK * (0.55 + 0.45 * up);
         // eyes adapt: the dark is lifted a little (not so much that night looks like day)
         this.setExposure(1 + 0.22 * (1 - day) + 0.15 * dusk);
         const sm = this.sky.material as SkyMaterial;
@@ -219,7 +219,7 @@ export class Atmosphere {
         const skyY = Math.max(sy, SKY_MIN);
         this.skySun.set(this.sunDir.x, skyY, this.sunDir.z).normalize();
         sm.sunPosition = this.skySun.scale(100);
-        sm.luminance = lerp(0.8, 0.12, smoothstep(SKY_MIN, 0.5, skyY)) * (1 - nightK);
+        sm.luminance = lerp(0.8, 0.165, smoothstep(SKY_MIN, 0.5, skyY)) * (1 - nightK);
         // (the low sun's colours, painted over it in its own shader: see main)
         const sl = Math.hypot(this.sunDir.x, this.sunDir.z) || 1;
         sm.cameraOffset.set(this.dusk, this.sunDir.x / sl, this.sunDir.z / sl);

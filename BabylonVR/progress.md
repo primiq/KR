@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2026-12-30 (looks and speed pass on every platform)
+Last updated: 2026-12-31 (more photographic: water, plants, colour)
 
 ## The project in one paragraph
 
@@ -69,6 +69,22 @@ screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, 
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
+
+- **More photographic: water, plants, light and colour.**
+  - Water (`src/island/ocean.ts`): clear by path length, the bottom's own colour done in the terrain shader (`below`), three
+    ripple sheets and a smeared mirror on Medium and High (`#define FINE`), one read each on Low. Colour is blended so that
+    reflections and glints keep full strength over clear water. A headset tone-maps before blending, so the sea tells
+    `render/headsetTone.ts` what light is behind it (`hsBehind`); without that, clear water turns to milk there.
+  - Caustics: `causticTexture` (`src/island/tileNoise.ts`) traces light through waves once at the start. R is the web; G is two
+    webs already combined, so Low reads it once (two filtered reads cost 20 ms a frame in software rendering).
+  - Leaves (`render/leaves.ts`): drawn sprigs, crowns, a palm frond and a strip of grass, with mip levels of our own that keep
+    thin leaves from vanishing with distance. 512 px on Low, 1024 above. `buildPalm(seed, detail)` bends frond strips;
+    `userData.top` is the perch and the height used for felling. `leaf()` in `world/plants.ts` turns a hex into a natural green.
+  - Grass: `buildTurf` is strips of the grass picture. The swapped-in clumps had never received shadows (old bug, fixed).
+  - Colour: saturation curve 32 to 6, contrast 1.15 to 1.12, bloom only on real highlights, brighter shade.
+  - Cost, old against new: draws about the same everywhere; triangles facing inland from the beach High 1.53M to 1.65M, Medium 878k to
+    928k, Low, phone and headset unchanged; jungle slightly fewer. Full frames in software rendering on the phone profile:
+    sea 2 to 4% slower, jungle 9 to 14%, beach about 10% or more. Startup unchanged. Not yet tried on a real phone or Quest.
 
 - **Looks and speed pass on every platform** (five parallel passes, merged and measured together). Draw calls and
   triangles looking inland from the beach, before and after: High 1037 / 3.3M to 293 / 1.53M, Medium 1279 / 1.76M to

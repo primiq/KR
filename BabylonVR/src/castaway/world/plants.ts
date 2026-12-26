@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { mulberry32 } from '../core/noise';
 import { GeoBuilder, Vtx, addBlob, addTrunk, hex } from './geo';
 
+/** a leaf's colour: real leaves are far darker and greyer than a paint-box green, with a good deal of blue in them */
+const leaf = (h: string) => {
+  const c = hex(h), l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  // (never redder than green: that marks bark, see render/foliage.ts)
+  const r = c.r + (l * 0.9 - c.r) * 0.5, g = c.g + (l * 1.05 - c.g) * 0.5, b = c.b + (l * 0.5 - c.b) * 0.6;
+  return c.setRGB(Math.min(r, g * 0.96) * 0.72, g * 0.72, b * 0.72);
+};
+
 /** (the crown texture's solid middle: render/leaves.ts crownTexture: its middle u, v and how far out there is no gap) */
 const CORE_UV: [number, number, number] = [0.47, 0.47, 0.26];
 
@@ -15,100 +23,76 @@ function addRoots(b: GeoBuilder, rnd: () => number, n: number, spread: number, s
   }
 }
 
-/** Palm tree: leaning ringed trunk, ~11 drooping pinnate fronds with real leaflets, coconuts. */
-/** `lite`: the near version for phones and headsets: plainer trunk, roots, nuts and frond spines, the same fronds */
-/** `far`: the far-away version of the same palm (same random draws, so the same shape): a plainer trunk, coarse roots and
- *  nuts, a shorter rachis and three wide leaflets a side instead of `leaflets`, about a third of the triangles */
-export function buildPalm(seed: number, leaflets: number, far = false, lite = false): THREE.BufferGeometry {
-  const rnd = mulberry32(seed);
+/** Palm tree: a leaning ringed trunk under a crown of long arching fronds: young ones upright in the middle, full ones
+ *  reaching out, old ones hanging down, a dead one or two brown against the trunk. Each frond is a bent strip of the frond
+ *  picture (render/leaves.ts frondTexture), folded along its spine, its leaflets hanging lower the further out they are.
+ *  `detail`: 2 close up, 1 the near version for phones and headsets, 0 far away. The same random draws, so the same palm. */
+export function buildPalm(seed: number, detail: 0 | 1 | 2 = 2): THREE.BufferGeometry {
+  const rnd = mulberry32(seed), far = detail === 0, lite = detail === 1;
   const b = new GeoBuilder();
   const H = 7.5 + rnd() * 4.5;
   const { top } = addTrunk(b, {
-    H, r0: 0.3, r1: 0.14, lean: 0.8 + rnd() * 2.6, leanAng: rnd() * Math.PI * 2,
-    rings: far ? 6 : lite ? 9 : 14, radial: far ? 5 : lite ? 6 : 7, c0: hex('#7d6a54'), c1: hex('#a08b72'), bulge: 0.14, swayAmp: 0.55, band: 0.36,
+    H, r0: 0.25, r1: 0.12, lean: 0.8 + rnd() * 2.6, leanAng: rnd() * Math.PI * 2,
+    rings: far ? 6 : lite ? 9 : 14, radial: far ? 5 : lite ? 7 : 9, c0: hex('#6f6456'), c1: hex('#978976'), bulge: 0.14, swayAmp: 0.55, band: 0.36,
   });
+  addRoots(b, rnd, 5, 0.22, 0.17, hex('#54483a'), hex('#7a6d5c'), far || lite);
 
-  addRoots(b, rnd, 5, 0.26, 0.2, hex('#5f4d3a'), hex('#8d7a64'), far || lite);
-
-  const nFronds = 11 + Math.floor(rnd() * 3);
-  const darkLeaf = hex('#2e6a1a'), lightLeaf = hex('#a9cc44');
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  const sway0 = 0.55;
-
+  const nLive = 19, nFronds = nLive + 2, golden = Math.PI * (3 - Math.sqrt(5)), sway0 = 0.55, up = new THREE.Vector3(0, 1, 0);
+  const young = leaf('#c4da62'), full = leaf('#98c04e'), old = leaf('#b4b858');
+  const segs = far ? 3 : lite ? 5 : 8;
+  let apex = top.clone();
   for (let f = 0; f < nFronds; f++) {
-    const a = f * golden + rnd() * 0.3;
-    const dirH = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-    const side = new THREE.Vector3(-dirH.z, 0, dirH.x);
-    const L = 3.3 + rnd() * 1.7;
-    const pitch0 = 0.25 + rnd() * 0.75 + (f % 3 === 0 ? 0.5 : 0); // some fronds point up
-    const droop = 1.1 + rnd() * 0.9;
-    const maxLL = 0.95 + rnd() * 0.35;
-    const tint = 0.85 + rnd() * 0.3;
-
-    // sample the rachis
-    const steps = 14;
-    const pts: THREE.Vector3[] = [top.clone()];
-    const tans: THREE.Vector3[] = [];
-    let ang = pitch0;
-    for (let i = 1; i <= steps; i++) {
-      const s = i / steps;
-      ang = pitch0 - droop * Math.pow(s, 1.4);
-      const tan = new THREE.Vector3().addScaledVector(dirH, Math.cos(ang)).add(new THREE.Vector3(0, Math.sin(ang), 0));
-      tans.push(tan);
-      pts.push(pts[i - 1].clone().addScaledVector(tan, L / steps));
+    const dead = f >= nLive, age = dead ? 1 : f / (nLive - 1);   // 0 the newest, in the middle; 1 the oldest, hanging
+    const a = f * golden + rnd() * 0.35, L = (3.5 + rnd() * 1.1) * (0.8 + 0.4 * Math.sin(Math.PI * Math.min(1, age * 0.75 + 0.22)));
+    const pitch = dead ? -1.0 - rnd() * 0.25 : 1.32 - 1.75 * Math.pow(age, 0.85) + (rnd() - 0.5) * 0.24, droop = dead ? 0.45 : 0.95 + rnd() * 0.55 - age * 0.25;
+    const twist = (rnd() - 0.5) * 1.1, half = (0.72 + rnd() * 0.16) * (dead ? 0.6 : 1), tone = 0.86 + rnd() * 0.26, bendA = (rnd() - 0.5) * 0.5;
+    const col = dead ? hex('#8a6a42').multiplyScalar(tone) : young.clone().lerp(full, Math.min(1, age * 3)).lerp(old, Math.max(0, age - 0.72) * 2.4).multiplyScalar(tone);
+    // the spine, worked out finely whatever the detail (its highest point is where a bird sits)
+    const FINE = 24, pts = [top.clone().add(new THREE.Vector3(Math.cos(a) * 0.08, 0.02 - age * 0.12, Math.sin(a) * 0.08))], tan: THREE.Vector3[] = [];
+    for (let i = 0; i < FINE; i++) {
+      const s = (i + 0.5) / FINE, e = Math.max(-1.45, pitch - droop * Math.pow(s, 1.5) * 1.5), h = a + bendA * s * s;
+      const t = new THREE.Vector3(Math.cos(h) * Math.cos(e), Math.sin(e), Math.sin(h) * Math.cos(e));
+      tan.push(t);
+      pts.push(pts[i].clone().addScaledVector(t, L / FINE));
+      if (pts[i + 1].y > apex.y) apex = pts[i + 1];
     }
-    const at = (s: number) => {
-      const x = s * steps, i = Math.min(steps - 1, Math.floor(x)), t = x - i;
-      return { p: pts[i].clone().lerp(pts[i + 1], t), tan: tans[i] };
-    };
-
-    // rachis ribbon (far: every other segment, twice as long)
-    const rs = far || lite ? 2 : 1;
-    for (let i = 0; i < steps; i += rs) {
-      const s0 = i / steps, s1 = (i + rs) / steps;
-      const w0 = 0.05 * (1 - s0 * 0.7), w1 = 0.05 * (1 - s1 * 0.7);
-      const c0 = darkLeaf.clone().multiplyScalar(0.8);
-      const mk = (p: THREE.Vector3, w: number, sg: number, s: number): Vtx => ({
-        p: p.clone().addScaledVector(side, w * sg), c: c0, s: sway0 + 0.45 * s, f: 0.2 * s,
+    // rows across it: the spine in the middle, one (far) or two points out along the leaflets each side
+    const cols = far || lite ? [-1, 0, 1] : [-1, -0.5, 0, 0.5, 1];
+    const row = (i: number): Vtx[] => {
+      const s = i / segs, k = Math.min(FINE - 1, Math.floor(s * FINE)), p = pts[Math.round(s * FINE)], t = tan[k];
+      const side = new THREE.Vector3().crossVectors(t, up).normalize().applyAxisAngle(t, twist * s), top0 = new THREE.Vector3().crossVectors(side, t).normalize();
+      // (no wider than the leaflets reach there, so little of each strip is empty picture)
+      const wide = Math.min(1, (0.5 + 2.6 * s) * Math.pow(Math.max(0.02, 1 - Math.pow(s, 2.8)), 0.6) + 0.04);
+      return cols.map((c0) => {
+        const c = c0 * wide;
+        // (the leaflets hang: steeper further out, and more so on old fronds)
+        const o = Math.abs(c), hang = dead ? 1.15 : (0.28 + 0.42 * age + 0.2 * s) * (0.45 + 0.75 * o), w = half * o, sg = Math.sign(c);
+        const q = p.clone().addScaledVector(side, sg * w * Math.cos(hang)).addScaledVector(top0, -w * Math.sin(hang));
+        const n = top0.clone().multiplyScalar(Math.cos(hang)).addScaledVector(side, sg * Math.sin(hang) * 0.9);
+        // (leaning to the sky a little: light comes through a frond, so its under side is never as dark as a board's)
+        n.addScaledVector(up, 0.25).normalize();
+        const shade = 0.72 + 0.28 * Math.min(1, s * 3);
+        return { p: q, n, c: col.clone().multiplyScalar(shade), s: sway0 + 0.45 * s + 0.1 * o, f: (0.25 * s + 0.5 * o) * (dead ? 0.4 : 1), uv: [s * 0.94, 0.47 + c * 0.47] };
       });
-      b.quad(mk(pts[i], w0, -1, s0), mk(pts[i], w0, 1, s0), mk(pts[i + rs], w1, 1, s1), mk(pts[i + rs], w1, -1, s1));
-    }
-
-    // leaflets on both sides (far: the random draws still run for every near leaflet, so the next frond comes out the same)
-    const nl = far ? 3 : leaflets;
-    for (let j = 0; j < leaflets; j++) if (far) { rnd(); rnd(); rnd(); rnd(); }
-    for (let j = 0; j < nl; j++) {
-      const s = 0.1 + (0.88 * (j + 0.5)) / nl;
-      const ds = (0.88 / nl) * 0.9;
-      const { p: pm, tan } = at(s);
-      const pa = at(Math.max(0, s - ds)).p, pb = at(Math.min(1, s + ds)).p;
-      const ll = maxLL * Math.sin(Math.PI * Math.pow(s, 0.75)) * (0.55 + 0.45 * (1 - s)) + 0.15;
-      for (const sg of [-1, 1]) {
-        const out = side.clone().multiplyScalar(sg).multiplyScalar(0.9)
-          .addScaledVector(tan, 0.5)
-          .add(new THREE.Vector3(0, -0.5 - 0.5 * s, 0)).normalize();
-        const tip = pm.clone().addScaledVector(out, ll);
-        const jitter = far ? 1 : 0.9 + rnd() * 0.2;
-        const cb = darkLeaf.clone().lerp(lightLeaf, 0.25 + 0.2 * s).multiplyScalar(tint * jitter);
-        const ct = darkLeaf.clone().lerp(lightLeaf, 0.75 + 0.2 * (far ? 0.5 : rnd())).multiplyScalar(tint * jitter);
-        const swayB = sway0 + 0.45 * s;
-        b.tri(
-          { p: pa, c: cb, s: swayB, f: 0.2 * s },
-          { p: pb, c: cb, s: swayB, f: 0.2 * s },
-          { p: tip, c: ct, s: swayB + 0.12, f: 1 },
-        );
-      }
+    };
+    let prev = row(0);
+    for (let i = 1; i <= segs; i++) {
+      const next = row(i);
+      for (let j = 0; j + 1 < cols.length; j++) b.quad(prev[j], next[j], next[j + 1], prev[j + 1]);
+      prev = next;
     }
   }
 
   // coconuts
-  const nuts = 2 + Math.floor(rnd() * 3);
+  const nuts = 4 + Math.floor(rnd() * 4);
   for (let i = 0; i < nuts; i++) {
-    const a = rnd() * Math.PI * 2;
-    addBlob(b, top.clone().add(new THREE.Vector3(Math.cos(a) * 0.22, -0.25 - rnd() * 0.15, Math.sin(a) * 0.22)),
-      0.15, hex('#3a2a18'), hex('#6a4a28'), { lump: 0.05, upBias: 0, sway: sway0, coarse: far || lite });
+    const a = rnd() * Math.PI * 2, green = rnd() < 0.55;
+    addBlob(b, top.clone().add(new THREE.Vector3(Math.cos(a) * 0.23, -0.2 - rnd() * 0.24, Math.sin(a) * 0.23)),
+      0.125, green ? leaf('#5f7426') : hex('#4a3722'), green ? leaf('#a3a84a') : hex('#7d6040'), { lump: 0.05, upBias: 0, sway: sway0, squash: 1.18, coarse: far || lite });
   }
-  return b.build();
+  const g = b.build();
+  g.userData.top = [apex.x, apex.y, apex.z];
+  return g;
 }
 
 /** a bough from the trunk to a clump of the crown: three-sided, tapering, its foot `at` a height up the trunk */
@@ -136,8 +120,8 @@ export function buildJungleTree(seed: number, detail: 0 | 1 | 2 = 2): THREE.Buff
     rings: coarse ? 5 : detail === 1 ? 7 : 10, radial: coarse ? 5 : 7, c0: hex('#6b5640'), c1: hex('#816a50'), bulge: 0.35, swayAmp: 0.25, band: 1.2,
   });
   addRoots(b, rnd, 6, 0.42, 0.34, hex('#4a3a2a'), hex('#6e5942'), detail < 2);
-  const dark = [hex('#2c5c1e'), hex('#33661f'), hex('#3f701d')];
-  const light = [hex('#7fae38'), hex('#93b93e'), hex('#6da43e')];
+  const dark = [leaf('#2c5c1e'), leaf('#33661f'), leaf('#3f701d')];
+  const light = [leaf('#7fae38'), leaf('#93b93e'), leaf('#6da43e')];
   interface Clump { c: THREE.Vector3; r: number; k: number; seed: number; lump: number }
   const clumps: Clump[] = [];
   const nc = 5 + Math.floor(rnd() * 3);
@@ -231,17 +215,17 @@ export function buildBush(seed: number, mode: 'plain' | 'berry' | 'bare' = 'plai
   //  them is not all one colour)
   const tint = rnd();
   const greens: [THREE.Color, THREE.Color][] = (tint < 0.33
-    ? [[hex('#3e6e1a'), hex('#a8cc4c')], [hex('#46741c'), hex('#b8d456')], [hex('#386a20'), hex('#98c248')], [hex('#4c7a1e'), hex('#c4d860')]]
+    ? [[leaf('#3e6e1a'), leaf('#a8cc4c')], [leaf('#46741c'), leaf('#b8d456')], [leaf('#386a20'), leaf('#98c248')], [leaf('#4c7a1e'), leaf('#c4d860')]]
     : tint < 0.58
-      ? [[hex('#2a6430'), hex('#78c070')], [hex('#2e6a2c'), hex('#86c868')], [hex('#245e34'), hex('#6cb878')], [hex('#336e2a'), hex('#94cc64')]]
-      : [[hex('#346c22'), hex('#8cc44c')], [hex('#3a7220'), hex('#9ccc48')], [hex('#2e6628'), hex('#80bc54')], [hex('#42762a'), hex('#acd058')]]);
+      ? [[leaf('#2a6430'), leaf('#78c070')], [leaf('#2e6a2c'), leaf('#86c868')], [leaf('#245e34'), leaf('#6cb878')], [leaf('#336e2a'), leaf('#94cc64')]]
+      : [[leaf('#346c22'), leaf('#8cc44c')], [leaf('#3a7220'), leaf('#9ccc48')], [leaf('#2e6628'), leaf('#80bc54')], [leaf('#42762a'), leaf('#acd058')]]);
   const bark0 = hex('#4a3420'), bark1 = hex('#6a4a2c');
   for (let i = 0; i < 4; i++) {
     const a = rnd() * Math.PI * 2, lean = 0.25 + rnd() * 0.2;
     if (!far) addTrunk(b, { H: cy + 0.1, r0: 0.035, r1: 0.015, lean, leanAng: a, rings: 2, radial: 3, c0: bark0, c1: bark1, bulge: 0, swayAmp: 0.2, band: 0.3 });
   }
-  // the dark heart of the bush, so you never see through the gaps between the cards
-  addBlob(b, new THREE.Vector3(0, cy, 0), Math.min(W, Hc) * 0.78, hex('#1e4214'), hex('#3a6a22'), { lump: 0.2, upBias: 0.2, sway: 0.35, flutter: 0.2, squash: Hc / W, seed, coarse: true });
+  // the dark heart of the bush, leafy itself, so you hardly ever see through the gaps between the cards
+  addBlob(b, new THREE.Vector3(0, cy, 0), Math.min(W, Hc) * 0.62, leaf('#24481a'), leaf('#46722c'), { lump: 0.2, upBias: 0.2, sway: 0.35, flutter: 0.2, squash: Hc / W, seed, coarse: true, uv: [0.47, 0.44, 0.2] });
   const centre = new THREE.Vector3(0, cy, 0);
   // a leaf card: two crossed quads at c, facing out from the crown (normals point out from it, so the crown shades as a whole)
   const card = (c: THREE.Vector3, size: number, g: [THREE.Color, THREE.Color], sway: number) => {
@@ -262,10 +246,12 @@ export function buildBush(seed: number, mode: 'plain' | 'berry' | 'bare' = 'plai
       b.quad(v(-1, -1, dark, 0, 0), v(1, -1, dark, 0.94, 0), v(1, 1, light, 0.94, 0.94), v(-1, 1, light, 0, 0.94));
     }
   };
-  const N = far ? 12 : 26 + Math.floor(rnd() * 6);
+  const N = far ? 13 : 34 + Math.floor(rnd() * 6);
   for (let i = 0; i < N; i++) {
-    const u = rnd() * 1.8 - 0.65, th = rnd() * Math.PI * 2, rr = Math.sqrt(1 - Math.min(1, u * u));
-    const c = new THREE.Vector3(Math.cos(th) * rr * W * 0.8, cy + u * Hc * 0.9, Math.sin(th) * rr * W * 0.8);
+    const u = 1 - (1.7 * (i + 0.3 + 0.4 * rnd())) / N, th = i * 2.39996 + rnd() * 0.5, rr = Math.sqrt(1 - Math.min(1, u * u));
+    // (some sprigs shoot out past the rest, others sit deep: a wild shrub, not a clipped ball)
+    const out = 0.6 + 0.42 * rnd() + (i % 5 === 0 ? 0.16 : 0);
+    const c = new THREE.Vector3(Math.cos(th) * rr * W * out, cy + u * Hc * (out + 0.08), Math.sin(th) * rr * W * out);
     const sway = 0.35 + 0.25 * (u + 0.6);
     card(c, (far ? 0.75 : 0.5) + rnd() * 0.18, greens[Math.floor(rnd() * greens.length)], sway);
   }
@@ -289,7 +275,7 @@ export function buildBush(seed: number, mode: 'plain' | 'berry' | 'bare' = 'plai
     const fc = [hex('#ff5a6e'), hex('#ffd84a'), hex('#ff8a3c'), hex('#f06be0')][Math.floor(rnd() * 4)];
     for (let i = 0; i < 8; i++) {
       const s = onSurface();
-      if (!far || i % 2 === 0) addBlob(b, s.p, far ? 0.095 : 0.08, fc, fc.clone().lerp(hex('#ffffff'), 0.3), { lump: 0.1, upBias: 0.3, sway: s.sway, flutter: 0.55, squash: 0.6, coarse: true, tiny: far });
+      if (!far || i % 2 === 0) addBlob(b, s.p, far ? 0.06 : 0.045, fc, fc.clone().lerp(hex('#ffffff'), 0.3), { lump: 0.1, upBias: 0.3, sway: s.sway, flutter: 0.55, squash: 0.6, coarse: true, tiny: far });
     }
   }
   return b.build();
@@ -322,26 +308,24 @@ export function buildGrassTuft(far = false, baseCol = '#608a26', tipCol = '#c8d8
 }
 
 /**
- * A piece of turf: blades spread over a disc of radius `spread` rather than fanning out of one point, so neighbouring
- * pieces run together into one lawn instead of standing about as separate spiky bunches. Dark at the foot (the ground's own
- * green), lighter towards the tips, short and tall blades mixed, each leaning and arching its own way.
- * `far`: fewer and wider blades. Each blade is three triangles.
+ * A piece of turf: strips of the grass picture (render/leaves.ts grassTexture, some twenty fine blades each) standing at
+ * every angle over a disc of radius `spread`, each bowing over at the top, so neighbouring pieces run together into one
+ * meadow. `rows`: 2 bends each strip halfway up, 1 leaves it straight. Dark at the foot in the picture itself.
  */
-export function buildTurf(blades: number, spread: number, wide = 1, seed = 5): THREE.BufferGeometry {
+export function buildTurf(strips: number, spread: number, width: number, rows: 1 | 2 = 2, seed = 5): THREE.BufferGeometry {
   const rnd = mulberry32(seed), b = new GeoBuilder();
-  const base = hex('#436a1f'), tip = [hex('#8fb342'), hex('#a3bf4c'), hex('#7da53c')], straw = hex('#c0bb66');
-  for (let i = 0; i < blades; i++) {
-    const a = i * 2.39996 + rnd() * 0.7, r = spread * Math.sqrt((i + 0.35) / blades), ox = Math.cos(a) * r, oz = Math.sin(a) * r;
-    const tall = rnd(), H = 0.2 + 0.36 * tall * tall + (i % 4 === 0 ? 0.1 : 0), la = rnd() * Math.PI * 2, arch = H * (0.12 + rnd() * 0.36);
-    const dir = new THREE.Vector3(Math.cos(la), 0, Math.sin(la)), side = new THREE.Vector3(-dir.z, 0, dir.x);
-    const w = (0.013 + rnd() * 0.01) * wide, ct = tip[i % 3].clone().lerp(straw, i % 5 === 2 ? 0.55 : rnd() * 0.12), cm = base.clone().lerp(ct, 0.55);
-    // (lit nearly as the ground is, leaning a little: blades side by side catch the light differently)
-    const n = new THREE.Vector3(dir.x * 0.3, 1, dir.z * 0.3).normalize();
-    const v = (t: number, sg: number, wd: number, c: THREE.Color): Vtx => ({
-      p: new THREE.Vector3(ox, H * t * (1 - 0.18 * t), oz).addScaledVector(dir, arch * t * t).addScaledVector(side, wd * sg), n, c, s: Math.max(0, t) ** 1.6 * H * 1.1, f: Math.max(0, t) * 0.4,
+  for (let i = 0; i < strips; i++) {
+    const a = i * 2.39996 + rnd() * 0.5, r = spread * Math.sqrt((i + 0.2) / strips), ya = i * 1.2 + rnd() * 0.7, H = 0.33 + rnd() * 0.16;
+    const side = new THREE.Vector3(Math.cos(ya), 0, Math.sin(ya)), dir = new THREE.Vector3(-side.z, 0, side.x), bow = H * (0.18 + rnd() * 0.3) * (i & 1 ? 1 : -1);
+    const u0 = rnd(), du = (width / (H * 2)) * (0.9 + rnd() * 0.2) * (rnd() < 0.5 ? -1 : 1), k = 0.88 + rnd() * 0.24, warm = 0.95 + rnd() * 0.1;
+    const o = new THREE.Vector3(Math.cos(a) * r, -0.03, Math.sin(a) * r);
+    // (lit nearly as the ground is, leaning a little)
+    const n = new THREE.Vector3(dir.x * 0.22, 1, dir.z * 0.22).normalize();
+    const v = (sg: number, t: number): Vtx => ({
+      p: o.clone().addScaledVector(side, (sg * width) / 2).addScaledVector(dir, bow * t * t).add(new THREE.Vector3(0, H * t * (1 - 0.1 * t), 0)),
+      n, c: new THREE.Color(Math.min(k * warm, k), k, k * 0.95), s: Math.pow(t, 1.6) * H * 1.1, f: t * 0.4, uv: [u0 + (sg * 0.5 + 0.5) * du, t * 0.985],
     });
-    b.quad(v(-0.12, -1, w * 0.8, base), v(-0.12, 1, w * 0.8, base), v(0.5, 1, w * 0.86, cm), v(0.5, -1, w * 0.86, cm));
-    b.tri(v(0.5, -1, w * 0.86, cm), v(0.5, 1, w * 0.86, cm), v(1, 0, 0, ct));
+    for (let j = 0; j < rows; j++) b.quad(v(-1, j / rows), v(1, j / rows), v(1, (j + 1) / rows), v(-1, (j + 1) / rows));
   }
   return b.build();
 }

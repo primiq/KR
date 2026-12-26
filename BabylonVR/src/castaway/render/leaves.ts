@@ -1,138 +1,237 @@
-import { Constants, DynamicTexture, RawTexture, type Scene, Texture } from "@babylonjs/core";
+import { Constants, RawTexture, type Scene, type ThinEngine } from "@babylonjs/core";
 
-let LEAVES: DynamicTexture | null = null;
+// The plants' leaf pictures, drawn once at the start and cut out by their alpha: a coconut palm's frond, a strip of grass,
+// a sprig for the bushes and a spray for the jungle trees' crowns. Leaves have a midrib, veins, one half in more light than
+// the other, and each its own shade. Near white where a plant's own colours tint them.
+//
+// Layout shared by all but the grass: the picture lies in the square from (0, 0) to (0.94, 0.94); a solid white patch in the
+// top right corner (LEAF_SOLID in world/geo.ts) is for the parts of a plant that are not leaf cards (trunks, berries).
+
+const R0 = 0.94;
+/** the alpha the materials cut at (vegetation.ts) */
+export const LEAF_CUT = 0.42;
+let size = 1024;
+/** small GPUs: pictures half the size (call before the first is made) */
+export function smallLeaves() { size = 512; }
+
+function rng(seed: number) { return () => ((seed = (seed * 16807) % 2147483647) / 2147483647); }
+function sheet(w: number, h: number) {
+    const cv = document.createElement("canvas");
+    cv.width = w; cv.height = h;
+    return cv.getContext("2d", { willReadFrequently: true })!;
+}
+type RGB = [number, number, number];
+const css = (c: RGB, k = 1) => `rgb(${Math.min(255, Math.round(c[0] * k))},${Math.min(255, Math.round(c[1] * k))},${Math.min(255, Math.round(c[2] * k))})`;
 
 /**
- * The bushes' leaf cards: a sprig of leaves drawn once into a texture (pale, so each card's own green tints it), cut out
- * by its alpha. Its stem is at the bottom middle of the square from (0, 0) to (0.94, 0.94); a solid white patch in the top
- * right corner (LEAF_SOLID in world/geo.ts) is for the parts of a bush that are not cards.
+ * The drawing as a texture with mip levels of its own: each level's colours are averaged from the leaves only (no dark or
+ * white rims), and its alpha is lifted until as much of it passes the cut as in the full picture. (Plain mip levels average
+ * thin leaves away: a frond turned to a few threads ten metres off.)
  */
-export function leafTexture(scene: Scene): DynamicTexture {
-    if (LEAVES) return LEAVES;
-    const S = 512, R = S * 0.94;
-    const t = new DynamicTexture("bushLeaves", S, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
-    const ctx = t.getContext() as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, S, S);
-    let seed = 7;
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    // canvas y runs down; the sprite's bottom (v = 0) is the canvas bottom
-    const x0 = R / 2, y0 = S - 2;
-    const leaf = (x: number, y: number, ang: number, len: number, wid: number, shade: number) => {
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(ang);
-        const g = ctx.createLinearGradient(0, 0, 0, -len);
-        const a = Math.round(255 * shade), b = Math.round(255 * Math.min(1, shade + 0.18));
-        g.addColorStop(0, `rgb(${a},${a},${a})`);
-        g.addColorStop(1, `rgb(${b},${b},${b})`);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.bezierCurveTo(wid, -len * 0.25, wid * 0.8, -len * 0.75, 0, -len);
-        ctx.bezierCurveTo(-wid * 0.8, -len * 0.75, -wid, -len * 0.25, 0, 0);
-        ctx.fill();
-        // the midrib and a darker edge on one side, so the leaf has some form
-        ctx.strokeStyle = `rgba(0,0,0,0.22)`;
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(0, -len * 0.92); ctx.stroke();
-        ctx.fillStyle = "rgba(0,0,0,0.12)";
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.bezierCurveTo(-wid, -len * 0.25, -wid * 0.8, -len * 0.75, 0, -len);
-        ctx.lineTo(0, 0);
-        ctx.fill();
-        ctx.restore();
-    };
-    // a few stems fanning up from the bottom, leaves alternating along them
-    for (let s = 0; s < 3; s++) {
-        const sa = (s - 1) * 0.42 + (rnd() - 0.5) * 0.15, sl = R * (0.78 + rnd() * 0.12);
-        const ex = x0 + Math.sin(sa) * sl, ey = y0 - Math.cos(sa) * sl;
-        ctx.strokeStyle = "rgb(150,140,110)";
-        ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(ex, ey); ctx.stroke();
-        const n = 7;
-        for (let i = 1; i <= n; i++) {
-            const k = i / (n + 0.6), px = x0 + (ex - x0) * k, py = y0 + (ey - y0) * k;
-            const side = i % 2 ? 1 : -1, len = R * (0.2 + 0.08 * (1 - k)) * (0.85 + rnd() * 0.3);
-            leaf(px, py, sa + side * (0.75 + rnd() * 0.35), len, len * 0.36, 0.72 + rnd() * 0.22);
-        }
-        leaf(ex, ey, sa + (rnd() - 0.5) * 0.3, R * 0.2, R * 0.07, 0.85);
+function leafSheet(scene: Scene, name: string, ctx: CanvasRenderingContext2D, solid: boolean, wrapU = false): RawTexture {
+    const W = ctx.canvas.width, H = ctx.canvas.height, img = ctx.getImageData(0, 0, W, H).data;
+    let px = new Float32Array(W * H * 4), w = W, h = H, pass = 0;
+    const patch = Math.round(W * 0.043);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        // (canvas rows run down, texture rows up)
+        const o = (y * W + x) * 4, q = ((H - 1 - y) * W + x) * 4;
+        const white = solid && x >= W - patch && y < patch, a = white ? 1 : img[o + 3] / 255;
+        for (let c = 0; c < 3; c++) px[q + c] = (white ? 255 : img[o + c]) * a;
+        px[q + 3] = a;
+        if (a > LEAF_CUT) pass++;
     }
-    // the solid patch
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(S - 22, 0, 22, 22);
+    const share = pass / (W * H), levels: Uint8Array[] = [];
+    let mid: RGB = [150, 150, 142];
+    for (;;) {
+        const n = w * h, out = new Uint8Array(n * 4), hist = new Uint32Array(1025);
+        let sr = 0, sg = 0, sb = 0, sa = 0;
+        for (let i = 0; i < n; i++) { hist[Math.min(1024, Math.floor(px[i * 4 + 3] * 1024))]++; sr += px[i * 4]; sg += px[i * 4 + 1]; sb += px[i * 4 + 2]; sa += px[i * 4 + 3]; }
+        if (levels.length === 0) mid = [sr / sa, sg / sa, sb / sa];
+        // (the alpha that `share` of the pixels are above: it becomes the cut)
+        let k = 1;
+        if (levels.length) { let c = 0, t = 1024; while (t > 1 && c + hist[t] < share * n) c += hist[t--]; k = Math.min(6, Math.max(1, LEAF_CUT / ((t + 0.5) / 1024))); }
+        for (let i = 0; i < n; i++) {
+            const a = px[i * 4 + 3];
+            for (let c = 0; c < 3; c++) out[i * 4 + c] = a > 0.004 ? px[i * 4 + c] / a : mid[c];
+            out[i * 4 + 3] = Math.min(255, Math.round(a * k * 255));
+        }
+        levels.push(out);
+        if (w === 1 && h === 1) break;
+        const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), nx = new Float32Array(nw * nh * 4), dx = w > 1 ? 1 : 0, dy = h > 1 ? 1 : 0;
+        for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) for (let c = 0; c < 4; c++) {
+            const a = (y * (dy + 1) * w + x * (dx + 1)) * 4 + c;
+            nx[(y * nw + x) * 4 + c] = (px[a] + px[a + dx * 4] + px[a + dy * w * 4] + px[a + (dy * w + dx) * 4]) / 4;
+        }
+        px = nx; w = nw; h = nh;
+    }
+    const t = RawTexture.CreateRGBATexture(levels[0], W, H, scene, true, false, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
+    const eng = scene.getEngine() as unknown as ThinEngine;
+    for (let l = 1; l < levels.length; l++) eng._uploadDataToTextureDirectly(t.getInternalTexture()!, levels[l], 0, l);
+    t.name = name;
     t.hasAlpha = true;
-    t.update(true);
-    LEAVES = t;
+    t.anisotropicFilteringLevel = size > 512 ? 4 : 1;
+    t.wrapU = wrapU ? Constants.TEXTURE_WRAP_ADDRESSMODE : Constants.TEXTURE_CLAMP_ADDRESSMODE;
+    t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
     return t;
 }
 
-let CROWN: RawTexture | null = null;
-
-/**
- * The jungle trees' leaf cards: a whole ragged spray of broad leaves (dark ones deep inside, lighter ones on top, tips
- * standing out all round), pale so each card's own green tints it. The same layout as leafTexture: the spray in the
- * square from (0, 0) to (0.94, 0.94), a solid white patch in the top right corner for the trunk and the crown's core.
- * The see-through pixels hold a mid leaf shade, not black, so the smaller mip levels have no dark rims.
- */
-export function crownTexture(scene: Scene): RawTexture {
-    if (CROWN) return CROWN;
-    const S = 512, R = S * 0.94, cx = R / 2, cy = S - R / 2;
-    const cv = document.createElement("canvas");
-    cv.width = cv.height = S;
-    const ctx = cv.getContext("2d")!;
-    let seed = 11;
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const leaf = (x: number, y: number, ang: number, len: number, wid: number, shade: number) => {
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(ang);
-        const half = (sg: number, k: number) => {
-            const v = Math.round(255 * Math.min(1, shade * k));
-            ctx.fillStyle = `rgb(${v},${v},${Math.round(v * 0.94)})`;
+/** one broad leaf from its foot at (x, y), pointing along `ang` (0: up): two halves, a midrib, side veins, a paler rim */
+function broadLeaf(ctx: CanvasRenderingContext2D, x: number, y: number, ang: number, len: number, wid: number, col: RGB, shade: number, veins = true) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    const half = (sg: number) => {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(sg * wid * 0.95, -len * 0.16, sg * wid * 0.95, -len * 0.62, 0, -len);
+        ctx.closePath();
+    };
+    for (const sg of [1, -1]) {
+        const g = ctx.createLinearGradient(0, 0, sg * wid * 0.75, -len * 0.5);
+        const k = shade * (sg > 0 ? 1.08 : 0.84);
+        g.addColorStop(0, css(col, k * 0.82)); g.addColorStop(0.55, css(col, k)); g.addColorStop(1, css(col, k * 1.1));
+        ctx.fillStyle = g;
+        half(sg); ctx.fill();
+        if (veins && len > 26) {
+            ctx.save(); half(sg); ctx.clip();
+            ctx.strokeStyle = `rgba(0,0,0,${0.13 / Math.max(0.6, shade)})`;
+            ctx.lineWidth = Math.max(0.7, len * 0.012);
             ctx.beginPath();
-            ctx.moveTo(0, len * 0.06);
-            ctx.bezierCurveTo(sg * wid * 1.15, -len * 0.18, sg * wid * 0.85, -len * 0.7, 0, -len);
-            ctx.closePath();
-            ctx.fill();
-        };
-        half(1, 1.07); half(-1, 0.88);
-        ctx.restore();
-    };
-    // the shade inside: a solid middle (the crown's core shows this part, world/plants.ts CORE_UV) under dark leaves lying every way
-    ctx.fillStyle = "rgb(84,84,78)";
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.3, 0, 7); ctx.fill();
-    for (let i = 0; i < 70; i++) {
-        const a = i * 2.39996, k = Math.sqrt((i + 0.5) / 70) * R * 0.36, l = R * (0.13 + rnd() * 0.06);
-        leaf(cx + Math.sin(a) * k, cy - Math.cos(a) * k, a + (rnd() - 0.5) * 4, l, l * 0.3, 0.36 + rnd() * 0.2);
-    }
-    // twigs over it, each with its leaves in pairs along it and one at the tip: the outer ones pointing out, at odd angles
-    const twig = (x: number, y: number, ang: number, len: number, shade: number) => {
-        for (let i = 0; i < 4; i++) {
-            const k = i / 4, px = x + Math.sin(ang) * len * k, py = y - Math.cos(ang) * len * k, l = R * (0.135 - 0.02 * k) * (0.85 + rnd() * 0.3);
-            for (const sg of [-1, 1]) leaf(px, py, ang + sg * (0.75 + rnd() * 0.4), l, l * 0.29, shade * (0.84 + rnd() * 0.2));
+            for (let i = 1; i < 8; i++) { const yy = -len * (i / 8.6); ctx.moveTo(0, yy); ctx.quadraticCurveTo(sg * wid * 0.4, yy - len * 0.06, sg * wid * 0.85, yy - len * 0.17); }
+            ctx.stroke();
+            ctx.restore();
         }
-        leaf(x + Math.sin(ang) * len, y - Math.cos(ang) * len, ang + (rnd() - 0.5) * 0.3, R * 0.14, R * 0.04, shade * 1.02);
+    }
+    ctx.strokeStyle = css([Math.min(255, col[0] * 1.12), Math.min(255, col[1] * 1.08), col[2]], Math.min(1.25, shade * 1.22));
+    ctx.lineWidth = Math.max(0.8, len * 0.022);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -len * 0.93); ctx.stroke();
+    ctx.restore();
+}
+
+let LEAVES: RawTexture | null = null;
+/** The bushes' leaf cards: a branching sprig, its stem at the bottom middle, small leaves in pairs along each twig. */
+export function leafTexture(scene: Scene): RawTexture {
+    if (LEAVES && LEAVES.getScene() === scene) return LEAVES;
+    const S = size, R = S * R0, ctx = sheet(S, S), rnd = rng(7), x0 = R / 2, y0 = S - 2;
+    const tone = (): RGB => { const w = rnd(); return [205 + 40 * w, 222 + 14 * w, 178 - 34 * w]; };
+    const twig = (x: number, y: number, a: number, len: number, shade: number, n: number) => {
+        const ex = x + Math.sin(a) * len, ey = y - Math.cos(a) * len;
+        ctx.strokeStyle = css([150, 128, 92], shade); ctx.lineWidth = S * 0.0065; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+        for (let i = 0; i < n; i++) {
+            const k = (i + 0.6) / n, px = x + (ex - x) * k, py = y + (ey - y) * k, l = R * (0.135 - 0.045 * k) * (0.85 + rnd() * 0.3);
+            for (const sg of [-1, 1]) broadLeaf(ctx, px, py, a + sg * (0.65 + rnd() * 0.5), l, l * 0.34, tone(), shade * (0.8 + rnd() * 0.3));
+        }
+        broadLeaf(ctx, ex, ey, a + (rnd() - 0.5) * 0.3, R * 0.1, R * 0.033, tone(), shade * 1.08);
     };
-    for (let i = 0; i < 13; i++) {
-        const a = i * 0.4833 + rnd() * 0.3, r = R * (0.19 + rnd() * 0.06);
-        twig(cx + Math.sin(a) * r, cy - Math.cos(a) * r, a + (rnd() - 0.5) * 0.9, R * (0.1 + rnd() * 0.05), 0.66 + rnd() * 0.16);
+    // (the ones behind first, in their shade)
+    for (let i = 0; i < 9; i++) { const a = (rnd() - 0.5) * 1.7, k = 0.12 + rnd() * 0.45; twig(x0 + Math.sin(a) * R * k * 0.6, y0 - R * k, a * 1.25, R * (0.22 + rnd() * 0.12), 0.5 + rnd() * 0.12, 4); }
+    for (let i = 0; i < 10; i++) { const a = (i / 9 - 0.5) * 1.55 + (rnd() - 0.5) * 0.2, k = 0.03 + (i % 3) * 0.17; twig(x0 + Math.sin(a) * R * k, y0 - Math.cos(a) * R * k, a * 1.15, R * (0.33 + rnd() * 0.1), 0.78 + rnd() * 0.2, 5); }
+    return (LEAVES = leafSheet(scene, "bushLeaves", ctx, true));
+}
+
+let CROWN: RawTexture | null = null;
+/** The jungle trees' leaf cards: a ragged spray of small leaves on twigs, dark ones deep inside, lighter ones on top. */
+export function crownTexture(scene: Scene): RawTexture {
+    if (CROWN && CROWN.getScene() === scene) return CROWN;
+    const S = size, R = S * R0, cx = R / 2, cy = S - R / 2, ctx = sheet(S, S), rnd = rng(11);
+    const tone = (): RGB => { const w = rnd() * rnd(); return [206 + 44 * w, 224 + 8 * w, 176 - 40 * w]; };
+    // the shade inside: a solid middle (the crown's core shows this part, world/plants.ts CORE_UV) under dark leaves lying every way
+    ctx.fillStyle = "rgb(58,64,48)";
+    ctx.beginPath(); ctx.arc(cx, cy, R * 0.29, 0, 7); ctx.fill();
+    for (let i = 0; i < 330; i++) {
+        const a = i * 2.39996, k = Math.sqrt((i + 0.5) / 330) * R * 0.34, l = R * (0.06 + rnd() * 0.035);
+        broadLeaf(ctx, cx + Math.sin(a) * k, cy - Math.cos(a) * k, a + (rnd() - 0.5) * 4, l, l * 0.33, tone(), 0.26 + rnd() * 0.24, false);
     }
-    for (let i = 0; i < 8; i++) {
-        const a = i * 2.39996 + 0.7, r = R * 0.2 * Math.sqrt((i + 0.2) / 8);
-        twig(cx + Math.sin(a) * r, cy - Math.cos(a) * r, a + (rnd() - 0.5) * 2, R * 0.12, 0.84 + rnd() * 0.12);
+    const twig = (x: number, y: number, ang: number, len: number, shade: number) => {
+        ctx.strokeStyle = css([120, 104, 78], shade); ctx.lineWidth = S * 0.004;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(ang) * len, y - Math.cos(ang) * len); ctx.stroke();
+        for (let i = 0; i < 6; i++) {
+            const k = (i + 0.2) / 6, px = x + Math.sin(ang) * len * k, py = y - Math.cos(ang) * len * k, l = R * (0.082 - 0.022 * k) * (0.8 + rnd() * 0.4);
+            for (const sg of [-1, 1]) broadLeaf(ctx, px, py, ang + sg * (0.7 + rnd() * 0.5), l, l * 0.31, tone(), shade * (0.78 + rnd() * 0.32));
+        }
+        broadLeaf(ctx, x + Math.sin(ang) * len, y - Math.cos(ang) * len, ang + (rnd() - 0.5) * 0.4, R * 0.075, R * 0.022, tone(), shade * 1.05);
+    };
+    for (let i = 0; i < 34; i++) {
+        const a = i * 0.1848 + rnd() * 0.12, r = R * (0.13 + rnd() * 0.17);
+        twig(cx + Math.sin(a) * r, cy - Math.cos(a) * r, a + (rnd() - 0.5) * 0.9, R * (0.1 + rnd() * 0.1), 0.55 + rnd() * 0.22);
     }
-    const img = ctx.getImageData(0, 0, S, S).data, px = new Uint8Array(S * S * 4);
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-        // (canvas rows run down, texture rows up)
-        const o = (y * S + x) * 4, q = ((S - 1 - y) * S + x) * 4, a = img[o + 3];
-        if (x >= S - 22 && y < 22) { px[q] = px[q + 1] = px[q + 2] = px[q + 3] = 255; continue; }
-        px[q] = a ? img[o] : 150; px[q + 1] = a ? img[o + 1] : 150; px[q + 2] = a ? img[o + 2] : 142; px[q + 3] = a;
+    for (let i = 0; i < 24; i++) {
+        const a = i * 2.39996 + 0.7, r = R * 0.26 * Math.sqrt((i + 0.2) / 24);
+        twig(cx + Math.sin(a) * r, cy - Math.cos(a) * r, a + (rnd() - 0.5) * 2, R * 0.13, 0.76 + rnd() * 0.24);
     }
-    const t = RawTexture.CreateRGBATexture(px, S, S, scene, true, false, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
-    t.name = "crownLeaves";
-    t.hasAlpha = true;
-    t.wrapU = t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
-    CROWN = t;
-    return t;
+    return (CROWN = leafSheet(scene, "crownLeaves", ctx, true));
+}
+
+let FROND: RawTexture | null = null;
+/**
+ * A coconut palm's frond seen flat: u along its spine (foot at 0, tip at 0.94), v across it (the spine at 0.47): some
+ * sixty long, narrow, folded leaflets a side, close together, slanting further forwards towards the tip, a few of them
+ * torn or browned at the ends.
+ */
+export function frondTexture(scene: Scene): RawTexture {
+    if (FROND && FROND.getScene() === scene) return FROND;
+    const S = size, R = S * R0, ctx = sheet(S, S), rnd = rng(23), mid = S - R / 2, half = R / 2;
+    const n = 58;
+    for (let i = 0; i < n; i++) for (const sg of [-1, 1]) {
+        const k = (i + 0.5 + (sg > 0 ? 0.25 : -0.25)) / n, x = R * (0.045 + 0.915 * k);
+        // (how far out each reaches: short at the foot, longest a third of the way along, short again at the tip)
+        const reach = half * Math.min(1, 0.42 + 2.6 * k) * Math.pow(Math.max(0, 1 - Math.pow(k, 2.6)), 0.75) * (0.93 + rnd() * 0.09);
+        const slant = 0.62 + 0.75 * k * k + (rnd() - 0.5) * 0.1, len = Math.min(reach / Math.cos(slant * 0.75), (R - x) / Math.max(0.15, Math.sin(slant)) * 0.995 + R * 0.01);
+        const wid = R * 0.0086 * (1 - 0.35 * k), w = rnd(), shade = 0.72 + rnd() * 0.3;
+        const col: RGB = [198 + 40 * w, 222 + 10 * w, 160 - 26 * w];
+        ctx.save();
+        ctx.translate(x, mid + sg * R * 0.002);
+        ctx.scale(1, sg);
+        ctx.rotate(Math.PI / 2 - slant);
+        // (along +x now; curving a little towards the frond's tip)
+        const bow = -len * (0.05 + rnd() * 0.05), g = ctx.createLinearGradient(0, 0, len, 0), brown = rnd() < 0.3 ? 0.86 + rnd() * 0.08 : 0.985;
+        g.addColorStop(0, css(col, shade * 0.62)); g.addColorStop(0.16, css(col, shade * 0.95)); g.addColorStop(0.7, css(col, shade * 1.05));
+        g.addColorStop(brown - 0.05, css(col, shade)); g.addColorStop(brown, css([206, 178, 118], shade * 0.95)); g.addColorStop(1, css([176, 140, 90], shade * 0.9));
+        for (const up of [-1, 1]) {
+            // the two halves of the fold: one in the light, one in the shade
+            ctx.fillStyle = g; ctx.globalAlpha = 1;
+            ctx.beginPath(); ctx.moveTo(0, 0);
+            ctx.bezierCurveTo(len * 0.12, up * wid * 1.25, len * 0.62, bow + up * wid * 1.05, len, bow * 1.4);
+            ctx.bezierCurveTo(len * 0.62, bow * 0.95, len * 0.2, bow * 0.2, 0, 0);
+            ctx.fill();
+            if (up > 0) { ctx.fillStyle = "rgba(0,0,0,0.26)"; ctx.fill(); }
+        }
+        ctx.restore();
+    }
+    // the spine: thick and pale at the foot, green and thin at the tip
+    const g = ctx.createLinearGradient(0, 0, R, 0);
+    g.addColorStop(0, "rgb(214,196,128)"); g.addColorStop(0.5, "rgb(208,214,140)"); g.addColorStop(1, "rgb(196,216,140)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(0, mid - R * 0.014); ctx.lineTo(R * 0.985, mid - R * 0.0022); ctx.lineTo(R * 0.985, mid + R * 0.0022); ctx.lineTo(0, mid + R * 0.014); ctx.fill();
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    ctx.beginPath(); ctx.moveTo(0, mid + R * 0.004); ctx.lineTo(R * 0.985, mid + R * 0.0006); ctx.lineTo(R * 0.985, mid + R * 0.0022); ctx.lineTo(0, mid + R * 0.014); ctx.fill();
+    return (FROND = leafSheet(scene, "palmFrond", ctx, true));
+}
+
+let GRASS: RawTexture | null = null;
+/** A strip of grass, repeating sideways, twice as wide as tall: fine arching blades, dark at the foot, some of them dry. */
+export function grassTexture(scene: Scene): RawTexture {
+    if (GRASS && GRASS.getScene() === scene) return GRASS;
+    const W = size, H = size / 2, ctx = sheet(W, H), rnd = rng(41);
+    const greens: RGB[] = [[104, 128, 52], [120, 140, 58], [88, 116, 48], [134, 146, 66], [98, 124, 60]], straw: RGB = [186, 172, 112];
+    const N = 190;
+    for (let i = 0; i < N; i++) {
+        const back = i < N * 0.45, x = rnd() * W, t = rnd(), h = H * (back ? 0.4 + 0.5 * t : 0.28 + 0.7 * t * t), lean = (rnd() - 0.5) * h * (0.5 + 0.7 * rnd()), w = W * (0.0023 + 0.0021 * rnd()) * (0.75 + 0.4 * h / H);
+        const fy = rnd(), dry = rnd() < 0.13, c = dry ? straw : greens[Math.floor(rnd() * 5)], shade = (back ? 0.74 : 0.95) + rnd() * 0.25;
+        // (wrapped round the strip's ends, so it repeats without a seam)
+        for (const ox of [-W, 0, W]) {
+            const x0 = x + ox, x1 = x0 + lean * 0.25, x2 = x0 + lean;
+            if (Math.max(x0, x2) + w < 0 || Math.min(x0, x2) - w > W) continue;
+            const y1 = H - h * 0.62, y2 = H - h * (1 - 0.12 * Math.abs(lean) / h), foot = H + 1 - H * 0.1 * fy;
+            const g = ctx.createLinearGradient(0, H, 0, H - h);
+            g.addColorStop(0, css([96, 104, 52], 0.8)); g.addColorStop(0.2, css(c, shade * 0.78)); g.addColorStop(0.75, css(c, shade)); g.addColorStop(1, css(dry ? straw : [c[0] * 1.2, c[1] * 1.1, c[2] * 1.1], shade * 1.08));
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.moveTo(x0, foot); ctx.bezierCurveTo(x0 - w * 1.5, foot - h * 0.25, x1 - w, y1, x2, y2); ctx.bezierCurveTo(x1 + w, y1, x0 + w * 1.5, foot - h * 0.25, x0, foot); ctx.fill();
+            // the blade's fold
+            ctx.strokeStyle = "rgba(0,0,0,0.16)"; ctx.lineWidth = Math.max(0.6, w * 0.5);
+            ctx.beginPath(); ctx.moveTo(x0, foot); ctx.quadraticCurveTo(x1 + w * 0.4, y1, x2, y2); ctx.stroke();
+        }
+    }
+    return (GRASS = leafSheet(scene, "grassBlades", ctx, false, true));
 }

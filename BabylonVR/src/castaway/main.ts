@@ -450,11 +450,11 @@ async function main() {
     ip.toneMappingEnabled = true;
     ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
     ip.exposure = 1.0;
-    ip.contrast = 1.15;
-    // richer colour: a tropical island should be saturated (the sea, the greens, the sunsets)
+    ip.contrast = 1.12;
+    // (hardly any extra colour: the light and the pigments are lifelike already, and more of it made the greens and the sky neon)
     ip.colorCurvesEnabled = true;
     const curves = new ColorCurves();
-    curves.globalSaturation = 32;
+    curves.globalSaturation = 6;
     ip.colorCurves = curves;
     /** under the sea: the picture goes blue-green and a little less saturated (eased in and out with `uwK`) */
     let uwK = 0;
@@ -520,7 +520,7 @@ async function main() {
         if (Math.abs(uwK - was) < 1e-4 && (uwK < 1e-3 || uwK > 0.999)) return;
         curves.globalHue = lavaLook ? 34 : 192;
         curves.globalDensity = (lavaLook ? 38 : 55) * uwK;
-        curves.globalSaturation = lavaLook ? 32 - 12 * uwK : 32 - 30 * uwK;
+        curves.globalSaturation = lavaLook ? 6 + 14 * uwK : 6 - 4 * uwK;
         clock.underwater = lavaLook ? 0 : uwK;
     };
 
@@ -1048,14 +1048,14 @@ async function main() {
     if (pipeline) {
         setAA(q.aa);
         pipeline.bloomEnabled = q.bloom;
-        pipeline.bloomThreshold = 0.9;
-        pipeline.bloomWeight = 0.25;
+        pipeline.bloomThreshold = 1.7;
+        pipeline.bloomWeight = 0.3;
         pipeline.bloomKernel = 64;
         // (a touch of sharpening on high, gentler with the edges smoothed: sharpening brings the jaggies back)
         pipeline.sharpenEnabled = q.name === "high";
         if (pipeline.sharpenEnabled) pipeline.sharpen.edgeAmount = q.aa === "max" || q.aa === "taa" ? 0.1 : 0.2;
         pipeline.imageProcessing.vignetteEnabled = true;
-        pipeline.imageProcessing.vignetteWeight = 1.4;
+        pipeline.imageProcessing.vignetteWeight = 0.9;
     } else {
         // (the vignette stays on, weight 0 until the comfort vignette needs it: switching it would rebuild every shader)
         scene.imageProcessingConfiguration.vignetteEnabled = true;

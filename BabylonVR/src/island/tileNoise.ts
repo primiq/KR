@@ -110,6 +110,44 @@ export function waterDetailTexture(scene: Scene, n: number, aniso: number): RawT
     return make(scene, "waterDetail", data, n, aniso);
 }
 
+let CAUSTICS: RawTexture | null = null;
+/**
+ * Sunlight on the sea floor, repeating: a small choppy patch of water worked out as a height map, a grid of sun rays bent
+ * by its slopes and counted where they land, which gives the bright web real water throws. One number per pixel (0..1).
+ */
+export function causticTexture(scene: Scene, lean = false): RawTexture {
+    if (CAUSTICS && CAUSTICS.getScene() === scene) return CAUSTICS;
+    const n = 256, R = 3, m = n * R, rnd = rng(733), acc = new Float32Array(n * n);
+    const waves: number[][] = [];
+    for (let w = 0; w < 22; w++) {
+        const k = 2 + Math.floor(Math.pow(rnd(), 1.4) * 7), a = rnd() * Math.PI * 2, kx = Math.round(Math.cos(a) * k), kz = Math.round(Math.sin(a) * k), kk = Math.hypot(kx, kz);
+        if (kk) waves.push([kx, kz, 1 / Math.pow(kk, 1.35) / kk, rnd() * Math.PI * 2]);
+    }
+    // (sine tables along each axis: cos(a + b) from the two)
+    const T = waves.map(([kx, kz, s, ph]) => {
+        const c = new Float32Array(m * 4);
+        for (let i = 0; i < m; i++) { const p = (i / m) * Math.PI * 2; c[i * 4] = Math.cos(kx * p + ph); c[i * 4 + 1] = Math.sin(kx * p + ph); c[i * 4 + 2] = Math.cos(kz * p); c[i * 4 + 3] = Math.sin(kz * p); }
+        return { c, gx: kx * s, gz: kz * s };
+    });
+    const F = n * 0.034;
+    for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
+        let gx = 0, gz = 0;
+        for (const t of T) { const v = t.c[x * 4] * t.c[y * 4 + 2] - t.c[x * 4 + 1] * t.c[y * 4 + 3]; gx += t.gx * v; gz += t.gz * v; }
+        const px = x / R + gx * F + n * 4, pz = y / R + gz * F + n * 4, ix = Math.floor(px), iz = Math.floor(pz), fx = px - ix, fz = pz - iz;
+        const a = (iz % n) * n, b = ((iz + 1) % n) * n, c = ix % n, d = (ix + 1) % n;
+        acc[a + c] += (1 - fx) * (1 - fz); acc[a + d] += fx * (1 - fz); acc[b + c] += (1 - fx) * fz; acc[b + d] += fx * fz;
+    }
+    const data = new Uint8Array(n * n * 4);
+    const at = (i: number) => byte(Math.min(1, acc[i] / (R * R) / 5));
+    // (R: the web. G: the web and itself turned a quarter laid over each other, bright where both are: what the two sliding
+    //  sheets come to, for phones and headsets, which read it once)
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const i = y * n + x, v = at(i);
+        data[i * 4] = data[i * 4 + 2] = v; data[i * 4 + 1] = Math.min(v, at(((n - x + 91) % n) * n + ((y + 37) % n))); data[i * 4 + 3] = 255;
+    }
+    return (CAUSTICS = make(scene, "caustics", data, n, lean ? 1 : 4));
+}
+
 /**
  * Clouds, repeating. R: heaped billows (what makes a cloud's shape), G: fine billows (its cauliflower edges), B: big slow
  * banks (where clouds crowd together), A: wispy streaks (high cirrus).

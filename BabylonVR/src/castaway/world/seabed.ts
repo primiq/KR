@@ -114,7 +114,7 @@ function mergeAll(parts: THREE.BufferGeometry[]) {
 const SEA_LIGHT = `
 vec3 seaLight(vec3 base, vec3 wp, vec3 nw) {
     float depth = max(-wp.y, 0.0);
-    vec3 absorb = exp(-vec3(0.42, 0.13, 0.06) * depth);
+    vec3 absorb = exp(-vec3(0.7, 0.11, 0.07) * depth);
     float c1 = 1.0 - abs(cNoise(vec3(wp.x * 0.62 + sbTime * 0.25, wp.z * 0.62 - sbTime * 0.18, sbTime * 0.3)));
     float caustic = pow(c1, 7.0) * smoothstep(-0.2, 0.9, nw.y) * (1.0 - smoothstep(2.0, 12.0, depth)) * sbDay;
     return base * absorb + sbSun * caustic * 0.6;
