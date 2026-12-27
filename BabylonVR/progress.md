@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-02 (the sea floor)
+Last updated: 2027-01-03 (multiplayer: joiners no longer dropped)
 
 ## The project in one paragraph
 
@@ -70,6 +70,16 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Multiplayer: joined, but nobody saw anybody.**
+  - Cause: right after joining, the guest's game stands still while it builds the host's island (and again when VR starts).
+    The host dropped anyone silent for 6 s. The guest took the closed connection for "the host left", skipped rejoining and
+    opened a second, empty room under the same code. Reproduced with two emulated Quest 3 (iwer) over PeerJS.
+  - `net/session.ts`: 25 s of silence allowed (90 s until a joiner has sent their first position), and a game that itself
+    stood still does not count that time against the others. Really leaving is still at once ('bye', or the link closing).
+  - Only a 'bye' means the host left (`HOST_LEFT`). A closed link means try the same room again (4 times, 10 s each), and a
+    guest about to take over tries to join first if the code is still in use (`lostHost` in `main.ts`).
+  - `net/transport.ts`: a host whose line to the matchmaking server drops (headset asleep) takes its code up again.
+  - New smoke check "two players see each other" (`?net=local`), with a 9 s standstill. Not tried on two real headsets.
 - **A living sea floor, and the surface seen from below.**
   - `world/seabed.ts` is rewritten: 13 kinds (rock, boulder, kelp, tall kelp, grass, weed, branching coral, knobs, fan, brain,
     urchin, star, shell), all thin instances, drawn out to 40 m while you are under water. SeaPlugin gives them their looks

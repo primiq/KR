@@ -89,6 +89,15 @@ async function hostPeer(code: string): Promise<Room> {
   const peer = new Peer(peerId(code), { debug: 0, config: { iceServers: iceServers() } });
   await withTimeout(new Promise<void>((res, rej) => { peer.on('open', () => res()); peer.on('error', (e) => rej(friendly(e, 'Could not reach the matchmaking server'))); }), 12000, 'Could not reach the matchmaking server. Check your internet connection');
   const room: Room = { code, onLink: null, close: () => peer.destroy() };
+  // (the matchmaking line drops when a headset sleeps or the network blinks: friends already here stay, but nobody new could
+  //  find the room. Take the code up again)
+let trying = false;
+  const again = () => {
+    if (peer.destroyed || !peer.disconnected) { trying = false; return; }
+    try { peer.reconnect(); } catch { /* next time */ }
+    setTimeout(again, 5000);
+  };
+  peer.on('disconnected', () => { if (!trying) { trying = true; setTimeout(again, 1000); } });
   peer.on('connection', (c) => c.on('open', () => room.onLink?.(wrapConn(c))));
   return room;
 }

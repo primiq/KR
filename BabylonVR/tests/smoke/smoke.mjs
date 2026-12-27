@@ -1,6 +1,7 @@
 // Browser smoke tests: the built game (npx vite preview) is opened in headless Chromium and each check fails on any
 // page error. Run with `npm run smoke` after `npx vite build`; BASE=<url> tests another server (a deployed site).
-// Two players in one room is not covered: two headless WebGL pages run at about 1 fps, too slow to hold a room.
+// The two-player check runs both in one browser (?net=local). They draw about 1 frame a second, which is the point: a room
+// must hold while a slow machine or a headset stands still.
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 const require = createRequire(import.meta.url);
@@ -64,6 +65,25 @@ async function main() {
       const after = await p.evaluate(() => window.game.inv.count('rock'));
       if (after !== mark) throw new Error(`stones before ${mark}, after reload ${after}`);
       noErrors(p); await p.context().close();
+    });
+
+    await check('two players see each other', async () => {
+      const a = await page(browser), b = await a.context().newPage();
+      b.errors = []; b.on('pageerror', (e) => b.errors.push(e.message)); b.setDefaultTimeout(600_000);
+      const url = `${BASE}/index.html?go&auto&quality=low&net=local`;
+      await a.goto(url + '&host');
+      await a.waitForFunction(() => window.getSync?.(), null, { polling: 500 });
+      const code = await a.evaluate(() => window.getSync().session.code);
+      await b.goto(`${url}&join=${code}`);
+      const sees = () => { const s = window.getSync?.(); return !!s && !s.session.closed && s.session.players.size === 2 && s.avatars.positions.length === 1; };
+      const both = async (when) => { for (const [n, p] of [['host', a], ['guest', b]]) await p.waitForFunction(sees, null, { polling: 500, timeout: 60_000 }).catch(() => { throw new Error(`${when}: the ${n} does not see the other player`); }); };
+      await both('after joining');
+      // (as when a headset starts VR: nothing runs for a while)
+      await b.evaluate(() => { const t = performance.now(); while (performance.now() - t < 9000); });
+      await b.waitForTimeout(1500);
+      await both('after the guest stood still');
+      if (await b.evaluate(() => window.getSync().session.isHost)) throw new Error('the guest opened a room of their own');
+      noErrors(a); noErrors(b); await a.context().close();
     });
 
     await check('customise with each body', async () => {

@@ -33,7 +33,12 @@ export const MAX_PLAYERS = 8;
 /** bump when messages change incompatibly, so mismatched versions get a clear error instead of weirdness */
 /** Babylon port: its own protocol line (the three.js and Babylon builds cannot share a room) */
 export const PROTOCOL = CLASSIC ? 1001 : 1000;
-const TIMEOUT_CLIENT = 8000, TIMEOUT_HOST = 6000, KEEPALIVE = 1500;
+// How long the other side may be silent before it counts as gone. A game that is only busy (building the island it just joined,
+// starting VR, a headset lifted off for a moment) says nothing for many seconds and must not be thrown out: at 6 s, joiners were
+// dropped while their island was still being built. Really leaving is quick all the same: 'bye', or the connection closing.
+const TIMEOUT = 25000, TIMEOUT_NEW = 90000, KEEPALIVE = 1500;
+/** what `onDisconnect` says when the host really left (it said goodbye), rather than the connection dropping */
+export const HOST_LEFT = 'The host left the game';
 const now = () => performance.now();
 
 const r2 = (n: number) => +n.toFixed(2), r3 = (n: number) => +n.toFixed(3);
@@ -74,6 +79,8 @@ export class Session {
   private mine: PState | null = null;
   private lastSent = ''; private lastSentAt = 0; private lastTx = 0; private lastRx = 0;
   private rx = new Map<number, number>();          // host: last time we heard from each player
+  private settled = new Set<number>();              // host: who has sent a position (their island is built and running)
+  private pumpAt = now();
   /** round-trip time in ms per player (host knows everyone's, a client knows its own) */
   readonly pings = new Map<number, number>();
   private pingAt = 0; private pump_: ReturnType<typeof setInterval> | null = null;
@@ -107,7 +114,7 @@ export class Session {
     let link: Link;
     if (quick) {
       let late = false;
-      link = await Promise.race([pending, new Promise<never>((_, rej) => setTimeout(() => { late = true; rej(new Error('no answer')); }, 4000))]).catch((e) => { pending.then((l) => { if (late) l.close(); }, () => {}); throw e; });
+      link = await Promise.race([pending, new Promise<never>((_, rej) => setTimeout(() => { late = true; rej(new Error('no answer')); }, 10000))]).catch((e) => { pending.then((l) => { if (late) l.close(); }, () => {}); throw e; });
     } else link = await pending;
     s.up = link;
     return new Promise((resolve, reject) => {
@@ -121,7 +128,7 @@ export class Session {
         for (const p of m.players as PlayerInfo[]) s.players.set(p.id, p);
         s.lastRx = now();
         link.onMessage = (x) => { s.lastRx = now(); s.fromHost(x); };
-        link.onClose = () => s.lost('The host left the game');
+        link.onClose = () => s.lost('Lost connection to the host');
         resolve({ session: s, snap: m.snap, hour: m.hour });
       };
       link.onClose = () => { clearTimeout(timer); reject(new Error('Connection closed')); };
@@ -160,7 +167,7 @@ export class Session {
     const info = this.players.get(id);
     if (!info || !this.links.has(id)) return;
     this.limit.forget(id);
-    this.links.delete(id); this.players.delete(id); this.states.delete(id); this.pings.delete(id); this.rx.delete(id);
+    this.links.delete(id); this.players.delete(id); this.states.delete(id); this.pings.delete(id); this.rx.delete(id); this.settled.delete(id);
     this.broadcast({ t: 'left', id });
     this.onLeave?.(info);
   }
@@ -185,7 +192,7 @@ export class Session {
 
   private fromClient(id: number, m: any) {
     if (m.t === 'bye') { this.links.get(id)?.close(); this.drop(id); return; }
-    if (m.t === 'me') { const st = unpack(m.s); if (st) this.states.set(id, st); }
+    if (m.t === 'me') { const st = unpack(m.s); if (st) { this.states.set(id, st); this.settled.add(id); } }
     else if (m.t === 'ev') {
       // (a malformed event, or one too many from this player this second, goes no further: not handled, not passed on)
       if (!eventOk(m.e) || !this.limit.take(id)) return;
@@ -223,7 +230,7 @@ export class Session {
         break;
       case 'ev': this.safeEvent(m.from, m.e); break;
       case 'pn': this.pings.set(this.myId, Math.round(now() - m.ts)); break;
-      case 'bye': this.lost('The host left the game'); break;
+      case 'bye': this.lost(HOST_LEFT); break;
       case 'kick': this.kicked = true; this.lost('You were removed from the game by the host', true); break;
       case 'join': this.players.set(m.p.id, m.p); this.onJoin?.(m.p); break;
       case 'left': {
@@ -257,12 +264,15 @@ export class Session {
   /** Background work: keepalives, pings, timeouts. */
   private pump() {
     if (this.closed) return;
-    const t = now();
+    const t = now(), froze = t - this.pumpAt - 500;
+    this.pumpAt = t;
+    // (it was this game that stood still: what the others sent meanwhile is still waiting to be read, so they are not late)
+    if (froze > 1000) { this.lastRx += froze; for (const [id, at] of this.rx) this.rx.set(id, at + froze); }
     if (this.isHost) {
-      for (const [id, at] of this.rx) if (t - at > TIMEOUT_HOST) { this.links.get(id)?.close(); this.drop(id); }
+      for (const [id, at] of this.rx) if (t - at > (this.settled.has(id) ? TIMEOUT : TIMEOUT_NEW)) { this.links.get(id)?.close(); this.drop(id); }
       if (t - this.lastTx > KEEPALIVE && this.links.size) this.broadcast({ t: 'ka' });
     } else {
-      if (t - this.lastRx > TIMEOUT_CLIENT) { this.lost('Lost connection to the host'); return; }
+      if (t - this.lastRx > TIMEOUT) { this.lost('Lost connection to the host'); return; }
       if (t - this.pingAt > 2000) { this.pingAt = t; this.up?.send({ t: 'pg', ts: t, rtt: this.pings.get(this.myId) ?? 0 }); this.lastTx = t; }
       else if (t - this.lastTx > KEEPALIVE) { this.up?.send({ t: 'ka' }); this.lastTx = t; }
     }

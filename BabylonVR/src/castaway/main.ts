@@ -98,7 +98,7 @@ import { setViewSkin } from "./game/viewmodel";
 import { fpArmsPending } from "./game/fpArms";
 import { Avatars, playerColor } from "./net/avatars";
 import { eraseSaves, exportSaves, guestKey, importSaves, lastSaved, LAYOUT, loadChar, loadWorld, migrateWorld, newWorldId, saveChar, saveWorld, setOnSaveProblem } from "./net/save";
-import { type PState, Session } from "./net/session";
+import { HOST_LEFT, type PState, Session } from "./net/session";
 import { WorldSync } from "./net/sync";
 import { cleanCode, fetchPeerjs, setTurn, type TransportKind } from "./net/transport";
 import { applyChar, applyWorld, captureChar, captureWorld } from "./net/world";
@@ -1831,8 +1831,8 @@ async function main() {
         const ids = [...old.players.keys()].filter((i) => i !== 0).sort((a, b) => a - b);
         game.hud.message("Connection lost. Trying to reconnect…");
         // (the host said goodbye: no point trying their room again, straight to who takes over)
-        const hostGone = /host left/i.test(why);
-        for (let i = 0; i < (hostGone ? 0 : 2); i++) {
+        const hostGone = why === HOST_LEFT;
+        for (let i = 0; i < (hostGone ? 0 : 4); i++) {
             try {
                 const { session, snap, hour } = await Session.join(netKind, old.code, old.name, true);
                 clock.hour = hour;
@@ -1853,6 +1853,12 @@ async function main() {
                 try {
                     attach(await Session.host(netKind, old.name, old.pvp, old.wid, old.code));
                     game.hud.message("You are now hosting. Friends are reconnecting.");
+                    return;
+                } catch { /* the code is taken: the host may be there after all */ }
+                try {
+                    const { session, snap } = await Session.join(netKind, old.code, old.name, true);
+                    attach(session, snap);
+                    game.hud.message("Reconnected.");
                     return;
                 } catch { await sleep(1500); }
             }

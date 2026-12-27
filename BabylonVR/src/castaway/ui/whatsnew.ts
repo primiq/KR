@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-03", title: "Playing together works again",
+        items: [
+            "Fixed: a friend could join with your code and look connected, but you could not see each other. It happened most in headsets.",
+            "A room now holds while someone's game is busy loading, starting VR, or stands still for a moment.",
+            "If the connection drops, you go back into your friend's room by yourself instead of ending up in an empty one.",
+        ],
+    },
+    {
         date: "2027-01-02", title: "A living sea floor",
         items: [
             "The sea bed is new: weathered rocks with weed and sand on them, tall leafy kelp, seagrass meadows, branching, knobbly and brain corals, sea fans, urchins, starfish and shells.",
