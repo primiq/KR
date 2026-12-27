@@ -15,6 +15,7 @@ import { IceGrottos } from "./world/grotto";
 import type { Grotto } from "./world/arctic";
 import {
     Color3,
+    VertexBuffer,
     CascadedShadowGenerator,
     Constants,
     RawTexture,
@@ -466,6 +467,27 @@ async function main() {
     uwMat.disableLighting = true; uwMat.fogEnabled = false; uwMat.backFaceCulling = false;
     uwShell.material = uwMat; uwShell.isPickable = false; uwShell.infiniteDistance = false; uwShell.alwaysSelectAsActiveMesh = true;
     uwShell.metadata = { keepUnderground: true };
+    // (the light comes from above: the water brighter overhead, darker below)
+    {
+        const P = uwShell.getVerticesData(VertexBuffer.PositionKind)!, c = new Float32Array((P.length / 3) * 4);
+        for (let i = 0; i < P.length / 3; i++) { const y = P[i * 3 + 1] / 34, k = y > 0 ? 1 + 0.45 * y : 1 + 0.55 * y; c.set([k * (1 + 0.25 * Math.max(0, y)), k, k, 1], i * 4); }
+        uwShell.setVerticesData(VertexBuffer.ColorKind, c);
+    }
+    // the deep past the reef's edge, seen from above: a wide shallow bowl of blue under everything the shallows let you see.
+    // (nothing was drawn down there: looking out through clear water you saw some far place's floor, brown, with a hard edge)
+    const deepBowl = MeshBuilder.CreateSphere("deepBowl", { diameter: 800, segments: 16, slice: 0.5, sideOrientation: Mesh.DOUBLESIDE }, scene);
+    deepBowl.rotation.x = Math.PI; deepBowl.scaling.y = 0.12;
+    const deepMat = new StandardMaterial("deepBowlMat", scene);
+    deepMat.disableLighting = true; deepMat.fogEnabled = false; deepMat.backFaceCulling = false;
+    deepBowl.material = deepMat; deepBowl.isPickable = false; deepBowl.alwaysSelectAsActiveMesh = true;
+    deepBowl.setEnabled(false);
+    const deepBelow = (on: boolean) => {
+        if (deepBowl.isEnabled() !== on) deepBowl.setEnabled(on);
+        if (!on) return;
+        const e = scene.activeCamera!.globalPosition, lit = 0.06 + 0.94 * clock.day;
+        deepBowl.position.set(e.x, -1.6, e.z);
+        deepMat.emissiveColor.set(0.03 * lit, 0.3 * lit, 0.42 * lit);
+    };
     // a surfaced submarine: your eyes are under the waterline but the top of the window is above it. The view stays the
     // air's, and this bowl (open at the waterline, round your eyes) tints just what is seen below the water, murky
     // blue-green; through the top of the window you see the world above as it is
@@ -500,7 +522,7 @@ async function main() {
         const lit = (0.12 + 0.88 * clock.day) * (1 - 0.97 * clock.deep);
         subBowl.position.set(sb.x, sea, sb.z);
         subRing.position.set(sb.x, sea, sb.z); subRing.rotation.y = sb.yaw;
-        subBowlMat.emissiveColor.set(0.02 + 0.03 * lit, 0.13 + 0.17 * lit, 0.17 + 0.2 * lit);
+        subBowlMat.emissiveColor.set(0.02 + 0.06 * lit, 0.13 + 0.26 * lit, 0.17 + 0.32 * lit);
     };
     uwShell.setEnabled(false);
     /**
@@ -520,7 +542,7 @@ async function main() {
         }
         if (Math.abs(uwK - was) < 1e-4 && (uwK < 1e-3 || uwK > 0.999)) return;
         curves.globalHue = lavaLook ? 34 : 192;
-        curves.globalDensity = (lavaLook ? 38 : 55) * uwK;
+        curves.globalDensity = (lavaLook ? 38 : 16) * uwK;
         curves.globalSaturation = lavaLook ? 6 + 14 * uwK : 6 - 4 * uwK;
         clock.underwater = lavaLook ? 0 : uwK;
     };
@@ -691,7 +713,7 @@ async function main() {
     };
     // the mountain stream and its waterfall (the new island only)
     // the sea floor: rocks, kelp, seagrass, corals and shells (only near the sea; nothing of it exists inland)
-    const seabed = new Seabed(scene, clock, () => sun.diffuse, q);
+    const seabed = new Seabed(scene, clock, q);
     const waterfall = CLASSIC ? null : new Waterfall(scene, game.natureRoot, clock, q.name === "low");
     // the sea's own surface for things far out (whales, ships, dolphins)
     SEA.surface = (x, z) => ocean.surfaceAt(x, z);
@@ -1349,6 +1371,7 @@ async function main() {
                 // (in a surfaced sub the top of the window is above the water: see subWaterline)
                 const subSplit = !!game.subs.mine && game.subs.mine.depth < 1.2;
                 subWaterline(subSplit);
+                deepBelow(onIsland && !player.cave && !player.underwater && heightAt(player.pos.x, player.pos.z) < 12);
                 underwaterLook(dt, player.underwater && !lava.active && !subSplit, lava.active ? (lava.submerged ? 1 : lava.heat * 0.45) : 0);
                 // the deep: the further down the eyes, the less daylight (black past ~45 m); its life comes out round you
                 {

@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-01 (hands with painted skin, jungle trees with boughs)
+Last updated: 2027-01-02 (the sea floor)
 
 ## The project in one paragraph
 
@@ -70,6 +70,25 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **A living sea floor, and the surface seen from below.**
+  - `world/seabed.ts` is rewritten: 13 kinds (rock, boulder, kelp, tall kelp, grass, weed, branching coral, knobs, fan, brain,
+    urchin, star, shell), all thin instances, drawn out to 40 m while you are under water. SeaPlugin gives them their looks
+    (stone with crusts, turf and sand; pores; winding ridges; light through leaves) and the sand's web of sunlight.
+  - Two traps: Babylon shares compiled shaders between materials whose defines are alike, whatever their plugins add, so each
+    look sets its own define (SEALOOK, SEAAMP); and it checks for a colour per copy only once, maybe before the mesh has
+    copies, so the plugin asks for INSTANCESCOLOR itself (the corals had always been drawn without their colours).
+  - Plants are cut from one sheet, `seaPlantTexture` in `render/leaves.ts` (`SEA_UV` says where each one is).
+  - `island/ocean.ts`: from below, the sky comes in through a round window overhead and the rest mirrors the blue water
+    (uniform `uwFog` = the water's colour and thickness), fading with distance like everything else down there.
+  - `world/atmosphere.ts`, `world/terrain.ts`: brighter, clearer water; reds fade less while your eyes are under
+    (`seaEyes` in `render/materials.ts`), so the sand is no longer neon cyan.
+  - `deepBowl` in `main.ts`: blue under the reef's edge when you look out from the beach (it used to show a brown plane from
+    a far place through the clear water, with a hard edge).
+  - The sea's shader works out only what is seen: from below it skips the glitter, foam and storm of the upper side; and on
+    Low the things on the bottom are drawn to 30 m under water (the water hides them by there).
+  - Measured against the build before the hands and trees (software rendering, whole frame, ms, old to new). Headset diving,
+    four directions, runs taken in turn: 266, 349, 311, 215 to 295, 400, 349, 218 (about 10% slower). Phone, before those
+    two savings: dive 188 to 199, beach 270 to 285, forest 228 to 237. Not tried on real devices.
 - **Hands with real skin, jungle trees with real boughs.**
   - Skin: `scripts/build-hands.py` lays the arm out for painting (the left arm copies the right's layout) and, with
     `--rest FILE.npz`, writes its rest shape; `scripts/build-hand-skin.py FILE.npz` paints two pictures from it

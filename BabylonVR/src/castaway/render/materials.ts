@@ -1,4 +1,4 @@
-import { Color3, Constants, type Effect, PBRMaterial, RawTexture, type Scene, StandardMaterial, Texture } from "@babylonjs/core";
+import { type BaseTexture, Color3, Constants, type Effect, PBRMaterial, RawTexture, type Scene, StandardMaterial, Texture } from "@babylonjs/core";
 import { PBRCustomMaterial } from "@babylonjs/materials";
 import groundDetailJpg from "../assets/ground/ground_detail.jpg?url";
 import groundReliefJpg from "../assets/ground/ground_relief.jpg?url";
@@ -49,6 +49,8 @@ export function foliageMaterial(scene: Scene, name: string, amp: number, push = 
 /** the ground's and the rocks' two packed textures (scripts/build-ground.py), shared by the terrain and every stone.
  *  `lean`: a small GPU (the low preset, phones, headsets): no relief on either, fewer texture reads */
 export const groundDetail = { lean: false };
+/** how far under the sea the eyes are, 0 or 1 with a moment between (atmosphere.ts sets it): the sea floor keeps more of its own colour then */
+export const seaEyes = { under: 0 };
 let ground: { detail: Texture; relief: Texture } | null = null;
 let groundWait: RawTexture | null = null;
 export async function loadGroundTextures(scene: Scene): Promise<void> {
@@ -61,6 +63,12 @@ export async function loadGroundTextures(scene: Scene): Promise<void> {
         return t;
     };
     ground = { detail: tex(groundDetailJpg), relief: tex(groundReliefJpg) };
+}
+/** the same two textures for a material plugin to bind itself */
+export function groundTextures(scene: Scene): { detail: BaseTexture; relief: BaseTexture } {
+    if (!ground) void loadGroundTextures(scene);
+    groundWait ??= RawTexture.CreateRGBATexture(new Uint8Array([128, 128, 128, 255]), 1, 1, scene, false, false, Texture.NEAREST_SAMPLINGMODE);
+    return { detail: ground!.detail.isReady() ? ground!.detail : groundWait, relief: ground!.relief.isReady() ? ground!.relief : groundWait };
 }
 /** sets `detailTex` and `reliefTex` for a material (called from its onBind): plain grey, which changes nothing, until they arrive */
 export function bindGroundTextures(scene: Scene, e: Effect, relief: boolean): void {

@@ -1,4 +1,5 @@
 import { Wind } from "../render/foliage";
+import { seaEyes } from "../render/materials";
 import { type BaseTexture, Color3, HemisphericLight, Scene, CubeMapToSphericalPolynomialTools, DirectionalLight, HDRFiltering, Mesh, MeshBuilder, StandardMaterial, VertexData, type RenderTargetTexture, type ShaderMaterial, Vector3 } from "@babylonjs/core";
 import type { SkyMaterial } from "@babylonjs/materials";
 import { lerp, smoothstep } from "../core/noise";
@@ -349,10 +350,12 @@ export class Atmosphere {
             }
             // under the sea: thick blue-green water that swallows everything past 20-odd metres (the open sea's empty
             // depths with it), lit from above by the day
+            seaEyes.under = this.underwater;
             if (this.underwater > 0.001) {
                 const k = this.underwater, lit = (0.12 + 0.88 * day) * (1 - 0.97 * this.deep);
-                const water = new Color3(0.02 + 0.03 * lit, 0.13 + 0.17 * lit, 0.17 + 0.2 * lit);
-                this.scene.fogDensity += (0.062 - 0.02 * this.deep - this.scene.fogDensity) * k;
+                // (a sunlit lagoon: bright blue all round, not a dark hall; still gone to nothing by the water shell at 34 m)
+                const water = new Color3(0.02 + 0.09 * lit, 0.12 + 0.36 * lit, 0.17 + 0.43 * lit);
+                this.scene.fogDensity += (0.056 - 0.014 * this.deep - this.scene.fogDensity) * k;
                 this.scene.fogColor = Color3.Lerp(this.scene.fogColor, water, k);
             }
         }

@@ -234,3 +234,94 @@ export function grassTexture(scene: Scene): RawTexture {
     }
     return (GRASS = leafSheet(scene, "grassBlades", ctx, false, true));
 }
+
+let SEA: RawTexture | null = null;
+/** where each picture lies in seaPlantTexture: left, bottom, width, height (texture coordinates, foot at the bottom) */
+export const SEA_UV = {
+    kelp: [0.005, 0.01, 0.15, 0.98], grass: [0.18, 0.005, 0.4, 0.47], weed: [0.18, 0.515, 0.4, 0.475], fan: [0.61, 0.005, 0.385, 0.47], moss: [0.61, 0.515, 0.385, 0.475],
+} as const;
+/**
+ * What grows under the sea, on one sheet: a blade of kelp (ruffled, wrinkled, lighter down the middle), a strip of seagrass,
+ * a bushy brown weed, a sea fan's fine net and a feathery red weed. Pale, tinted by each plant's own colour.
+ */
+export function seaPlantTexture(scene: Scene): RawTexture {
+    if (SEA && SEA.getScene() === scene) return SEA;
+    const S = size, ctx = sheet(S, S), rnd = rng(97);
+    const box = (r: readonly number[]) => ({ x: r[0] * S, y: (1 - r[1]) * S, w: r[2] * S, h: r[3] * S });     // (y: its foot, going up is minus)
+    const clip = (r: readonly number[], f: () => void) => { const b = box(r); ctx.save(); ctx.beginPath(); ctx.rect(b.x, b.y - b.h, b.w, b.h); ctx.clip(); f(); ctx.restore(); };
+    clip(SEA_UV.kelp, () => {
+        const b = box(SEA_UV.kelp), cx = b.x + b.w / 2, N = 120;
+        const half = (t: number, sg: number) => b.w * 0.46 * Math.min(1, Math.pow(t * 7, 0.7)) * Math.pow(Math.max(0, 1 - Math.pow(t, 3.2)), 0.7) * (0.9 + 0.1 * Math.sin(t * 74 + sg * 1.3) + 0.05 * Math.sin(t * 171 + sg));
+        const g = ctx.createLinearGradient(0, b.y, 0, b.y - b.h);
+        g.addColorStop(0, "rgb(206,190,140)"); g.addColorStop(0.5, "rgb(222,204,140)"); g.addColorStop(1, "rgb(236,214,150)");
+        ctx.beginPath();
+        for (let i = 0; i <= N; i++) ctx.lineTo(cx - half(i / N, -1), b.y - b.h * i / N);
+        for (let i = N; i >= 0; i--) ctx.lineTo(cx + half(i / N, 1), b.y - b.h * i / N);
+        ctx.closePath(); ctx.fillStyle = g; ctx.fill(); ctx.clip();
+        // wrinkles running out to the ruffled edge, blotches, the thicker middle
+        for (let i = 0; i < 260; i++) {
+            const t = rnd(), sg = rnd() < 0.5 ? -1 : 1, y = b.y - b.h * t, w = half(t, sg), dark = rnd() < 0.55;
+            ctx.strokeStyle = dark ? `rgba(70,50,14,${0.1 + rnd() * 0.16})` : `rgba(255,244,196,${0.08 + rnd() * 0.16})`; ctx.lineWidth = S * (0.0012 + rnd() * 0.003);
+            ctx.beginPath(); ctx.moveTo(cx + sg * w * (0.1 + rnd() * 0.3), y); ctx.quadraticCurveTo(cx + sg * w * 0.7, y - S * 0.004, cx + sg * w * 1.05, y - S * (0.012 + rnd() * 0.016)); ctx.stroke();
+        }
+        for (let i = 0; i < 26; i++) { ctx.fillStyle = `rgba(84,58,22,${0.06 + rnd() * 0.12})`; ctx.beginPath(); ctx.ellipse(cx + (rnd() - 0.5) * b.w * 0.7, b.y - b.h * rnd(), S * (0.004 + rnd() * 0.01), S * (0.006 + rnd() * 0.016), 0, 0, 7); ctx.fill(); }
+        const m = ctx.createLinearGradient(cx - b.w * 0.5, 0, cx + b.w * 0.5, 0);
+        m.addColorStop(0, "rgba(60,40,10,0.3)"); m.addColorStop(0.42, "rgba(0,0,0,0)"); m.addColorStop(0.5, "rgba(255,240,190,0.35)"); m.addColorStop(0.58, "rgba(0,0,0,0)"); m.addColorStop(1, "rgba(60,40,10,0.3)");
+        ctx.fillStyle = m; ctx.fillRect(b.x, b.y - b.h, b.w, b.h);
+    });
+    clip(SEA_UV.grass, () => {
+        const b = box(SEA_UV.grass);
+        for (let i = 0; i < 58; i++) {
+            const back = i < 26, x = b.x + b.w * (0.06 + 0.88 * rnd()), mid = 1 - Math.pow(Math.abs((x - b.x) / b.w - 0.5) * 2, 2) * 0.55, h = b.h * mid * (back ? 0.45 + rnd() * 0.51 : 0.28 + rnd() * 0.55), lean = (rnd() - 0.5) * b.w * 0.34, w = S * (0.0032 + rnd() * 0.0022), k = (back ? 0.62 : 0.92) + rnd() * 0.16;
+            const ex = Math.min(b.x + b.w * 0.97, Math.max(b.x + b.w * 0.03, x + lean)), g = ctx.createLinearGradient(0, b.y, 0, b.y - h), old = rnd() < 0.4;
+            g.addColorStop(0, css([150, 160, 104], k * 0.7)); g.addColorStop(0.35, css([196, 214, 134], k)); g.addColorStop(0.82, css([204, 220, 140], k * 1.06)); g.addColorStop(1, css(old ? [170, 134, 86] : [196, 206, 128], k));
+            ctx.strokeStyle = g; ctx.lineWidth = w; ctx.lineCap = "round";
+            ctx.beginPath(); ctx.moveTo(x, b.y + 2); ctx.bezierCurveTo(x, b.y - h * 0.4, x + (ex - x) * 0.3, b.y - h * 0.75, ex, b.y - h); ctx.stroke();
+            ctx.strokeStyle = `rgba(40,54,20,${0.22})`; ctx.lineWidth = w * 0.3;
+            ctx.beginPath(); ctx.moveTo(x + w * 0.2, b.y + 2); ctx.bezierCurveTo(x + w * 0.2, b.y - h * 0.4, x + (ex - x) * 0.3 + w * 0.2, b.y - h * 0.75, ex, b.y - h); ctx.stroke();
+        }
+    });
+    // the two weeds: twigs that fork and fork again; the brown one with little flat blades, the red one hair-fine
+    const weed = (r: readonly number[], fine: boolean) => clip(r, () => {
+        const b = box(r), grow = (x: number, y: number, a: number, len: number, w: number, k: number, d: number) => {
+            const n = 5; let px = x, py = y, an = a;
+            for (let i = 0; i < n; i++) {
+                an += (rnd() - 0.5) * 0.28 - an * 0.05;
+                const nx = px + Math.sin(an) * len / n, ny = py - Math.cos(an) * len / n;
+                ctx.strokeStyle = css(fine ? [226, 196, 190] : [206, 184, 132], k * (0.7 + 0.3 * (i / n))); ctx.lineWidth = w * (1 - 0.1 * i); ctx.lineCap = "round";
+                ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny); ctx.stroke();
+                if (!fine) for (const sg of [-1, 1]) if (rnd() < 0.8) broadLeaf(ctx, nx, ny, an + sg * (0.5 + rnd() * 0.5), b.h * (0.07 + rnd() * 0.05), b.h * 0.017, [226, 202, 140], k * (0.8 + rnd() * 0.3), false);
+                if (d > 0) grow(nx, ny, an + (i % 2 ? 1 : -1) * (0.45 + rnd() * 0.4), len * (0.5 - 0.05 * i), w * 0.62, k * (0.9 + rnd() * 0.18), d - 1);
+                px = nx; py = ny;
+            }
+        };
+        const n = fine ? 9 : 8;
+        for (let i = 0; i < n; i++) { const t = (i + 0.5) / n - 0.5, f = i % 2; grow(b.x + b.w * (0.5 + t * 0.12), b.y, t * 1.15, b.h * (0.36 + 0.26 * rnd() - Math.abs(t) * 0.16), S * (fine ? 0.0034 : 0.0042), f ? 1 : 0.7, fine ? 3 : 2); }
+    });
+    weed(SEA_UV.weed, false); weed(SEA_UV.moss, true);
+    clip(SEA_UV.fan, () => {
+        // a sea fan: ribs fanning out of one foot and forking all the way, cross threads between them making a net
+        const b = box(SEA_UV.fan), fx = b.x + b.w / 2, fy = b.y - b.h * 0.02, R = b.h * 0.93;
+        const pt = (a: number, r: number) => [fx + Math.sin(a) * r * 0.42 * b.w / b.h * 2 * 0.9, fy - Math.cos(a * 0.72) * r] as const;
+        const edge = (a: number) => R * (0.93 - 0.2 * Math.pow(Math.abs(a) / 1.25, 2) + 0.05 * Math.sin(a * 11) + 0.03 * Math.sin(a * 23 + 1));
+        ctx.lineCap = "round";
+        ctx.lineWidth = S * 0.0012;
+        for (let i = 0; i < 560; i++) {
+            const a = (rnd() - 0.5) * 2.4, r = Math.sqrt(rnd()) * edge(a); if (r < R * 0.12) continue;
+            const q = pt(a, r), e = pt(a + (rnd() < 0.5 ? -1 : 1) * 0.045 * R / Math.max(r, R * 0.2) * 0.8, r + R * (0.005 + rnd() * 0.022));
+            ctx.strokeStyle = css([226, 218, 214], 0.72 + rnd() * 0.26); ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(e[0], e[1]); ctx.stroke();
+        }
+        const rib = (a: number, r: number, spread: number, w: number, d: number) => {
+            let ca = a, cr = r;
+            while (cr < edge(ca)) {
+                const st = R * 0.028, na = ca + (rnd() - 0.5) * 0.05, p = pt(ca, cr), q = pt(na, cr + st);
+                ctx.strokeStyle = css([238, 230, 226], 0.86 + rnd() * 0.12); ctx.lineWidth = Math.max(S * 0.0013, w * (1 - 0.75 * cr / R));
+                ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+                ca = na; cr += st;
+                if (d > 0 && rnd() < 0.17 && cr > R * 0.08) { const s = (rnd() < 0.5 ? -1 : 1) * spread * (0.7 + rnd() * 0.5); rib(Math.max(-1.24, Math.min(1.24, ca + s)), cr, spread * 0.7, w * 0.75, d - 1); }
+            }
+        };
+        for (let i = 0; i < 15; i++) rib((i - 7) * 0.165, R * (0.03 + 0.012 * (i % 3)), 0.1, S * (0.0058 - 0.0004 * Math.abs(i - 7)), 3);
+    });
+    return (SEA = leafSheet(scene, "seaPlants", ctx, false));
+}

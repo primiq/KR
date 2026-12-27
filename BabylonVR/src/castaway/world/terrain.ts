@@ -5,7 +5,7 @@ import type { Quality } from "../core/quality";
 import { heightAt, rockiness, TERRAIN_SIZE } from "./island";
 import { POOL_GLSL, POOL_RECTS, poolRectsTexture } from "../game/building";
 import { causticTexture } from "../../island/tileNoise";
-import { bindGroundTextures, groundDetail, loadGroundTextures, surfaceWet } from "../render/materials";
+import { bindGroundTextures, groundDetail, loadGroundTextures, seaEyes, surfaceWet } from "../render/materials";
 
 /** Tiles per side: each one picks its own level of detail. */
 const TILES = 16;
@@ -143,6 +143,7 @@ export class Terrain {
         m.AddUniform("time", "float", 0);
         m.AddUniform("sunDirW", "vec3", null as never);
         m.AddUniform("rainWet", "float", 0);
+        m.AddUniform("uwEyes", "float", 0);
         if (pools) {
             m.AddUniform("poolTex", "sampler2D", null as never);
             m.AddUniform("poolN", "float", 0);
@@ -222,7 +223,8 @@ export class Terrain {
             terrN = vec3(-rel.x, 0.0, -rel.y);`}
             // underwater: red is absorbed first, then green, so the shelf fades to turquoise and blue
             float below = max(-hgt, 0.0);
-            col *= exp(-vec3(0.85, 0.11, 0.075) * below);
+            // (seen from under the water itself less of it goes: down there your eyes get used to the blue)
+            col *= exp(-mix(vec3(0.85, 0.11, 0.075), vec3(0.25, 0.07, 0.045), uwEyes) * below);
             surfaceAlbedo = col;
         `);
         if (!lean) m.Fragment_Before_Lights("normalW = normalize(normalW + terrN);");
@@ -257,6 +259,7 @@ export class Terrain {
             e.setFloat3("sunDirW", sun.x, sun.y, sun.z);
             bindGroundTextures(this.scene, e, !lean);
             e.setFloat("rainWet", surfaceWet.v);
+            e.setFloat("uwEyes", seaEyes.under);
             if (pools) {
                 e.setTexture("poolTex", poolRectsTexture(this.scene));
                 e.setFloat("poolN", POOL_RECTS.n);

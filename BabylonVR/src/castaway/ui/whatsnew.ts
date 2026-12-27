@@ -6,6 +6,16 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-02", title: "A living sea floor",
+        items: [
+            "The sea bed is new: weathered rocks with weed and sand on them, tall leafy kelp, seagrass meadows, branching, knobbly and brain corals, sea fans, urchins, starfish and shells.",
+            "Corals and starfish now show their own colours. Until now most of them were a plain grey.",
+            "Look up while you dive: the sky shines in through a bright, rippling window overhead, and the surface around it mirrors the blue.",
+            "The water is clearer and brighter to swim in, with sunlight playing over the rocks and corals as well as the sand.",
+            "From the beach, the water past the reef's edge now falls away into deep blue instead of a grey band.",
+        ],
+    },
+    {
         date: "2027-01-01", title: "Hands with real skin, trees with real boughs",
         items: [
             "Your hands have real skin: creases where the fingers bend, lines across the palm, veins and tendons on the back, wrinkled knuckles and proper fingernails, in every skin tone.",
