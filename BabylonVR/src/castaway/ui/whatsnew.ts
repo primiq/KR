@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-05", title: "Hands that really hold things",
+        items: [
+            "Your fingers and thumb now wrap around what you carry: stones, coconuts, logs, fish and everything else.",
+            "In a headset, your hands follow the angle of your controllers, tool handles sit in your fist, and carried things rest in your hand.",
+            "Your arms in a headset look real and always meet your hands; with some characters they used to shoot past them.",
+        ],
+    },
+    {
         date: "2027-01-04", title: "A clearer view in VR",
         items: [
             "In a headset, your health bars and quick slots now sit in the lower left corner instead of near the middle of your view.",

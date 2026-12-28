@@ -8,6 +8,7 @@ import { poseLeg, buildCat, PLAYER_COATS } from '../world/cats';
 import type { PState } from './session';
 import { heightAt } from '../world/island';
 import { ITEMS, type ItemId } from '../game/items';
+import { VR_TOOL_AT } from '../game/hands';
 import { buildPlayer, buildArmor, buildHeld, flicker, makeNamePlate, HIP_Y, BODY_Y, HEAD_Y, TAG_Y, SH_X, SH_Y, UPPER, FORE, type Look, type PlayerRig } from './playerModel';
 import { type BoraBody, boraReady, loadBora, makeBora } from './bora';
 import { lookFromOutfit, outfitFor, outfitKey, parseOutfit, getOutfit, myDisplayName, setPlayerOutfit, playerColor, type Outfit } from './outfit';
@@ -300,12 +301,15 @@ class Avatar {
     if (this.first) { this.cur.set(s.x, s.y, s.z); this.prev.copy(this.cur); this.yaw = s.yaw; this.first = false; this.lastSwing = s.swing; }
   }
 
+  /** which arms reach for a headset's controllers this frame */
+  private reach = [false, false];
   update(dt: number) {
+    this.reach[0] = this.reach[1] = false;
     this.animate(dt);
     // Bora copies the puppet's pose (see net/bora.ts)
     if (this.look.bora) {
       if (!this.bora && boraReady()) { this.bora = makeBora(this.R, this.look); if (this.fpView) this.bora?.firstPerson(this.fpView.head, this.fpView.arms, this.fpView.hands); }
-      this.bora?.pose();
+      this.bora?.pose(this.reach);
     }
   }
 
@@ -620,9 +624,9 @@ class Avatar {
 
   private static readonly UP = new THREE.Vector3(0, 1, 0);
   private static readonly XAXIS = new THREE.Vector3(1, 0, 0);
-  /** the wrist's frame in the controller's: X as the controller's, the fingers (-Y) forward and a little down */
+  /** the wrist's frame in the controller's: X as the controller's, a held handle along -Z, the fingers (-Y) square to it (game/hands.ts VRHand) */
   private static readonly WRIST = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
-    new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0.35, 1).normalize(), new THREE.Vector3().crossVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0.35, 1).normalize())));
+    new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, Math.cos(0.35), Math.sin(0.35)), new THREE.Vector3(0, -Math.sin(0.35), Math.cos(0.35))));
   /** VR: how far the chest is turned toward the hands, and each elbow's eased direction */
   private twist = 0;
   private poles = [new THREE.Vector3(), new THREE.Vector3()];
@@ -636,7 +640,7 @@ class Avatar {
     const tgtH = loc(new THREE.Vector3(), v.h[0], v.h[1], v.h[2]);
     const tgtHq = new THREE.Quaternion().setFromEuler(new THREE.Euler(v.h[4], v.h[3], v.h[5], 'YXZ'));
     tgtHq.premultiply(yinv);
-    const kk = this.vInit ? 1 - Math.exp(-dt * 16) : 1;
+    const kk = this.vInit && !this.fpHands ? 1 - Math.exp(-dt * 16) : 1;
     this.vh.lerp(tgtH, kk); this.vhq.slerp(tgtHq, kk);
     this.head.position.copy(this.vh); this.head.quaternion.copy(this.vhq);
     // torso hangs below the head; legs stay on the ground
@@ -682,13 +686,14 @@ class Avatar {
     const chest = (x: number, y: number, z: number, o: THREE.Vector3) => turn(x, y, z, o).add(new THREE.Vector3(bx, by, bz));
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1, sh = this.R.shoulders[i], el = this.R.elbows[i], wr = this.R.wrists[i];
-      const upperM = sh.children[0] as THREE.Mesh, foreM = el.children[0] as THREE.Mesh;
+      // (the limb itself, not the next joint, which hangs there too)
+      const limb = (o: THREE.Object3D) => o.children.find((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh, upperM = limb(sh), foreM = limb(el);
       this.arms[i].visible = true;
       if (!have[i]) {
         // (no controller on this side: the arm just hangs)
         chest(side * SH_X, SH_Y - BODY_Y, 0, sh.position);
         sh.quaternion.setFromEuler(new THREE.Euler(0.05, 0, side * 0.08)); el.quaternion.setFromEuler(new THREE.Euler(-0.2, 0, 0)); wr.quaternion.identity();
-        el.position.set(0, -UPPER, 0); wr.position.set(0, -FORE, 0); upperM.scale.y = 1; foreM.scale.y = 1;
+        el.position.set(0, -UPPER, 0); wr.position.set(0, -FORE, 0); upperM.scale.y = 1; foreM.scale.y = 1; foreM.visible = true;
         if (this.fpHands) { this.R.open[i].visible = false; this.R.fist[i].visible = false; }
         continue;
       }
@@ -727,7 +732,10 @@ class Avatar {
       sh.position.copy(S); sh.quaternion.copy(qS);
       el.position.set(0, -L1, 0); el.quaternion.copy(qS.clone().invert().multiply(qE));
       wr.position.set(0, -L2, 0); wr.quaternion.copy(qE.clone().invert().multiply(qW));
+      this.reach[i] = true;
       upperM.scale.y = grow; foreM.scale.y = grow;
+      // (in your own view the realistic hand brings its own forearm, to the elbow found here: see fpSelf)
+      foreM.visible = !this.fpHands;
       // the hands: open, or a fist round whatever the right one holds; in your own view the headset's hands are there instead
       if (this.fpHands) { this.R.open[i].visible = false; this.R.fist[i].visible = false; }
       else if (i === 0) { this.R.open[0].visible = true; this.R.fist[0].visible = false; }
@@ -739,7 +747,7 @@ class Avatar {
         if (par && this.vrGrip.parent !== par) par.add(this.vrGrip);
         this.vrGrip.position.copy(this.vp[1]); this.vrGrip.quaternion.copy(this.vq[1]);
         if (this.held.parent !== this.vrGrip) { this.vrGrip.add(this.held); this.held.scale.setScalar(1); }
-        this.held.position.set(0, -0.02, 0.06);
+        this.held.position.copy(VR_TOOL_AT);
         this.held.quaternion.setFromAxisAngle(Avatar.XAXIS, -Math.PI / 2 + 0.35);
       }
     }
@@ -764,6 +772,8 @@ class Avatar {
     this.bora?.firstPerson(true, !vr, vr);
   }
   private fpDone = false;
+  /** where an elbow is (0 left, 1 right) */
+  elbow(i: number) { this.group.updateMatrixWorld(true); return this.R.elbows[i].getWorldPosition(new THREE.Vector3()); }
 
   /** no labels at all (hide & seek: nobody should know who is who) */
   hideLabels(off: boolean) { if (off) { this.tag.visible = false; this.bar.sprite.visible = false; } if (off !== this.labelsWereOff) { this.labelsWereOff = off; this.group.traverse((o) => { if (o.name === 'nameplate') o.visible = !off; }); } }
@@ -907,8 +917,11 @@ export class ThreeAvatars {
   }
 
   private fpAv: Avatar | null = null;
+  /** in a headset: your elbows, left and right, each from its controller (world axes); null: no arm there */
+  readonly fpElbows: (THREE.Vector3 | null)[] = [null, null];
   /** your own body, seen when you look down (set back a little: your eyes are in front of your chest, so you see your feet past it) */
   fpSelf(on: boolean, st: PState | null, myId: number, dt: number, vr: boolean) {
+    this.fpElbows[0] = this.fpElbows[1] = null;
     if (!on || !st) { if (this.fpAv) this.fpAv.group.visible = false; return; }
     const me = getOutfit();
     if (this.fpAv && this.fpAv.key !== outfitKey(me) + '|') { this.group.remove(this.fpAv.group); this.fpAv.dispose(); this.fpAv = null; }
@@ -927,6 +940,7 @@ export class ThreeAvatars {
     // (glued to you: smoothed like another player's it trailed behind your eyes when you moved, a neck stump in view)
     a.snap(want);
     a.firstPerson(vr);
+    if (vr && st.v) [st.v.l, st.v.r].forEach((h, i) => { if (h) this.fpElbows[i] = a.elbow(i).sub(new THREE.Vector3(st.x + h[0], st.y + h[1], st.z + h[2])); });
   }
 
   get positions() { return [...this.map].map(([id, a]) => ({ id, name: a.name, x: a.group.position.x, y: a.group.position.y, z: a.group.position.z })); }
@@ -961,6 +975,7 @@ export class Avatars {
   private fpHolder: THREE.Scene | null = null;
   private fpThree: ThreeAvatars | null = null;
   private fpMirror: ThreeMirror | null = null;
+  get fpElbows() { return this.fpThree?.fpElbows ?? null; }
   fpSelf(on: boolean, st: PState | null, myId: number, dt: number, vr: boolean) {
     if (!on && !this.fpThree) return;
     if (!this.fpThree) {

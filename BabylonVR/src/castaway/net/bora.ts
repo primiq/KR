@@ -284,6 +284,8 @@ export interface HandJoints {
   /** index, middle, ring, little: three segments each */
   fingers: [THREE.Object3D, THREE.Object3D, THREE.Object3D][];
   thumb: [THREE.Object3D, THREE.Object3D];
+  /** the forearm meets an upper arm at the elbow (a headset's body): not filled out there as a screen's, whose end is out of view */
+  joined?: boolean;
 }
 export interface BoraArm { mesh: THREE.SkinnedMesh; pose(j: HandJoints): void; dispose(): void }
 
@@ -338,7 +340,7 @@ export function makeArm(A: ArmData, m: THREE.Material, parent: THREE.Object3D): 
       fq.setFromRotationMatrix(b.makeBasis(x, y, z));
       // (a model kept to its own shape: the rig's forearm is longer than its own, so it is filled out to match, thicker
       //  towards the elbow, and evenly longer all the way: left to the last stretch, the wrist's creases were smeared)
-      if (A.keep) { const k = E.distanceTo(W) / (A.fore * SCALE); put(0, fq, E, sv.set(1.3, k, 1.3)); put(1, fq, mid.lerpVectors(E, W, 0.5), vb.set(1.12, k, 1.12)); }
+      if (A.keep) { const k = E.distanceTo(W) / (A.fore * SCALE); const w = j.joined ? 0.8 : 1.3; put(0, fq, E, sv.set(w, k, w)); put(1, fq, mid.lerpVectors(E, W, 0.5), vb.set(j.joined ? 1 : 1.12, k, j.joined ? 1 : 1.12)); }
       else { put(0, fq, E); put(1, fq, mid.lerpVectors(E, W, 0.5)); }
       // (no elbow, in a headset: your body's own arm reaches the wrist, so the forearm folds away into it)
       if (!j.elbow) for (const i of [0, 1]) { world[i].compose(W, Q.copy(fq).multiply(A.frameInv[i]), mid.setScalar(SCALE * 1e-3)); }
@@ -442,7 +444,8 @@ const std = (color: string, rough = 0.85, extra: Partial<THREE.MeshStandardMater
 export interface BoraBody {
   root: THREE.Group;
   /** copy the puppet's pose onto him (call after the puppet has been animated this frame) */
-  pose(): void;
+  /** (`reach`: which arms, left and right, reach for a headset's controllers: their joints go exactly where the puppet's are) */
+  pose(reach?: readonly boolean[]): void;
   /** first person: `head` hides the head (the camera is in it), `arms` the arms too (a flat screen draws its own) */
   firstPerson(head: boolean, arms: boolean, hands?: boolean): void;
   dispose(): void;
@@ -555,6 +558,10 @@ export function makeBora(R: PlayerRig, look: Look): BoraBody | null {
   const headBone = scene.getObjectByName('DEF-spine006') as THREE.Bone;
   const armBones = ['L', 'R'].map((s) => scene.getObjectByName(`DEF-upper_arm${s}`) as THREE.Bone);
   const hands = ['L', 'R'].map((s) => scene.getObjectByName(`DEF-hand${s}`) as THREE.Bone);
+  // each arm's bones from the shoulder down, how far along the upper arm or forearm each starts, and where each rests
+  const arms = ['L', 'R'].map((s) => ([['upper_arm', '', 0, 0], ['upper_arm', '001', 0, 0.5], ['forearm', '', 1, 0], ['forearm', '001', 1, 0.5], ['hand', '', 1, 1]] as const)
+    .map(([n, k, seg, at]) => { const b = scene.getObjectByName(`DEF-${n}${s}${k}`) as THREE.Bone; return { b, seg, at, rest: b.position.clone() }; }));
+  const reached = [false, false], j0 = new THREE.Vector3(), j1 = new THREE.Vector3(), j2 = new THREE.Vector3();
   const hp = new THREE.Vector3(), m4 = new THREE.Matrix4(), v = new THREE.Vector3();
   let fpHead = false, fpArms = false, fpHands = false;
   // a fist: each finger's segments bend about their own x (01 most at the knuckle), the thumb a little
@@ -568,7 +575,7 @@ export function makeBora(R: PlayerRig, look: Look): BoraBody | null {
 
   return {
     root,
-    pose() {
+    pose(reach) {
       // (whether the puppet's hands are fists this frame: holding something)
       const fist = [R.fist[0].visible, R.fist[1].visible];
       for (const o of puppetMeshes) o.visible = false;
@@ -601,6 +608,22 @@ export function makeBora(R: PlayerRig, look: Look): BoraBody | null {
       for (const h of hands) h.scale.setScalar(fpHands ? 1e-3 : 1);
       // whatever the puppet holds goes into Bora's hand: its wrists are put where his are
       scene.updateMatrixWorld(true);
+      // (his arms are not the puppet's length, nor his shoulders where its are: turned the same way only, they ran on past the
+      //  hands. Reaching for a controller, every joint goes where the puppet's is)
+      for (let i = 0; i < 2; i++) {
+        const on = !!reach?.[i];
+        if (!on && !reached[i]) continue;
+        reached[i] = on;
+        if (on) { R.shoulders[i].getWorldPosition(j0); R.elbows[i].getWorldPosition(j1); R.wrists[i].getWorldPosition(j2); }
+        // (in your own view the realistic hand brings its own forearm: his is folded away into the elbow)
+        if (on && fpHands) j2.copy(j1);
+        arms[i][2].b.scale.setScalar(on && fpHands ? 1e-3 : 1);
+        for (const { b, seg, at, rest } of arms[i]) {
+          if (on) b.position.copy(b.parent!.worldToLocal(seg ? v.lerpVectors(j1, j2, at) : v.lerpVectors(j0, j1, at)));
+          else b.position.copy(rest);
+          b.updateMatrixWorld(true);
+        }
+      }
       for (let i = 0; i < 2; i++) {
         const w = R.wrists[i], el = w.parent!;
         hands[i].getWorldPosition(v);

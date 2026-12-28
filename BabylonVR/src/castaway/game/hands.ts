@@ -264,7 +264,7 @@ const bx = (w: number, h: number, d: number, x = 0, y = 0, z = 0, r = 0.003) => 
 
 function build(id: ItemId, left = false): THREE.Group {
   switch (id) {
-    case 'rock': return grp(mesh(stoneGeo(0.056, 1, 0.82), STONE, 5));
+    case 'rock': return grp(mesh(stoneGeo(0.05, 1, 0.82), STONE, 5));
     case 'stone': return grp(mesh(stoneGeo(0.047, 7, 0.75, 9), STONE_P, 5));
     case 'metal_ore': {
       const g = grp(mesh(stoneGeo(0.051, 13, 0.8, 12, 0.5), ORE, 5));
@@ -620,22 +620,35 @@ function build(id: ItemId, left = false): THREE.Group {
  * (y along the fingers, z out of the palm); gy = which point of a handle sits in the palm. th = [rx, rz, tip curl] of the
  * closed thumb. over = item drawn over the fingers (palm-up holds). */
 type Fit = [number, number, number];
-interface Grip { fit: Fit; cy: number; cz: number; handle?: boolean; gy?: number; roll?: number; fz?: number; fx?: number; th: [number, number, number]; over?: boolean; loose?: number; hx?: number }
-const F_HANDLE: Fit = [1.35, 1.02, 0.97], F_LOG: Fit = [1.08, 0.68, 0.71], F_SMALL: Fit = [0.93, 0.51, 0.58], F_ROCK: Fit = [0.81, 0.37, 0.48], F_BIG: Fit = [0.71, 0.28, 0.41];
+interface Grip { fit: Fit; cy: number; cz: number; handle?: boolean; gy?: number; roll?: number; fz?: number; fx?: number; th: [number, number, number]; /** the thumb turned about its own length, so it bends round the thing and not into it */ ty?: number; over?: boolean; loose?: number; hx?: number }
+const F_HANDLE: Fit = [1.35, 1.02, 0.97];
 const F_FIST: Fit = [1.3, 1.4, 1.0];
 const G_HANDLE: Grip = { fit: F_HANDLE, cy: 0.07, cz: 0.035, handle: true, gy: -0.02, th: [0.9, 0.9, 0.5], fz: 0.6 };
-const G_LOG: Grip = { fit: F_LOG, cy: 0.07, cz: 0.047, handle: true, gy: 0, th: [0.8, 0.8, 0.4], fz: 0.1 };
-const G_ROCK: Grip = { fit: F_ROCK, cy: 0.064, cz: 0.058, th: [0.9, 0.5, 0.35], roll: 0.1, fz: 0.1 };
-const G_STONE: Grip = { fit: F_SMALL, cy: 0.07, cz: 0.057, th: [0.9, 0.5, 0.35], roll: 0.3, fz: 0.1 };
-const G_CUP: Grip = { fit: F_ROCK, cy: 0.075, cz: 0.072, th: [0.7, 0.4, 0.3], roll: 1.0, fz: 0.0, over: true, loose: 0.8 };
-const G_BERRY: Grip = { fit: F_SMALL, cy: 0.07, cz: 0.05, th: [0.6, 0.4, 0.3], roll: 1.05, fz: 0.0, over: true, loose: 0.6 };
-const G_BUNDLE: Grip = { fit: F_SMALL, cy: 0.07, cz: 0.057, handle: true, gy: 0, th: [0.85, 0.7, 0.4], fz: 0.15 };
-const G_BIG: Grip = { fit: F_BIG, cy: 0.07, cz: 0.075, th: [0.9, 0.5, 0.35], roll: 0.2, fz: 0.1 };
+// (these were fitted by measuring the realistic hand's skin against each thing: palm, fingers and thumb touch it, nothing sinks
+//  in, and the thumb comes over the near side where you see it)
+const G_LOG: Grip = { fit: [0.812, 0.56, 0.12], cy: 0.08, cz: 0.063, handle: true, gy: 0, th: [1.311, -0.749, 0.371], ty: 0.2, fz: 0.1 };
+const G_ROCK: Grip = { fit: [0.94, 0.45, 0.32], cy: 0.072, cz: 0.058, hx: 0.004, th: [0.83, -1.3, 0.41], ty: -0.79, roll: 0.1, fz: 0.1 };
+const G_STONE: Grip = { fit: [0.911, 0.52, 0.454], cy: 0.08, cz: 0.054, hx: 0.009, th: [0.811, -1.239, 0.391], ty: -1.003, roll: 0.3, fz: 0.1 };
+const G_COAL: Grip = { ...G_STONE, fit: [0.91, 0.364, 0.531], cy: 0.072, cz: 0.057, hx: 0.001, th: [0.785, -1.212, 0.308], ty: -0.535 };
+const G_ORE: Grip = { ...G_STONE, fit: [0.935, 0.461, 0.5], cy: 0.07, cz: 0.061, hx: 0.003, th: [0.703, -1.29, 0.472], ty: -0.718 };
+const G_GEM: Grip = { ...G_STONE, fit: [0.951, 0.678, 0.269], cy: 0.078, cz: 0.045, hx: 0.003, th: [0.816, -0.778, 0.492], ty: -0.775 };
+const G_MEAT: Grip = { ...G_STONE, fit: [0.451, 0.14, 0.1], cy: 0.077, cz: 0.053, hx: -0.002, th: [0.749, -0.861, 0.236], ty: -0.114 };
+const G_CUP: Grip = { fit: [0.837, 0.368, 0.12], cy: 0.066, cz: 0.069, hx: 0.002, th: [0.762, -1.155, 0.199], ty: -0.322, roll: 1.0, fz: 0.0, over: true };
+const G_BERRY: Grip = { fit: [0.75, 0.329, 0.1], cy: 0.065, cz: 0.059, hx: 0.004, th: [0.747, -1.211, 0.376], ty: -0.649, roll: 1.05, fz: 0.0, over: true };
+const G_EGG: Grip = { ...G_BERRY, fit: [0.864, 0.654, 0.475], cy: 0.073, cz: 0.042, hx: 0.001, th: [1.0, -0.985, 0.537], ty: -1.2 };
+const G_BUNDLE: Grip = { fit: [1.2, 0.95, 0.9], cy: 0.07, cz: 0.04, handle: true, gy: 0, th: [0.9, 0.85, 0.45], fz: 0.15 };
+const G_BAR: Grip = { ...G_BUNDLE, fit: [1.1, 0.82, 0.78], cz: 0.045, fz: 0.1 };
+const G_STEM: Grip = { ...G_BUNDLE, fit: [1.378, 1.45, 1.1], cy: 0.075, cz: 0.044, th: [0.901, -0.891, 0.372], ty: -1.107 };
+const G_ROLL: Grip = { ...G_LOG, fit: [0.78, 0.555, 0.1], cy: 0.081, cz: 0.068, th: [1.433, -0.772, 0.367], ty: -0.141, fz: 0.15 };
+const G_LOGS: Grip = { ...G_ROLL, fit: [0.732, 0.451, 0.373], cz: 0.067, th: [1.393, -0.577, 0.5], ty: 0.2 };
+const G_BIG: Grip = { fit: [0.781, 0.14, 0.1], cy: 0.081, cz: 0.091, hx: -0.011, th: [0.97, -0.983, 0.12], ty: 0.2, roll: 0.2, fz: 0.1 };
+const G_POT: Grip = { ...G_BIG, fit: [0.861, 0.468, 0.466], cy: 0.067, cz: 0.062, hx: 0.012, th: [0.922, -0.859, 0.063] };
+const G_DISC: Grip = { ...G_BIG, fit: [0.882, 0.636, 0.507], cy: 0.089, cz: 0.059, hx: 0.007, th: [0.566, -0.851, 0.346], ty: -0.923 };
 const GRIPS: Record<ItemId, Grip> = {
-  rock: G_ROCK, hatchet: G_HANDLE, pickaxe: { ...G_HANDLE, gy: -0.04 }, metal_hatchet: G_HANDLE, metal_pickaxe: { ...G_HANDLE, gy: -0.04 }, diamond_pickaxe: { ...G_HANDLE, gy: -0.04 }, coal: G_STONE, diamond: G_STONE,
-  wood: G_LOG, stone: G_STONE, metal_ore: G_STONE, metal: G_LOG, fiber: G_BUNDLE, coconut: G_CUP, berries: G_BERRY, roasted_coconut: G_CUP, turtle_egg: G_BERRY, picture_frame: G_BIG, flower_pot: G_BIG, rug: G_BUNDLE, lantern: G_HANDLE, compass: G_BIG, raft_engine: G_BIG, flag: G_HANDLE, flute: G_HANDLE, table: G_BIG, cat_bed: G_BIG, lounger: G_BIG, drum: G_BIG, drumsticks: { ...G_HANDLE, gy: -0.03 }, door: G_BIG, flower_daisy: G_HANDLE, flower_poppy: G_HANDLE, flower_bluebell: G_HANDLE, flower_sunflower: G_HANDLE, flower_hibiscus: G_HANDLE, flower_lavender: G_HANDLE, flower_orchid: G_HANDLE, flower_paradise: G_HANDLE,
-  spear: { ...G_HANDLE, gy: -0.08, cy: 0.07 }, fishing_rod: { ...G_HANDLE, gy: -0.06, fit: [1.3, 1.0, 0.95] }, raw_meat: G_STONE, frozen_meat: G_STONE, cooked_meat: G_STONE, raw_fish: G_BUNDLE, cooked_fish: G_BUNDLE,
-  sapling: G_BUNDLE, campfire: G_BUNDLE, torch: { ...G_HANDLE, gy: -0.03 }, furnace: G_BIG, workbench: { ...G_HANDLE, gy: -0.04 }, bed: G_BUNDLE, sleeping_bag: G_BUNDLE, box: G_BIG, building_plan: G_LOG,
+  rock: G_ROCK, hatchet: G_HANDLE, pickaxe: { ...G_HANDLE, gy: -0.04 }, metal_hatchet: G_HANDLE, metal_pickaxe: { ...G_HANDLE, gy: -0.04 }, diamond_pickaxe: { ...G_HANDLE, gy: -0.04 }, coal: G_COAL, diamond: G_GEM,
+  wood: G_LOG, stone: G_STONE, metal_ore: G_ORE, metal: G_BAR, fiber: G_BUNDLE, coconut: G_CUP, berries: G_BERRY, roasted_coconut: G_CUP, turtle_egg: G_EGG, picture_frame: G_BIG, flower_pot: G_POT, rug: G_ROLL, lantern: G_HANDLE, compass: G_DISC, raft_engine: G_BIG, flag: G_HANDLE, flute: G_HANDLE, table: G_BIG, cat_bed: G_BIG, lounger: G_BIG, drum: G_BIG, drumsticks: { ...G_HANDLE, gy: -0.03 }, door: G_BIG, flower_daisy: G_HANDLE, flower_poppy: G_HANDLE, flower_bluebell: G_HANDLE, flower_sunflower: G_HANDLE, flower_hibiscus: G_HANDLE, flower_lavender: G_HANDLE, flower_orchid: G_HANDLE, flower_paradise: G_HANDLE,
+  spear: { ...G_HANDLE, gy: -0.08, cy: 0.07 }, fishing_rod: { ...G_HANDLE, gy: -0.06, fit: [1.3, 1.0, 0.95] }, raw_meat: G_MEAT, frozen_meat: G_MEAT, cooked_meat: G_MEAT, raw_fish: G_BUNDLE, cooked_fish: G_BUNDLE,
+  sapling: G_STEM, campfire: G_LOGS, torch: { ...G_HANDLE, gy: -0.03 }, furnace: G_BIG, workbench: { ...G_HANDLE, gy: -0.04 }, bed: G_ROLL, sleeping_bag: G_ROLL, box: G_BIG, building_plan: G_LOG,
   leather: G_BUNDLE, leather_cap: G_BIG, leather_vest: G_BIG, leather_pants: G_BIG, metal_helmet: G_BIG, metal_chestplate: G_BIG, metal_greaves: G_BIG,
   diamond_helmet: G_BIG, diamond_chestplate: G_BIG, diamond_greaves: G_BIG, boat: G_BIG, raft: G_BIG, submarine: G_BIG,
   meat_stick: { ...G_HANDLE, gy: 0.0 }, roast_stick: { ...G_HANDLE, gy: 0.0 }, guitar: { ...G_HANDLE, gy: -0.02 }, sand: G_BERRY,
@@ -721,7 +734,7 @@ class HandRig {
    * rig's own jointed hand shows only if that fails.
    * Call after the rig's matrices are up to date.
    */
-  syncArm(withArm: boolean) {
+  syncArm(withArm: boolean | THREE.Object3D) {
     if (!this.real) {
       loadFpArms();
       if (fpArmsReady() && this.g.parent) {
@@ -731,7 +744,7 @@ class HandRig {
     }
     const on = !!this.real || fpArmsPending();
     this.handMesh.visible = !on; this.forearm.visible = !on; this.sleeve.visible = !on;
-    this.real?.pose({ elbow: withArm ? this.arm : null, wrist: this.g, fingers: this.fingers.map((f) => [f.p, f.m, f.d] as [THREE.Object3D, THREE.Object3D, THREE.Object3D]), thumb: [this.tb, this.ts] });
+    this.real?.pose({ elbow: withArm === true ? this.arm : withArm || null, wrist: this.g, fingers: this.fingers.map((f) => [f.p, f.m, f.d] as [THREE.Object3D, THREE.Object3D, THREE.Object3D]), thumb: [this.tb, this.ts], joined: withArm !== true });
   }
 
   setItem(it: THREE.Group | null, grip: Grip) {
@@ -774,7 +787,7 @@ function curlHand(h: HandRig, time: number) {
   h.tb.rotation.x = lerp(0.3, th[0], k);
   h.tb.rotation.z = lerp(-0.5 - P.spread * 0.4, th[1], k);
   h.ts.rotation.x = lerp(0.15, th[2], k);
-  h.tb.rotation.y = 0;
+  h.tb.rotation.y = (gp.ty ?? 0) * k;
   void time;
 }
 
@@ -1090,33 +1103,62 @@ export class ViewModel {
 const ZERO: Pose = newPose();
 
 
+/** round the headset's tools, whose handles are a little thicker than the screen's */
+const G_VR_TOOL: Grip = { ...G_HANDLE, fit: [1.18, 0.86, 0.72], th: [0.95, 0.7, 0.42] };
+const VR_TILT = 0.35;
+/** the way a held tool's handle runs, in the controller's grip */
+export const VR_HANDLE = new THREE.Vector3(0, Math.sin(VR_TILT), -Math.cos(VR_TILT));
+const VR_KNUCKLES = new THREE.Vector3(0, -Math.cos(VR_TILT), -Math.sin(VR_TILT));
+/** where a tool's handle (its model's origin) sits in the grip, for a right hand (net/avatars.ts shows others the same) */
+export const VR_TOOL_AT = new THREE.Vector3(-0.01, 0, 0).addScaledVector(VR_HANDLE, 0.02);
 /**
  * Your own hand in a headset: the same hand as on a screen (skin, fingers, thumb), without the arm, held round the
- * controller: the fingers wrap its handle, the thumb on top, and close as you squeeze the trigger and the grip.
- * `group` goes on the controller's grip (its -z runs along the handle, +x to your right).
+ * controller, and round whatever you carry with the very grips the screen's hands use. `group` goes on the controller's grip.
+ *
+ * A Quest controller's grip leans back 45 degrees from where it points, its -z running up through the fist to the thumb's
+ * side. So the thumb's side of the hand looks along VR_HANDLE (a tool's handle runs straight through the fist), and the
+ * fingers' way is square to that, about 25 degrees below where you point, as your real forearm is.
  */
 export class VRHand {
   readonly group = new THREE.Group();
   private h: HandRig;
+  private id: ItemId | null = null;
+  private holding = false;
   constructor(left: boolean) {
     this.h = new HandRig(left ? -1 : 1);
-    // the hand's frame: y along the fingers, z out of the palm, x to the thumb. Fingers forward along the handle, the
-    // palm against it (facing in, towards the other hand), the thumb on top; the wrist a little behind the grip
-    const hx = new THREE.Vector3(0, left ? -1 : 1, 0), hy = new THREE.Vector3(0, 0, -1), hz = new THREE.Vector3(left ? 1 : -1, 0, 0);
+    // the hand's frame: y along the fingers, z out of the palm (facing the other hand), x to the thumb
+    const hx = VR_HANDLE.clone(), hy = VR_KNUCKLES, hz = new THREE.Vector3(left ? 1 : -1, 0, 0);
+    // (the rig mirrors a left hand itself: its frame stays right-handed)
+    if (left) hx.negate();
     const m = new THREE.Matrix4().makeBasis(hx, hy, hz);
     const holder = new THREE.Group();
     holder.quaternion.setFromRotationMatrix(m);
-    holder.position.set(left ? -0.025 : 0.025, -0.01, 0.075);
+    holder.position.set(left ? -0.025 : 0.025, 0, 0).addScaledVector(VR_KNUCKLES, -0.07);
     holder.add(this.h.g);
-    this.group.add(holder);
+    this.group.add(holder, this.joint);
     this.update(0.35);
   }
-  /** after the hand's matrices are up to date: the realistic hand follows it (no forearm drawn from an elbow) */
-  sync() { this.h.syncArm(false); }
-  /** how closed the hand is: 0 open .. 1 a fist */
+  /** what the hand holds: `inHand` shows the thing itself (the screen's model of it); a long tool is drawn by vr.ts instead,
+   *  and the fist closes round its handle */
+  hold(id: ItemId | null, inHand: boolean) {
+    const key = id && (inHand ? id : 'hatchet');
+    if (key === this.id && this.holding === !!id) return;
+    this.id = key; this.holding = !!id;
+    this.h.setItem(id && inHand ? build(id, false) : null, key ? (inHand ? GRIPS[key] : G_VR_TOOL) : NO_GRIP);
+  }
+  /** after the hand's matrices are up to date: the realistic hand follows it, its forearm reaching back to `elbow` (world), when known */
+  sync(elbow: THREE.Vector3 | null) {
+    this.joint.visible = !!elbow && fpArmsReady();
+    if (elbow) { this.elbow.position.copy(elbow); this.group.worldToLocal(this.joint.position.copy(elbow)); this.joint.updateMatrixWorld(true); }
+    this.h.syncArm(elbow ? this.elbow : false);
+  }
+  private elbow = new THREE.Object3D();
+  /** the elbow itself: closes the forearm's open end where it meets the body's upper arm */
+  private joint = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), SKIN_REAL);
+  /** how closed an empty hand is: 0 open .. 1 a fist (one that holds something is closed round it) */
   update(curl: number) {
-    const P = this.h.pose;
-    P.curl = curl; P.th = Math.min(1, curl * 1.1); P.mul = 1; P.spread = 0.15 * (1 - curl);
+    const P = this.h.pose, c = this.holding ? 1 : curl;
+    P.curl = c; P.th = Math.min(1, c * 1.1); P.mul = 1; P.spread = 0.15 * (1 - c);
     curlHand(this.h, 0);
   }
 }

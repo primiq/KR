@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-04 (VR: vitals and quick slots moved to the lower left)
+Last updated: 2027-01-05 (hands hold things properly, on screen and in VR)
 
 ## The project in one paragraph
 
@@ -70,6 +70,15 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Hands hold things properly.** The thumb was folded inside the rock (and most round things). Every `Grip` in `game/hands.ts` was
+  refitted against the realistic hand's skin (measured distance to the item: touching, not sinking in); `Grip.ty` turns the thumb about
+  its length so it bends round a thing. VR: a Quest grip leans back 45 degrees from the pointing ray, so `VRHand` now puts the thumb's
+  side along `VR_HANDLE` and carries things in the screen's own grips (`hold`); only long tools, the torch and the flute are still
+  drawn by `vr.ts` `setHeld`, their handle through the fist (`VR_TOOL_AT`). `net/avatars.ts` uses the same angle and place, so others
+  see the same hold. Your own arms in VR: the realistic model's
+  forearm reaches back to the body's elbow (`Avatars.fpElbows` to `VRHand.sync`), the body's own forearms are hidden; the Bora body's
+  arm joints are pinned to the puppet's when reaching for controllers (`pose(reach)`; before, its arms ran on past the hands).
+  Checked in an emulated Quest 3, not on a real one.
 - **VR: vitals and quick slots out of the way.** `VRPanel.HUD_AT` (`vr/panel.ts`): the panel's right edge reached the middle of the
   view; it is now 14 degrees left of it and lower. Its left edge is at 39 degrees; much further and the right eye loses it.
 - **Multiplayer: joined, but nobody saw anybody.**

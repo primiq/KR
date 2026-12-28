@@ -11,7 +11,7 @@ import {
 import type { Input } from "../core/input";
 import type { Game } from "../game/game";
 import { ITEMS, type ItemId } from "../game/items";
-import { VRHand } from "../game/hands";
+import { VRHand, VR_TOOL_AT } from "../game/hands";
 import { DRUM_R, DRUM_TOP } from "../game/structures";
 import * as THREE from "three";
 import { heldModel, ITEM_COLOR } from "../game/viewmodel";
@@ -52,6 +52,7 @@ const btn = (h: Hand | null, i: number) => !!h?.src.inputSource.gamepad?.buttons
 const val = (h: Hand | null, i: number) => h?.src.inputSource.gamepad?.buttons?.[i]?.value ?? 0;
 /** along a held tool's handle, in the grip's frame (see setHeld: the handle points forward and a little up) */
 const _tipDir = new Vector3(0, 0.34, -0.94);
+const _elbow = new THREE.Vector3();
 const axis = (h: Hand | null, i: number) => h?.src.inputSource.gamepad?.axes?.[i] ?? 0;
 
 /**
@@ -511,13 +512,19 @@ export class CastawayVR {
             if (hd.hand) {
                 const mc = hd.src.motionController;
                 const tr = mc?.getComponent("xr-standard-trigger")?.value ?? 0, sq = mc?.getComponent("xr-standard-squeeze")?.value ?? 0;
-                const holding = hd.side === "right" && !!this.held;
-                hd.hand.update(holding ? 0.95 : Math.min(1, 0.3 + 0.45 * sq + 0.35 * tr));
+                // (closed round what it holds: a tool, the guitar's neck, a drum stick, or a thing carried in the hand itself)
+                const tool = hd.side === "right" ? this.held : this.guitar, stick = this.sticks.has(hd.side);
+                if (stick || tool) hd.hand.hold("hatchet", false);
+                else hd.hand.hold(hd.side === "right" ? this.inHand : null, true);
+                hd.hand.update(Math.min(1, 0.3 + 0.45 * sq + 0.35 * tr));
             }
         }
         this.handHolder.updateMatrixWorld();
         // (Bora's hands, when you play him, follow the hand rigs just placed)
-        for (const hd of this.hands.values()) hd.hand?.sync();
+        for (const hd of this.hands.values()) {
+            const e = this.elbows?.()?.[hd.side === "left" ? 0 : 1], at = (hd.src.grip ?? hd.src.pointer).absolutePosition;
+            hd.hand?.sync(e ? _elbow.set(at.x + e.x, at.y + e.y, at.z + e.z) : null);
+        }
         this.handMirror.sync();
 
         const R = this.hands.get("right") ?? null, L = this.hands.get("left") ?? null;
@@ -627,6 +634,7 @@ export class CastawayVR {
                 g.add(rod, ball);
                 // (the same hold as a tool: along the handle, forward and a little up)
                 g.rotation.x = -Math.PI / 2 + 0.35;
+                g.position.set(h.side === "left" ? 0.01 : -0.01, 0, 0);
                 h.rig.add(g);
                 st = { g, prev: null, cd: 0, vy: 0, vh: 0 };
                 this.sticks.set(h.side, st);
@@ -653,13 +661,23 @@ export class CastawayVR {
         }
     }
 
+    /** your body's elbows, each from its controller (net/avatars.ts fpElbows): the hands' forearms reach back to them */
+    elbows: (() => (THREE.Vector3 | null)[] | null) | null = null;
+
+    /** what your right hand carries, when the hand holds it itself (everything but the long tools): the screen's own model of it,
+     *  in the screen's own grip */
+    private inHand: ItemId | null = null;
+
     /** the tool / item in your right hand */
     private setHeld(R: Hand | null, id: ItemId | null) {
-        if (id === this.heldId && (this.held?.parent || !R)) return;
+        if (id === this.heldId && (this.held?.parent || this.inHand || !R)) return;
         this.heldId = id;
         if (this.held) disposeBaked(this.held);
         this.held = null;
-        if (!R || !id) return;
+        const model = id ? ITEMS[id].tool?.model : undefined;
+        const long = (!!model && model !== "rock") || id === "torch" || id === "flute";
+        this.inHand = R && id && !long ? id : null;
+        if (!R || !id || !long) return;
         const color = ITEM_COLOR[id] ?? "#cfc6b4";
         const b = bakeGroup(`vrHeld_${id}`, heldModel(id), this.scene, (k) => {
             if (k === "flame") return glow(this.scene, "#ffb14a");
@@ -674,7 +692,7 @@ export class CastawayVR {
         this.held = b.node;
         this.held.parent = R.src.grip ?? R.src.pointer;
         // held like a hatchet: the handle in the fist, the head forward and up
-        this.held.position.set(0, -0.02, 0.06);
+        this.held.position.set(VR_TOOL_AT.x, VR_TOOL_AT.y, VR_TOOL_AT.z);
         this.held.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -Math.PI / 2 + 0.35);
         // a hatchet's blade leads the swing (turned about its handle: modelled with the blade out the other way)
         if (ITEMS[id]?.tool?.model === "hatchet") this.held.rotationQuaternion = this.held.rotationQuaternion.multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));

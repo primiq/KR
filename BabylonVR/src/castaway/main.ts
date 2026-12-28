@@ -1163,6 +1163,7 @@ async function main() {
             }
             const { CastawayVR } = await import("./vr/vr");
             vrMode = new CastawayVR(scene, xr, game, player, input, pipeline, board);
+            vrMode.elbows = () => mirrorAv?.fpElbows ?? null;
             $("play-vr").classList.remove("hidden");
         } catch (e) {
             console.warn("VR unavailable", e);
