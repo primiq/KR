@@ -807,7 +807,7 @@ export class VRPanel {
     }
 
     /**
-     * The HUD (vitals and the hotbar) floats in the lower left of your view, about 75 cm away, and follows your head lazily
+     * The HUD (vitals and the hotbar) floats in the lower left of your view, about 60 cm away, and follows your head lazily
      * (it trails a turn a little instead of being glued to your eyes, which is easier to look at and to read).
      */
     attach(_src: WebXRInputSource) {
@@ -817,8 +817,9 @@ export class VRPanel {
         this.wrist.setEnabled(true);
     }
     private hudOn = false;
-    /** (nearer the middle of the view than it was, where the lenses are sharp, and turned to face your eye) */
-    private static readonly HUD_AT = new Vector3(-0.13, -0.16, -0.58);
+    /** (its middle 27 degrees left and 21 down, its right edge 14 left of where you look: clear of the middle of the view. Not
+     *  further out: past about 40 degrees the right eye no longer sees it. Turned to face your eye) */
+    private static readonly HUD_AT = new Vector3(-0.26, -0.225, -0.52);
     private followHead(_dt: number) {
         const cam = this.scene.activeCamera;
         if (!cam || !this.hudOn) return;

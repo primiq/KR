@@ -6,6 +6,12 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-04", title: "A clearer view in VR",
+        items: [
+            "In a headset, your health bars and quick slots now sit in the lower left corner instead of near the middle of your view.",
+        ],
+    },
+    {
         date: "2027-01-03", title: "Playing together works again",
         items: [
             "Fixed: a friend could join with your code and look connected, but you could not see each other. It happened most in headsets.",

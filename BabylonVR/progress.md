@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-03 (multiplayer: joiners no longer dropped)
+Last updated: 2027-01-04 (VR: vitals and quick slots moved to the lower left)
 
 ## The project in one paragraph
 
@@ -70,6 +70,8 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **VR: vitals and quick slots out of the way.** `VRPanel.HUD_AT` (`vr/panel.ts`): the panel's right edge reached the middle of the
+  view; it is now 14 degrees left of it and lower. Its left edge is at 39 degrees; much further and the right eye loses it.
 - **Multiplayer: joined, but nobody saw anybody.**
   - Cause: right after joining, the guest's game stands still while it builds the host's island (and again when VR starts).
     The host dropped anyone silent for 6 s. The guest took the closed connection for "the host left", skipped rejoining and
