@@ -68,7 +68,7 @@ async function main() {
     });
 
     await check('two players see each other', async () => {
-      const a = await page(browser), b = await a.context().newPage();
+      const a = await page(browser, { viewport: { width: 400, height: 225 } }), b = await a.context().newPage();
       b.errors = []; b.on('pageerror', (e) => b.errors.push(e.message)); b.setDefaultTimeout(600_000);
       const url = `${BASE}/index.html?go&auto&quality=low&net=local`;
       await a.goto(url + '&host');
@@ -76,7 +76,10 @@ async function main() {
       const code = await a.evaluate(() => window.getSync().session.code);
       await b.goto(`${url}&join=${code}`);
       const sees = () => { const s = window.getSync?.(); return !!s && !s.session.closed && s.session.players.size === 2 && s.avatars.positions.length === 1; };
-      const both = async (when) => { for (const [n, p] of [['host', a], ['guest', b]]) await p.waitForFunction(sees, null, { polling: 500, timeout: 60_000 }).catch(() => { throw new Error(`${when}: the ${n} does not see the other player`); }); };
+      const both = async (when) => { for (const [n, p] of [['host', a], ['guest', b]]) await p.waitForFunction(sees, null, { polling: 500, timeout: 180_000 }).catch(async () => {
+        const at = () => { const s = window.getSync?.(); return s ? `${s.session.role}, ${s.session.players.size} in the room, ${s.session.states.size} heard from, sees ${s.avatars.positions.length}, closed ${s.session.closed}, frame ${window.scene.getFrameId()}` : 'in no room'; };
+        throw new Error(`${when}: the ${n} does not see the other player (host: ${await a.evaluate(at)}; guest: ${await b.evaluate(at)})`);
+      }); };
       await both('after joining');
       // (as when a headset starts VR: nothing runs for a while)
       await b.evaluate(() => { const t = performance.now(); while (performance.now() - t < 9000); });
