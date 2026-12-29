@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-06 (planet mode)
+Last updated: 2027-01-07 (planet: gentler curve, camera lens, building)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-06): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-07): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -49,8 +49,9 @@ the same game; each has its own save.
   (-3000, 0), tile trial (-6000, 0), cat room (6000, 0), volcano (0, -14000), desert (z 15000+).
 
 - `world/planet.ts` + `render/planetBend.ts`: planet mode. The game still runs on a FLAT map that repeats every `PLANET_P` (840 m)
-  on x and z; every vertex shader is patched to move things to their nearest copy and bend them round a ball under your head
-  (nothing within 1.5 m is bent). New code that measures a distance outdoors must go the short way round (`wrap`, `near`);
+  on x and z; every vertex shader is patched to move things to their nearest copy and bend them round a ball under your head,
+  from the feet out. The curve you SEE is gentler than the true one near the ground (`curve(y)`: radius 334 m, closing to the real
+  134 m between 30 and 120 m up): read it with `planetCurve()`, never `PLANET_R`. `flatAim` turns a line of sight into the flat map's. New code that measures a distance outdoors must go the short way round (`wrap`, `near`);
   things you can touch stay `SEAM` (5 m) off the line x or z = 420. A custom shader must keep `gl_Position` in a form the patch
   knows, or call `pbBend(` itself (ocean.ts); full-sky meshes are marked with `planetFlat`. Caves, rooms and levels are not bent.
 
@@ -79,6 +80,24 @@ screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, 
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
+
+- **Planet: see further, camera lens, building (2027-01-07).** The owner wanted it as realistic as possible, "camera simulation",
+  houses that follow the curve, to see further ahead (hard to find the way), and said the clouds moving along gave vertigo.
+  (1) Gentler curve near the ground (`curve` in planetBend.ts): the sea's horizon is 37 m off at eye height (was 23), tall trees
+  show to about 180 m. The compass strip points the short way round and gives the distance home (bed, else the first beach).
+  (2) `render/lens.ts`: one pass before the default pipeline: aperture (thin lens, autofocus on the middle, hands always sharp),
+  exposure (a one pixel meter blended over time, no readback), highlight roll-off, sun flare hidden by what is in front, grain.
+  `Quality.lens` ("off", "light", "f8", "f4", "f1.8"), `#g-lens` and the VR panel list; High f4, Medium and Low off, never in a
+  headset. Its depth comes from the prepass. Babylon splits shader source on `;` even in comments: none in shader comments.
+  (3) Clouds stay over the land as you walk (`walk` in skyDeco.ts; island too). Cloud shadows on the planet: worked out per
+  vertex, off the sun's light only (`bendProgram`). Haze grows with the distance, less as you climb. Softer cirrus.
+  (4) The bend starts at the feet, not blended over 1.5 to 6 m, so floors and walls do not warp as you walk. `game.dir` goes through
+  `flatAim`: what you aim at is what you hit (within 0.01 degrees inside 9 m). All pieces placed by aiming, checked.
+  (5) Grass: tall dry drifts and short turf (height in the instance matrix, colour from its shape in grassLod.ts).
+  Sky box turned a little: looking exactly along its corner left a white wedge.
+  Measured (software renderer, both builds side by side, ms, before / after): Low beach 308 / 340, under a tree 229 / 271,
+  forest 228 / 247, diving 310 / 336; headset 333 / 417, 250 / 270, 220 / 234, 308 / 358 (still under the island's cost).
+  High forest 814 / 1153, all of it the lens (off: no dearer than before). Medium: the "light" lens added 20 to 40 %, so it is off there.
 
 - **Planet mode (2027-01-06).** The owner asked for a small planet to walk right round in under five minutes, lush with grass, trees
   and palms, with water that follows its shape, our water shader and everything the game has. Island / Planet switch on the main

@@ -5,6 +5,7 @@
 import { type Color3, Constants, Effect, Matrix, Mesh, MeshBuilder, type Scene, ShaderMaterial, Vector2, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
 import { cloudTexture } from "../../island/tileNoise";
 import { NOISE_GLSL } from "../render/materials";
+import { CLOUD_DECK, PLANET, wrap } from "./planet";
 
 const R = 450;               // the sky shell: inside the 1000 m sky box (whose faces are 500 m away), so it is not hidden behind it
 const LAT = (14 * Math.PI) / 180; // a tropical island: the pole stands 14 degrees up in the north
@@ -112,20 +113,25 @@ uniform float dusk;
 uniform float moonUp;
 uniform float cover;
 uniform vec2 wind;
+uniform vec2 walk;      // how far you have gone, in heights of the cloud deck
 varying vec3 vDir;
 void main() {
     vec3 d = normalize(vDir);
     if (d.y < 0.012) discard;
     // a flat cloud deck seen from below: the pattern draws together towards the horizon as it would
     vec2 dir = d.xz / (d.y + 0.11);
-    vec2 w = wind * time;
+    // (the clouds stand over the land: you walk along under them, they do not come with you)
+    vec2 w = wind * time + walk;
     // the weather across the sky: big slow banks where the clouds crowd together, and wide spells of clear blue between
     float bank = texture2D(noiseTex, (dir + w) * 0.021 + vec2(0.13, time * 0.00012)).b;
     float need = cover + 0.18 + (0.5 - bank) * 0.55;
-    // high cirrus: thin streaks far above, drifting faster
-    vec2 q = d.xz / (d.y + 0.06) + w * 1.8;
-    float ci = texture2D(noiseTex, vec2(q.x * 0.05 + q.y * 0.03, q.y * 0.26 - q.x * 0.07)).a * texture2D(noiseTex, q * 0.047 + 0.4).b;
-    float cirrus = smoothstep(0.38, 0.85, ci) * 0.2;
+    // high cirrus: wisps far above, drifting faster, combed out by the wind but curling (straight streaks ran together at
+    // one point of the horizon like spokes)
+    vec2 q = d.xz / (d.y + 0.34) + wind * time * 0.9 + walk * 0.4;
+    vec2 curl = texture2D(noiseTex, q * 0.09 + 0.21).rb - 0.5;
+    vec2 qc = q + curl * 0.55;
+    float ci = texture2D(noiseTex, vec2(qc.x * 0.13 + qc.y * 0.07, qc.y * 0.34 - qc.x * 0.16)).a * (0.35 + 0.9 * texture2D(noiseTex, q * 0.075 + 0.4).b);
+    float cirrus = smoothstep(0.36, 0.95, ci) * 0.13;
     vec3 L = day > 0.02 ? sunDir : moonDir;
     vec2 side = normalize(L.xz + 1e-4) * (0.10 - 0.05 * clamp(L.y, 0.0, 1.0));
     float seen = 0.0, light = 0.0, sum = 0.0, thick = 0.0;
@@ -322,6 +328,7 @@ export class SkyDeco {
     private up = new Vector3();
     /** fair-weather cloud cover: 0.62 a few puffs .. 0.4 a lot (the storm dome covers the rest) */
     cover = 0.56;
+    private walk = { x: 0, z: 0, px: 0, pz: 0 };
 
     /** `lite`: low quality and headsets: fewer steps through the clouds and simpler light on them (they fill the sky, per pixel) */
     constructor(private readonly scene: Scene, lite = false) {
@@ -337,7 +344,7 @@ export class SkyDeco {
         ({ m: this.night, mat: this.nightMat } = shell("skyNight", "skyNight", ["night", "skyRot"], 0));
         // (after the night sky and the stars, before the sun and the moon: they still set into the haze, not behind it)
         ({ m: this.horizon, mat: this.horizonMat } = shell("skyHorizon", "skyHorizon", ["hzAway", "hzSun", "sunXZ"], 1.5, "skyHorizon"));
-        ({ m: this.clouds, mat: this.cloudMat } = shell("skyClouds", "skyClouds", ["time", "sunDir", "moonDir", "day", "low", "moonUp", "cover", "wind", "dusk"], 3, "skyDome", ["noiseTex"]));
+        ({ m: this.clouds, mat: this.cloudMat } = shell("skyClouds", "skyClouds", ["time", "sunDir", "moonDir", "day", "low", "moonUp", "cover", "wind", "walk", "dusk"], 3, "skyDome", ["noiseTex"]));
         this.cloudMat.setTexture("noiseTex", cloudTexture(scene, lite ? 256 : 512));
 
         // ---- stars: the constellations, then a few thousand fainter ones crowding towards the Milky Way
@@ -474,5 +481,14 @@ export class SkyDeco {
         const spell = 0.075 * Math.sin(this.time * 0.0021 + 1.3) + 0.045 * Math.sin(this.time * 0.0057 + 0.4);
         cm.setFloat("cover", this.cover + spell - overcast * 0.3);
         cm.setVector2("wind", { x: 0.010, y: 0.004 } as never);
+        const at = this.scene.activeCamera?.globalPosition;
+        if (at) {
+            // (step by step, the short way round the planet; a leap, to a far room or back to your bed, moves no clouds)
+            const w = this.walk, dx = PLANET.on ? wrap(at.x - w.px) : at.x - w.px, dz = PLANET.on ? wrap(at.z - w.pz) : at.z - w.pz;
+            if (Math.hypot(dx, dz) < 60) { w.x += dx; w.z += dz; }
+            w.px = at.x; w.pz = at.z;
+            const deck = PLANET.on ? CLOUD_DECK : 600;
+            cm.setVector2("walk", { x: w.x / deck, y: w.z / deck } as never);
+        }
     }
 }

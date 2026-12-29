@@ -12,6 +12,8 @@ export const PLANET = { on: false };
 /** once round (m), and the ball's radius: about three and a half minutes' walk */
 export const PLANET_P = 840;
 export const PLANET_R = PLANET_P / (2 * Math.PI);
+/** how high the clouds stand over the planet (m) */
+export const CLOUD_DECK = 260;
 const HALF = PLANET_P / 2;
 /** nothing you can touch, and no building, stands within this of the line where the map joins up (it is open meadow there) */
 export const SEAM = 5;

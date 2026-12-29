@@ -56,7 +56,14 @@ export class GrassLodPlugin extends MaterialPluginBase {
             CUSTOM_VERTEX_MAIN_END: `
 #if defined(GRASSLOD) && defined(VERTEXCOLOR)
     vColor.rgb *= mix(vec3(1.0), vec3(0.72, 0.84, 0.78), smoothstep(9.0, 24.0, finalWorld[3].y));
-#endif
+${PLANET.on ? `    {
+        // (the planet: tall tufts have dried to straw at the tips, short ones are fresh and deep green)
+        float gT = length(finalWorld[1].xyz) / max(0.01, length(finalWorld[0].xz)), up = clamp(position.y * 2.0, 0.0, 1.0);
+        vColor.rgb *= mix(vec3(0.84, 0.97, 0.8), vec3(1.0), smoothstep(0.65, 1.1, gT));
+        float gL = dot(vColor.rgb, vec3(0.3, 0.6, 0.1));
+        vColor.rgb = mix(vColor.rgb, vec3(1.42, 1.12, 0.56) * gL, smoothstep(1.05, 1.8, gT) * (0.25 + 0.6 * up));
+    }
+` : ""}#endif
 `,
             CUSTOM_VERTEX_UPDATE_WORLDPOS: `
 #ifdef GRASSLOD

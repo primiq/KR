@@ -1,0 +1,237 @@
+import { type Camera, Constants, type InternalTexture, Effect, EffectRenderer, EffectWrapper, Matrix, PostProcess, PrePassRenderer, RenderTargetTexture, type Scene, Texture, Vector3 } from "@babylonjs/core";
+import type { LensKind } from "../core/quality";
+
+// The picture taken through a real camera lens (flat screens, Settings > Camera lens).
+//
+//   - Aperture: what the lens is focused on is sharp and the rest melts away, by the thin-lens formula, more so the wider
+//     the opening and the closer the subject. It focuses by itself on what is in the middle of the picture, taking a moment.
+//   - Exposure: a light meter reads the picture and opens up a little in the shade and closes a little in the glare.
+//   - The sun in the picture flares: a soft veil, a star from the aperture's blades and faint ghosts, hidden sun, no flare.
+//   - A trace of colour fringing in the corners and of film grain.
+//
+// One pass on the scene's own light, before bloom and tone mapping. The meter is a single pixel, blended over time, so
+// nothing is ever read back from the GPU. The depth comes with the picture (the prepass), at no second drawing of the world.
+
+/** how open each is (the f-number); 0: all in focus */
+const STOP: Record<LensKind, number> = { off: 0, light: 0, f8: 8, f4: 4, "f1.8": 1.8 };
+/** the lens itself: 45 mm on a 24 mm high sensor (longer than the view's own width, or nothing would ever blur) */
+const FOCAL = 45, SENSOR = 24;
+/** the meter's idea of a well lit picture (its average log brightness by day) */
+const KEY = 0.2;
+
+Effect.ShadersStore["lensMeterFragmentShader"] = `
+precision highp float;
+varying vec2 vUV;
+uniform highp sampler2D scenePic;
+uniform highp sampler2D depthSampler;
+uniform vec3 sunUV;       // where the sun is in the picture, z: 1 in front of you
+uniform vec3 how;         // the picture's shape (width over height), how far to follow this time, 1: there is depth
+void main(void) {
+    // the light: read more in the middle than at the edges
+    float sum = 0.0, w = 0.0;
+    for (int j = 0; j < 9; j++) for (int i = 0; i < 9; i++) {
+        vec2 p = (vec2(float(i), float(j)) + 0.5) / 9.0, c = p - vec2(0.5, 0.45);
+        float k = 1.0 - 0.8 * smoothstep(0.1, 0.6, length(c));
+        vec3 s = min(texture2D(scenePic, p).rgb, vec3(4.0));
+        sum += k * log(max(dot(s, vec3(0.2126, 0.7152, 0.0722)), 0.002)); w += k;
+    }
+    // the focus: what stands in the middle (your own hands do not count), nearest things first
+    float inv = 0.0, n = 0.0;
+    if (how.z > 0.5) for (int i = 0; i < 13; i++) {
+        float a = float(i) * 2.39996, r = 0.05 * sqrt(float(i) / 13.0);
+        float z = abs(texture2D(depthSampler, vec2(0.5) + vec2(cos(a) / how.x, sin(a)) * r).r);
+        if (z > 0.0 && z < 0.85) continue;
+        float v = z <= 0.0 ? 0.0 : 1.0 / z, k = 0.3 + v;
+        inv += v * k; n += k;
+    }
+    // the sun: how much of it shows (it is far brighter than anything it could be behind)
+    float seen = 0.0;
+    if (sunUV.z > 0.5 && all(greaterThan(sunUV.xy, vec2(0.0))) && all(lessThan(sunUV.xy, vec2(1.0)))) for (int i = 0; i < 12; i++) {
+        float a = float(i) * 2.39996, r = 0.012 * sqrt(float(i) / 12.0);
+        vec3 s = texture2D(scenePic, sunUV.xy + vec2(cos(a) / how.x, sin(a)) * r).rgb;
+        seen += smoothstep(1.6, 4.0, dot(s, vec3(0.333))) / 12.0;
+    }
+    gl_FragColor = vec4(sum / w, n > 0.0 ? inv / n : 0.05, seen, how.y);
+}`;
+
+Effect.ShadersStore["lensFragmentShader"] = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform highp sampler2D depthSampler;
+uniform highp sampler2D meter;
+uniform vec4 lens;        // blur across per unit of 1/m (pixels), the most blur (pixels), how far to follow the meter, time
+uniform vec4 sunUV;       // where the sun is in the picture, 1: in front of you, how strong
+uniform vec3 sunCol;
+uniform vec2 texel;
+uniform float blades;
+// how blurred something z metres off is (radius in pixels, < 0: nearer than the focus)
+float coc(float z, float focus) {
+    if (z <= 0.0) return min(lens.x * focus, lens.y);
+    float c = lens.x * (focus - 1.0 / z);
+    // (your hands and what they hold are always sharp, and the ground at your feet melts away only gently)
+    return c >= 0.0 ? min(c, lens.y) : max(c * 0.5, -lens.y * 0.75) * smoothstep(0.85, 1.7, z);
+}
+vec3 pic(vec2 uv) { return min(texture2D(textureSampler, uv).rgb, vec3(24.0)); }
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+void main(void) {
+    vec4 m = texture2D(meter, vec2(0.5));
+    vec2 mid = vUV - 0.5;
+    float aspect = texel.y / texel.x;
+    vec3 col;
+    // fringing: red and blue land a little apart, only out towards the corners
+    float off = dot(mid, mid);
+    col = pic(vUV);
+    if (off > 0.09) { vec2 fr = mid * (off - 0.09) * 0.0065; col.r = pic(vUV - fr).r; col.b = pic(vUV + fr).b; }
+#ifdef FOCUS
+    float z0 = abs(texture2D(depthSampler, vUV).r), c0 = coc(z0, m.g), far0 = z0 <= 0.0 ? 1e5 : z0;
+    // is anything blurred round here at all? (most of the picture is not, and stops here)
+    float big = abs(c0);
+    for (int i = 0; i < 4; i++) {
+        float a = float(i) * 1.5708 + 0.5;
+        big = max(big, -coc(abs(texture2D(depthSampler, vUV + vec2(cos(a), sin(a)) * lens.y * 0.7 * texel).r), m.g));
+    }
+    if (big > 0.9) {
+        // out over the widest disc that can reach this pixel (a small one needs few looks), each sample counts if its own disc comes this far
+        float many = clamp(floor(big * big * 1.6 + 5.0), 7.0, float(TAPS)), tot = 1.0, turn = hash(gl_FragCoord.xy) * 6.2832;
+        vec3 acc = col;
+        for (int i = 1; i <= TAPS; i++) {
+            if (float(i) > many) break;
+            float r = big * sqrt((float(i) - 0.25) / many), a = float(i) * 2.39996 + turn;
+            // (the opening is not quite round: its blades show in the blurred highlights)
+            vec2 uv = vUV + vec2(cos(a), sin(a)) * r * texel;
+            float z = abs(texture2D(depthSampler, uv).r), c = abs(coc(z, m.g));
+            if ((z <= 0.0 ? 1e5 : z) > far0) c = min(c, abs(c0) * 2.0);       // (what is behind does not spill over the front)
+            float k = smoothstep(r - 1.0, r + 0.5, c);
+            vec3 s = pic(uv);
+            k *= 1.0 + 0.6 * smoothstep(1.2, 5.0, dot(s, vec3(0.333)));         // (bright spots open into discs)
+            acc += mix(acc / tot, s, clamp(k, 0.0, 1.0)); tot += 1.0;
+        }
+        col = mix(col, acc / tot, smoothstep(0.9, 1.6, big));
+    }
+#endif
+    // the meter: up to two thirds of a stop either way
+    col *= mix(1.0, clamp(pow(${KEY.toFixed(3)} / exp(m.r), 0.35), 0.66, 1.5), lens.z);
+    // the brightest of it rolls off gently, as film does, and keeps the light's own warmth (it burnt out to plain white, half
+    // the sky with it when the sun stood low), only the sun itself and its glints stay beyond that, for the glow round them
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722)), over = max(0.0, lum - 0.75);
+    col *= mix(1.0, (0.75 + over / (1.0 + 0.5 * over) + 0.5 * max(0.0, lum - 9.0)) / max(lum, 0.001), step(0.75, lum));
+    col = mix(col, vec3(dot(col, vec3(0.333))) * mix(vec3(1.0), sunCol, 0.55) * 1.08, smoothstep(0.5, 1.5, lum) * 0.85 * sunUV.w);
+    // the sun in the picture
+    float vis = m.b * sunUV.w * sunUV.z;
+    if (vis > 0.004) {
+        vec2 d = (vUV - sunUV.xy) * vec2(aspect, 1.0);
+        float r = length(d), an = atan(d.y, d.x);
+        float veil = 0.05 / (1.0 + 26.0 * r * r) + 0.012 / (0.02 + r);
+        float star = pow(abs(cos(an * blades * 0.5 + 0.4)), 90.0) * 0.05 / (0.03 + r) * exp(-r * 5.5);
+        vec3 fl = sunCol * (veil + star);
+        // faint ghosts on the line through the middle, each a dim disc in its own tint
+        vec2 ax = -(sunUV.xy - 0.5);
+        for (int i = 0; i < 4; i++) {
+            float t = i == 0 ? 0.45 : i == 1 ? 0.8 : i == 2 ? 1.25 : 1.7, sz = i == 0 ? 0.022 : i == 1 ? 0.045 : i == 2 ? 0.03 : 0.085;
+            float q = length((vUV - 0.5 - ax * t) * vec2(aspect, 1.0)) / sz;
+            fl += (i == 0 ? vec3(0.9, 0.7, 0.4) : i == 1 ? vec3(0.35, 0.75, 0.5) : i == 2 ? vec3(0.4, 0.55, 0.95) : vec3(0.6, 0.45, 0.8)) * 0.014 * (0.55 + 0.45 * q * q) * (1.0 - smoothstep(0.88, 1.0, q));
+        }
+        col += fl * vis;
+    }
+    // grain, finer than the eye settles on
+    col *= 1.0 + (hash(gl_FragCoord.xy + fract(lens.w) * 713.0) - 0.5) * 0.028;
+    gl_FragColor = vec4(col, 1.0);
+}`;
+
+export class CameraLens {
+    private pp: PostProcess | null = null;
+    private meter: RenderTargetTexture | null = null;
+    private draw: EffectRenderer | null = null;
+    private wrap: EffectWrapper | null = null;
+    private kind: LensKind = "off";
+    private t = 0; private first = true; private ready = false;
+    private readonly dir = new Vector3();
+    private readonly at = new Vector3(0.5, 0.5, 0);
+    /** set every frame: towards the sun, its colour and how bright it is; how much the meter counts (0: not in caves or by night) */
+    readonly light = { sun: new Vector3(0, 1, 0), r: 1, g: 0.95, b: 0.85, flare: 0, follow: 0 };
+
+    constructor(private readonly scene: Scene, private readonly camera: Camera) {}
+
+    get on() { return this.kind !== "off"; }
+    /** the first in the camera's chain (it carries the picture's own smoothing samples) */
+    set samples(n: number) { this.n = n; if (this.pp) this.pp.samples = n; }
+    private n = 1;
+    private pic: InternalTexture | null = null;
+    private met: { depth: Texture | null; rate: number } = { depth: null, rate: 1 };
+
+    set(kind: LensKind): void {
+        if (kind === this.kind) return;
+        const wasFocus = STOP[this.kind] > 0, focus = STOP[kind] > 0;
+        this.kind = kind;
+        if (this.pp && (kind === "off" || wasFocus !== focus)) { this.pp.dispose(this.camera); this.pp = null; }
+        if (kind === "off" || this.pp) return;
+        const scene = this.scene, engine = scene.getEngine();
+        if (!this.meter) {
+            this.meter = new RenderTargetTexture("lensMeter", 1, scene, { generateMipMaps: false, type: Constants.TEXTURETYPE_HALF_FLOAT, samplingMode: Texture.NEAREST_SAMPLINGMODE, generateDepthBuffer: false });
+            this.draw = new EffectRenderer(engine);
+            this.wrap = new EffectWrapper({ engine, name: "lensMeter", fragmentShader: Effect.ShadersStore["lensMeterFragmentShader"], useShaderStore: false, uniformNames: ["sunUV", "how"], samplerNames: ["scenePic", "depthSampler"] });
+            this.wrap.onApplyObservable.add(() => {
+                const e = this.wrap!.effect;
+                e._bindTexture("scenePic", this.pic);
+                e.setTexture("depthSampler", this.met.depth);
+                e.setVector3("sunUV", this.at);
+                e.setFloat3("how", engine.getAspectRatio(this.camera), this.met.rate, this.met.depth ? 1 : 0);
+                engine.setAlphaMode(Constants.ALPHA_COMBINE);      // (blended over what it read before)
+            });
+            scene.onAfterRenderCameraObservable.add((c) => { if (c === this.camera) this.read(); });
+        }
+        this.first = true; this.ready = false; this.pic = null;
+        const pp = new PostProcess("lens", "lens", ["lens", "sunUV", "sunCol", "texel", "blades"], ["depthSampler", "meter"], 1, null, Texture.BILINEAR_SAMPLINGMODE, engine, false,
+            `${focus ? "#define FOCUS\n" : ""}#define TAPS 40`, engine.getCaps().textureHalfFloatRender ? Constants.TEXTURETYPE_HALF_FLOAT : Constants.TEXTURETYPE_UNSIGNED_BYTE);
+        pp.samples = this.n;
+        if (focus) {
+            scene.enablePrePassRenderer();
+            // (asks the prepass for the depth, whether or not ambient occlusion is on)
+            (pp as unknown as { _prePassEffectConfiguration: unknown })._prePassEffectConfiguration = { enabled: true, name: "lens", texturesRequired: [Constants.PREPASS_DEPTH_TEXTURE_TYPE] };
+        }
+        pp.onApply = (e) => {
+            this.pic = pp.inputTexture?.texture ?? null;     // (the prepass lends it for the length of the frame)
+            const w = pp.width, h = pp.height, stop = STOP[this.kind];
+            // (thin lens: the blur's width on the sensor is focal² / stop · |1/focus - 1/distance|)
+            const k = stop ? ((FOCAL * FOCAL) / stop / 1000 / SENSOR) * h * 0.5 : 0, L = this.light;
+            e.setFloat4("lens", k, Math.min(24, h * 0.0125), this.ready ? L.follow : 0, (this.t = (this.t + 0.0173) % 1));
+            e.setFloat4("sunUV", this.at.x, this.at.y, this.at.z, this.ready ? L.flare : 0);
+            e.setFloat3("sunCol", L.r, L.g, L.b);
+            e.setFloat2("texel", 1 / w, 1 / h);
+            e.setFloat("blades", 7);
+            e.setTexture("meter", this.meter!);
+            if (focus) e.setTexture("depthSampler", this.depth());
+        };
+        this.pp = pp;
+        // (first in the chain: before bloom and tone mapping)
+        this.camera.attachPostProcess(pp, 0);
+        scene.prePassRenderer?.markAsDirty();
+    }
+
+    private depth(): Texture | null {
+        const p = this.scene.prePassRenderer as PrePassRenderer | null, i = p ? p.getIndex(Constants.PREPASS_DEPTH_TEXTURE_TYPE) : -1;
+        return i < 0 ? null : p!.getRenderTarget().textures[i] as Texture;
+    }
+
+    /** once a frame, before it is drawn */
+    update(): void {
+        if (!this.pp) return;
+        const c = this.camera, s = this.light.sun;
+        this.dir.copyFrom(c.globalPosition).addInPlaceFromFloats(s.x * 900, s.y * 900, s.z * 900);
+        const vp = c.getTransformationMatrix(), w = this.dir.x * vp.m[3] + this.dir.y * vp.m[7] + this.dir.z * vp.m[11] + vp.m[15];
+        const p = Vector3.TransformCoordinates(this.dir, vp as Matrix);
+        this.at.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, w > 0 ? 1 : 0);
+    }
+
+    /** after the picture is done: the meter looks at it (for the next one) */
+    private read(): void {
+        const pp = this.pp, m = this.meter, w = this.wrap, d = this.draw;
+        if (!pp || !this.pic || !m || !w || !d || !w.effect.isReady() || !m.renderTarget) return;
+        const engine = this.scene.getEngine(), dt = Math.min(0.1, engine.getDeltaTime() / 1000), depth = STOP[this.kind] ? this.depth() : null;
+        this.met = { depth, rate: this.first ? 1 : 1 - Math.exp(-dt * 3.2) };
+        this.first = false; this.ready = true;
+        d.render(w, m);
+        engine.setAlphaMode(Constants.ALPHA_DISABLE);
+    }
+}

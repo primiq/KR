@@ -6,6 +6,17 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-07", title: "A bigger view of the planet, through a real lens",
+        items: [
+            "You can see much further round the planet before it curves away. The walk round is as long as before, and from high up it is still a little ball.",
+            "The compass shows the way home and how far it is: to your bed, or to your first beach until you have one.",
+            "Clouds stay in their place over the land instead of travelling along with you, on the planet and the island.",
+            "On High graphics the picture is taken through a camera lens: it focuses on what you look at, adjusts to the light and flares in the sun. Set the aperture, or turn it on or off, under Settings.",
+            "Houses on the planet keep their shape as you walk about in them, and what you build, chop or hit is exactly what you point at.",
+            "Cloud shadows drift over the planet's meadows, the grass grows in tall golden drifts and short green turf, and the distance fades into haze.",
+        ],
+    },
+    {
         date: "2027-01-06", title: "A whole planet of your own",
         items: [
             "Pick Planet next to Island on the main menu: a tiny round world of long grass, palms and trees that you can walk right round in under four minutes.",

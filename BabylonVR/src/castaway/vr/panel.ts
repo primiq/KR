@@ -1,7 +1,7 @@
 import { PLANET } from "../world/planet";
 import "./guiFast";
 import { ImageProcessingConfiguration, Matrix, Mesh, MeshBuilder, Quaternion, type Scene, type StandardMaterial, Vector3, type WebXRInputSource } from "@babylonjs/core";
-import { AA_NAMES, type Antialias, type GfxCustom, type Quality } from "../core/quality";
+import { AA_NAMES, LENS_NAMES, type LensKind, type Antialias, type GfxCustom, type Quality } from "../core/quality";
 import { AdvancedDynamicTexture, Button, Control, Grid, Image, Rectangle, ScrollViewer, StackPanel, TextBlock } from "@babylonjs/gui";
 import type { Game } from "../game/game";
 import { ARMOR_SLOT_LABEL, ARMOR_SLOTS, ITEMS, type ItemId } from "../game/items";
@@ -698,7 +698,10 @@ export class VRPanel {
         btn(r3, 690, () => `Grass: ${GN[eff().grassTier]}`, () => { g().custom.grass = GRASS[(GRASS.indexOf(eff().grassTier) + 1) % 3]; });
         const r35 = row();
         const AAS: Antialias[] = ["off", "fxaa", "msaa", "max"];
-        btn(r35, 1380, () => `Smooth edges (anti-aliasing): ${AA_NAMES[eff().aa]}`, () => { g().custom.aa = AAS[(AAS.indexOf(eff().aa) + 1) % AAS.length]; });
+        btn(r35, 690, () => `Smooth edges: ${AA_NAMES[eff().aa]}`, () => { g().custom.aa = AAS[(AAS.indexOf(eff().aa) + 1) % AAS.length]; });
+        // (a headset has your own two eyes for a lens)
+        const LENSES: LensKind[] = ["off", "light", "f8", "f4", "f1.8"];
+        btn(r35, 690, () => `Camera lens: ${LENS_NAMES[eff().lens]}`, () => { g().custom.lens = LENSES[(LENSES.indexOf(eff().lens) + 1) % LENSES.length]; });
         const r4 = row();
         btn(r4, 500, () => "Back to the preset", () => { g().custom = {}; });
         const ap = btn(r4, 600, () => "Apply", () => this.menuActions?.applyGfx(g().pref, g().custom));

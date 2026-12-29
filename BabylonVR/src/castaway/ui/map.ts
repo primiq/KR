@@ -21,6 +21,8 @@ export interface MapMarkers {
   death: { x: number; z: number } | null;
   springs: { x: number; z: number }[];
   camps: { x: number; z: number; kind: string }[];
+  /** the beach you began on: the way back to it, while you have no bed (the planet) */
+  home?: { x: number; z: number } | null;
   /** other players (multiplayer) */
   friends?: { x: number; z: number; name: string; color: string }[];
   /** locations other players (or you) marked */
@@ -236,8 +238,10 @@ export class MapView {
     const sx = (bearing + 180) * k - W / 2;
     c.drawImage(this.strip, sx, 0, W, Hh, 0, 0, W, Hh);
     // markers: a bearing to each, drawn under the strip
-    const mark = (tx: number, tz: number, col: string, shape: 'tri' | 'dot' | 'x') => {
-      const b = ((Math.atan2(tx - x, -(tz - z)) * 180 / Math.PI) % 360 + 360) % 360;
+    const mark = (tx: number, tz: number, col: string, shape: 'tri' | 'dot' | 'x', far = false) => {
+      // (round the planet: the short way there)
+      const ex = PLANET.on ? wrap(tx - x) : tx - x, ez = PLANET.on ? wrap(tz - z) : tz - z;
+      const b = ((Math.atan2(ex, -ez) * 180 / Math.PI) % 360 + 360) % 360;
       const X = px(b);
       if (X < 4 || X > W - 4) return;
       c.fillStyle = col; c.strokeStyle = col; c.lineWidth = 3;
@@ -245,11 +249,15 @@ export class MapView {
       if (shape === 'tri') { c.beginPath(); c.moveTo(X, y - Hh * 0.13); c.lineTo(X - Hh * 0.12, y + Hh * 0.1); c.lineTo(X + Hh * 0.12, y + Hh * 0.1); c.closePath(); c.fill(); }
       else if (shape === 'dot') { c.beginPath(); c.arc(X, y, Hh * 0.1, 0, 7); c.fill(); }
       else { const s = Hh * 0.09; c.beginPath(); c.moveTo(X - s, y - s); c.lineTo(X + s, y + s); c.moveTo(X + s, y - s); c.lineTo(X - s, y + s); c.stroke(); }
+      // (how far, beside it: you cannot see your way there over the curve)
+      const d = Math.hypot(ex, ez);
+      if (far && PLANET.on && d > 15) { c.font = `700 ${Hh * 0.23}px system-ui, sans-serif`; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(`${Math.round(d / 5) * 5} m`, X + Hh * 0.17, y + 1); }
     };
     for (const s of m.springs) if (this.isSeen(s.x, s.z)) mark(s.x, s.z, '#52d6ff', 'dot');
-    if (m.bed) mark(m.bed.x, m.bed.z, '#ffd34d', 'tri');
-    if (m.death) mark(m.death.x, m.death.z, '#ff5a5a', 'x');
-    for (const f of m.friends ?? []) mark(f.x, f.z, f.color, 'dot');
+    if (m.bed) mark(m.bed.x, m.bed.z, '#ffd34d', 'tri', true);
+    else if (m.home) mark(m.home.x, m.home.z, '#ffd34d', 'tri', true);
+    if (m.death) mark(m.death.x, m.death.z, '#ff5a5a', 'x', true);
+    for (const f of m.friends ?? []) mark(f.x, f.z, f.color, 'dot', true);
     for (const f of m.pings ?? []) mark(f.x, f.z, f.color, 'tri');
     // heading pointer
     c.fillStyle = '#ffffff';

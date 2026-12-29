@@ -1,12 +1,12 @@
 import { AbstractMesh, type Effect, type Engine, type Mesh, type Plane, SubMesh } from "@babylonjs/core";
-import { PLANET_P, PLANET_R } from "../world/planet";
+import { CLOUD_DECK, PLANET_P, PLANET_R } from "../world/planet";
 
 // Planet mode (world/planet.ts): everything is drawn bent into a ball round your head.
 //
 // Every vertex is moved at the very end, on the GPU: its distance along the flat map becomes an angle round the planet, its
-// height the distance from the planet's middle. Within a few metres of you nothing moves at all, so hands, tools and menus
-// are exactly as they are on the island. The lighting, the shadows and the textures go on working from the flat map; only
-// where things land on the screen changes. The map repeats, so each vertex first goes to the copy of it nearest you.
+// height the distance from the planet's middle. It starts right at your feet, true to the sphere, so a house keeps its shape
+// as you walk about in it (at arm's length it moves things by a millimetre: hands, tools and menus are as on the island).
+// The lighting, the shadows and the textures go on working from the flat map; only where things land on the screen changes. The map repeats, so each vertex first goes to the copy of it nearest you.
 //
 // It is put into every shader as it is compiled, and only when a game starts on the planet: the island's are untouched.
 
@@ -16,10 +16,30 @@ const Y_TOP = 24;
 const EDGE = PLANET_P / 2 + 60;
 
 const f = (v: number) => v.toFixed(5);
+// noise that joins up with itself round the planet (n: cells once round)
+const NOISE = `
+float pbHash(vec2 c, float n) { c = mod(c, n); vec3 p = fract(vec3(c.xyx) * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+float pbNoise(vec2 p, float n) {
+    p *= n / ${f(PLANET_P)}; vec2 i = floor(p), g = p - i; g = g * g * (3.0 - 2.0 * g);
+    return mix(mix(pbHash(i, n), pbHash(i + vec2(1.0, 0.0), n), g.x), mix(pbHash(i + vec2(0.0, 1.0), n), pbHash(i + 1.0, n), g.x), g.y);
+}
+`;
+// the shadows of the clouds, drifting over the land with the wind: worked out at each vertex (they are tens of metres wide and
+// soft), and taken off the sun's own light only, so shaded ground stays lit by the sky, as it is outdoors
+const CLOUD = `
+uniform highp vec4 pbSun;      // how far they have drifted (x, z), how dark they are, how much sky they cover
+out float vPbSun;
+float pbCloud(vec2 p) {
+    if (pbC.w == 0.0 || pbSun.z <= 0.0) return 1.0;
+    p -= pbSun.xy;
+    float n = pbNoise(p, 9.0) * 0.55 + pbNoise(p + 71.0, 21.0) * 0.3 + pbNoise(p + 17.0, 53.0) * 0.15;
+    return 1.0 - pbSun.z * smoothstep(1.0 - pbSun.w, 1.13 - pbSun.w, n);
+}
+`;
 const GLSL = `
 uniform vec4 pbC;
-uniform highp float pbHz;
-float pbOut = 0.0;
+uniform highp vec2 pbHz;      // how far round the sea's horizon lies (an angle), and the radius of the curve you see
+${NOISE}float pbOut = 0.0;
 vec2 pbShift(vec2 a) { return pbC.w == 0.0 ? vec2(0.0) : -${f(PLANET_P)} * floor((a - pbC.xy) / ${f(PLANET_P)} + 0.5); }
 // the copy of a thing nearest to you: all of an instance goes together (o: where its own origin is, if it has one)
 vec2 pbNear(vec2 p, vec2 o) {
@@ -29,10 +49,10 @@ vec2 pbNear(vec2 p, vec2 o) {
 }
 vec3 pbBall(vec3 w, vec2 d) {
     float r = length(d);
-    if (r < 1.5) return w;
-    float th = min(r / ${f(PLANET_R)}, 3.14159), h = ${f(PLANET_R)} + w.y - pbC.z;
-    vec3 b = vec3(pbC.x + d.x / r * h * sin(th), h * cos(th) - ${f(PLANET_R)} + pbC.z, pbC.y + d.y / r * h * sin(th));
-    return mix(vec3(pbC.x + d.x, w.y, pbC.y + d.y), b, smoothstep(1.5, 6.0, r));
+    if (r < 0.3) return vec3(pbC.x + d.x, w.y, pbC.y + d.y);
+    float th = min(r / pbHz.y, 3.14159), h = pbHz.y + w.y - pbC.z;
+    vec3 b = vec3(pbC.x + d.x / r * h * sin(th), h * cos(th) - pbHz.y + pbC.z, pbC.y + d.y / r * h * sin(th));
+    return mix(vec3(pbC.x + d.x, w.y, pbC.y + d.y), b, smoothstep(0.3, 1.2, r));
 }
 vec4 pbBend(vec4 p) {
     if (pbC.w == 0.0) return p;
@@ -56,8 +76,8 @@ vec4 pbProj(mat4 m, vec4 p) {
         #ifndef PB_SEA
         d += pbShift(p.xz / p.w);
         #endif
-        float sea = ${f(PLANET_R)} - pbC.z;
-        if (length(d) / ${f(PLANET_R)} > pbHz + 0.05 + acos(min(1.0, sea / max(1.0, sea + p.y / p.w)))) q.z = q.w * 1.0002 + 0.001;
+        float sea = pbHz.y - pbC.z;
+        if (length(d) / pbHz.y > pbHz.x + 0.05 + acos(min(1.0, sea / max(1.0, sea + p.y / p.w)))) q.z = q.w * 1.0002 + 0.001;
     }
     return q;
 }
@@ -83,12 +103,12 @@ vec3 pbLow(vec3 v) { vec3 d = normalize(v); return pbTilt(d, d.y * (1.0 + pbDip)
 const putIn = (s: string, what: string) => { const e = Math.max(s.lastIndexOf("#extension"), s.indexOf("precision highp float")), at = e < 0 ? 0 : s.indexOf(s[e] === "#" ? "\n" : ";", e) + 1; return s.slice(0, at) + what + s.slice(at); };
 
 /** puts the bend into a compiled shader's source */
-export function bendVertex(src: string): string {
+export function bendVertex(src: string, sunny = false): string {
   if (/cameraPos \+ (sunDir|moonDir|dir) \*/.test(src)) return putIn(src.replace(/cameraPos \+ (sunDir|moonDir|dir) \*/g, "cameraPos + pbLow($1) *"), SKY);
   if (/PB_FLAT|turbidity/.test(src) || !/void\s+main/.test(src)) return src;
   let s = src;
   // where a thing is: the copy nearest you, for the light, the shadows and the plugins as well
-  s = s.replace(/vec4 worldPos\s*=\s*finalWorld\s*\*\s*vec4\((positionUpdated|position),\s*1\.0\)\s*;/g, "$& worldPos.xz = pbNear(worldPos.xz, finalWorld[3].xz);");
+  s = s.replace(/vec4 worldPos\s*=\s*finalWorld\s*\*\s*vec4\((positionUpdated|position),\s*1\.0\)\s*;/g, "$& worldPos.xz = pbNear(worldPos.xz, finalWorld[3].xz);" + (sunny ? " vPbSun = pbCloud(worldPos.xz);" : ""));
   if (/SM_|biasAndScaleSM|depthValuesSM/.test(s)) {
     // (the shadow map stays flat, like the sun's own view of the map; what is far off throws no shadow here)
     if (s === src) return src;
@@ -102,7 +122,16 @@ export function bendVertex(src: string): string {
     // (the ocean bends its own points: it only wants the functions)
     if (s === src && !s.includes("pbBend(")) return src;
   }
-  return s.replace(/void\s+main\s*\(/, `${GLSL}\nvoid main(`);
+  return s.replace(/void\s+main\s*\(/, `${GLSL}${sunny ? CLOUD : ""}\nvoid main(`);
+}
+const PLACED = /vec4 worldPos\s*=\s*finalWorld\s*\*\s*vec4\((positionUpdated|position),\s*1\.0\)\s*;/;
+const SUNLIT = /(computeDirectionalPreLightingInfo\(light\d|=\s*computeLighting\(viewDirectionW,\s*normalW,\s*light0)([\s\S]*?)(diffuseBase\s*\+=\s*info\.diffuse\s*\*\s*shadow)/g;
+/** both halves of a shader; one lit by the sun gets the clouds' shadows as well */
+export function bendProgram(vert: string, frag: string): [string, string] {
+  const sunny = PLACED.test(vert) && !/SM_|biasAndScaleSM|depthValuesSM|turbidity/.test(vert) && frag.search(SUNLIT) >= 0;
+  let fr = bendFragment(frag);
+  if (sunny) fr = putIn(fr.replace(SUNLIT, "$1$2shadow *= vPbSun; $3"), "\nin float vPbSun;\n");
+  return [bendVertex(vert, sunny), fr];
 }
 /** textures laid by the world's own coordinates stay put when you walk over the line where the map joins up */
 export function bendFragment(src: string): string {
@@ -116,18 +145,33 @@ export function bendFragment(src: string): string {
 // ---------------------------------------------------------------- the same on the CPU
 /** the frame's bend: middle, the height that stays put, on (1), off (0) or the mirror picture (-1);
  *  `horizon`: how far round the sea's own horizon lies (an angle), `dip`: how far below eye level (a sine) */
-const now = { x: 0, z: 0, y0: 0, on: 0, eye: 0, ver: 1, horizon: 0, dip: 0 };
+const now = { x: 0, z: 0, y0: 0, on: 0, eye: 0, R: PLANET_R, ver: 1, horizon: 0, dip: 0 };
 /** the shadow map is drawn flat: the culling for it too */
 export const bendPass = { flat: false };
 
+/** the radius of the curve you see, `y` metres up. True to its size the planet hid everything more than twenty steps away:
+ *  near the ground it is drawn with a gentler curve (you see two and a half times as far round), and it closes up into the
+ *  whole little ball as you climb away from it. How far it is to walk stays the same */
+export const curve = (y: number) => { const t = Math.max(0, Math.min(1, (y - 30) / 90)); return PLANET_R * (1 + 1.5 * (1 - t * t * (3 - 2 * t))); };
+/** ...as it is now */
+export const planetCurve = () => now.R;
+
 /** once a frame, when the camera is in its place. `on`: standing on the planet (not in a cave, a room or a level) */
 export function planetFrame(p: { x: number; y: number; z: number }, on: boolean): void {
+  now.R = curve(p.y);
   now.x = p.x; now.z = p.z; now.eye = p.y; now.y0 = Math.min(p.y, Y_TOP); now.on = on ? 1 : 0; now.ver++;
-  const sea = PLANET_R - now.y0;
-  now.horizon = Math.acos(Math.min(1, sea / Math.max(sea, PLANET_R + now.eye - now.y0)));
+  const sea = now.R - now.y0;
+  now.horizon = Math.acos(Math.min(1, sea / Math.max(sea, now.R + now.eye - now.y0)));
   now.dip = on ? Math.sin(now.horizon) : 0;
   // (with your head at the water or under it, the water hides what is far, not the curve)
   if (p.y < 1) now.horizon = Math.max(now.horizon, 0.9 * Math.min(1, 1 - p.y));
+}
+/** the clouds' shadows: how far they have drifted, how dark, how much of the sky they cover */
+const clouds = { x: 0, z: 0, dark: 0, cover: 0 };
+/** `day` 0..1, `overcast` 0..1 (a closed sky throws no single shadows) */
+export function planetClouds(dt: number, day: number, overcast: number): void {
+  clouds.x = (clouds.x - dt * 0.01 * CLOUD_DECK) % PLANET_P; clouds.z = (clouds.z - dt * 0.004 * CLOUD_DECK) % PLANET_P;   // (with the clouds: skyDeco.ts)
+  clouds.dark = 0.72 * day * Math.max(0, 1 - overcast * 1.4); clouds.cover = 0.43 + overcast * 0.2;
 }
 /** how far below eye level the horizon lies (a sine; 0 off the planet) */
 export const planetDip = () => now.dip;
@@ -145,8 +189,8 @@ export const nearZ = (z: number) => (now.on ? z - PLANET_P * Math.round((z - now
 /** is something `d` metres off, reaching up to height `top`, wholly behind the curve of the planet? */
 export function overHorizon(d: number, top: number): boolean {
   if (!now.on) return false;
-  const sea = PLANET_R - now.y0;
-  return d / PLANET_R > now.horizon + Math.acos(sea / (sea + Math.max(0, top)));
+  const sea = now.R - now.y0;
+  return d / now.R > now.horizon + Math.acos(sea / (sea + Math.max(0, top)));
 }
 
 const V = { x: 0, y: 0, z: 0 };
@@ -158,12 +202,28 @@ export function bendPoint(x: number, y: number, z: number): { x: number; y: numb
   if (m) y = -0.1 - y;
   const dx = nearX(x) - now.x, dz = nearZ(z) - now.z, r = Math.hypot(dx, dz);
   V.x = now.x + dx; V.z = now.z + dz; V.y = y;
-  if (r > 1.5) {
-    const th = Math.min(r / PLANET_R, Math.PI), h = PLANET_R + y - now.y0, t = Math.min(1, (r - 1.5) / 4.5), k = t * t * (3 - 2 * t), s = (h * Math.sin(th)) / r;
-    V.x += (now.x + dx * s - V.x) * k; V.z += (now.z + dz * s - V.z) * k; V.y += (h * Math.cos(th) - PLANET_R + now.y0 - V.y) * k;
+  if (r > 0.3) {
+    const th = Math.min(r / now.R, Math.PI), h = now.R + y - now.y0, t = Math.min(1, (r - 0.3) / 0.9), k = t * t * (3 - 2 * t), s = (h * Math.sin(th)) / r;
+    V.x += (now.x + dx * s - V.x) * k; V.z += (now.z + dz * s - V.z) * k; V.y += (h * Math.cos(th) - now.R + now.y0 - V.y) * k;
   }
   if (m) V.y = -0.1 - V.y;
   return V;
+}
+
+/** a line of sight as it runs over the flat map: where you point on the screen, put back to where that is on the map (light
+ *  goes straight, the ground curves away under it). `ground`: the lie of the land, `reach`: how far off things matter */
+export function flatAim(eye: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, ground: (x: number, z: number) => number, reach: number): void {
+  if (now.on !== 1) return;
+  const R = now.R, y0 = now.y0;
+  let x = 0, y = 0, z = 0;
+  for (let s = 0.75; ; s = Math.min(reach, s + Math.max(0.25, s * 0.06))) {
+    const vx = eye.x + dir.x * s - now.x, vz = eye.z + dir.z * s - now.z, vy = eye.y + dir.y * s - y0 + R, r = Math.hypot(vx, vz), h = Math.hypot(r, vy), k = r < 1e-4 ? 1 : (Math.atan2(r, vy) * R) / r;
+    x = now.x + vx * k; y = h - R + y0; z = now.z + vz * k;
+    if (s >= reach || y <= ground(x, z)) break;
+  }
+  x -= eye.x; y -= eye.y; z -= eye.z;
+  const l = Math.hypot(x, y, z);
+  if (l > 0.3) { dir.x = x / l; dir.y = y / l; dir.z = z / l; }
 }
 
 /** can the view see a ball round (x, y, z)? */
@@ -173,7 +233,7 @@ function sees(planes: Plane[], x: number, y: number, z: number, r: number): bool
   if (!bendPass.flat) {
     if (overHorizon(Math.hypot(nearX(x) - now.x, nearZ(z) - now.z) - r, y + r)) return false;
     const p = bendPoint(x, y, z);
-    x = p.x; y = p.y; z = p.z; r += 0.5 + (r * r) / PLANET_R;
+    x = p.x; y = p.y; z = p.z; r += 0.5 + (r * r) / now.R;
   } else { x = nearX(x); z = nearZ(z); }
   for (let i = 0; i < 6; i++) { const n = planes[i].normal; if (n.x * x + n.y * y + n.z * z + planes[i].d <= -r) return false; }
   return true;
@@ -192,19 +252,20 @@ const flat = new WeakSet<object>();
 export function installPlanet(engine: Engine): void {
   const gl = engine._gl as WebGL2RenderingContext;
   const create = engine.createShaderProgram.bind(engine);
-  engine.createShaderProgram = (pc, v, fr, defines, ctx, tf) => create(pc, bendVertex(v), bendFragment(fr), defines, ctx, tf);
-  const at = new WeakMap<object, { loc: WebGLUniformLocation | null; dip: WebGLUniformLocation | null; hz: WebGLUniformLocation | null; ver: number }>();
+  engine.createShaderProgram = (pc, v, fr, defines, ctx, tf) => { const [a, b] = bendProgram(v, fr); return create(pc, a, b, defines, ctx, tf); };
+  const at = new WeakMap<object, { loc: WebGLUniformLocation | null; dip: WebGLUniformLocation | null; hz: WebGLUniformLocation | null; sun: WebGLUniformLocation | null; ver: number }>();
   const enable = engine.enableEffect.bind(engine);
   engine.enableEffect = (w) => {
     enable(w);
     const e = ((w as { effect?: Effect } | null)?.effect ?? w) as Effect | null, prog = (e?._pipelineContext as unknown as { program?: WebGLProgram } | null)?.program;
     if (!prog) return;
     let a = at.get(prog);
-    if (!a) at.set(prog, (a = { loc: gl.getUniformLocation(prog, "pbC"), dip: gl.getUniformLocation(prog, "pbDip"), hz: gl.getUniformLocation(prog, "pbHz"), ver: 0 }));
+    if (!a) at.set(prog, (a = { loc: gl.getUniformLocation(prog, "pbC"), dip: gl.getUniformLocation(prog, "pbDip"), hz: gl.getUniformLocation(prog, "pbHz"), sun: gl.getUniformLocation(prog, "pbSun"), ver: 0 }));
     if ((!a.loc && !a.dip) || a.ver === now.ver) return;
     a.ver = now.ver;
     if (a.loc) gl.uniform4f(a.loc, now.x, now.z, now.y0, now.on);
-    if (a.hz) gl.uniform1f(a.hz, now.horizon);
+    if (a.hz) gl.uniform2f(a.hz, now.horizon, now.R);
+    if (a.sun) gl.uniform4f(a.sun, clouds.x, clouds.z, clouds.dark, clouds.cover);
     if (a.dip) gl.uniform1f(a.dip, now.dip);
   };
   // (what the camera sees, by where things land; the ocean's own parts are laid out round the camera, and need no more)

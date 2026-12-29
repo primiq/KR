@@ -14,7 +14,7 @@ import { crownTexture, frondTexture, grassTexture, LEAF_CUT, leafTexture, smallL
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
 import { overHorizon } from "../render/planetBend";
-import { PLANET, PLANET_P, planetSpot, SEAM, wrap } from "./planet";
+import { loopNoise, PLANET, PLANET_P, planetSpot, SEAM, wrap } from "./planet";
 import { heightAt, inCut, riverDist, rockiness, slopeAt } from "./island";
 import { buildBush, buildDryFrond, buildJungleTree, buildPalm, buildStump, buildTurf } from "./plants";
 import { ICE_R0 } from "./arctic";
@@ -1147,7 +1147,7 @@ export class Vegetation {
         const i0 = Math.floor((px - outer) / cell), i1 = Math.floor((px + outer) / cell);
         const j0 = Math.floor((pz - outer) / cell), j1 = Math.floor((pz + outer) / cell);
         let memo = t.memo;
-        if (!memo || memo.idx.size > 160000) memo = t.memo = { idx: new Map(), data: new Float64Array(7 * 4096), n: 0 };
+        if (!memo || memo.idx.size > 160000) memo = t.memo = { idx: new Map(), data: new Float64Array(8 * 4096), n: 0 };
         for (let jj0 = j0; jj0 <= j1; jj0++) {
             for (let ii0 = i0; ii0 <= i1; ii0++) {
                 let i = ii0, j = jj0;
@@ -1168,21 +1168,24 @@ export class Vegetation {
                         const patch = this.grassNoise.fbm(x * 0.05, z * 0.05, 2) * 0.5 + 0.5;
                         const mask = sstep(2.3, 4.2, h) * (round ? 0.82 + 0.18 * patch : 0.55 + 0.45 * patch);
                         if (!(r4 > mask) && !(slopeAt(x, z, 0.5) > 0.7)) {
-                            if ((memo.n + 1) * 7 > memo.data.length) { const g = new Float64Array(memo.data.length * 2); g.set(memo.data); memo.data = g; }
+                            if ((memo.n + 1) * 8 > memo.data.length) { const g = new Float64Array(memo.data.length * 2); g.set(memo.data); memo.data = g; }
                             at = memo.n++;
                             // is it also the next ring's tuft? (then it is a keeper: it carries on out there instead of thinning out)
                             const pi = Math.floor(i / 2), pj = Math.floor(j / 2), pp = subCell(pi, pj, level + 1);
                             const keeper = t.keep !== null && i === 2 * pi + (pp & 1) && j === 2 * pj + (pp >> 1);
-                            const D = memo.data, b = at * 7;
+                            const D = memo.data, b = at * 8;
                             D[b] = x; D[b + 1] = z; D[b + 2] = h; D[b + 3] = r3; D[b + 4] = keeper ? 1 : 0;
                             // (the ground's slope there: the turf leans with it, or its outer blades would hang or sink)
                             D[b + 5] = (heightAt(x + 0.4, z) - h) / 0.4; D[b + 6] = (heightAt(x, z + 0.4) - h) / 0.4;
+                            // (the planet's meadows are nobody's lawn: knee-high drifts gone to straw at the tips, short lush turf
+                            //  between them. grassLod.ts colours each tuft by how tall it stands)
+                            D[b + 7] = round ? 0.72 + 1.15 * sstep(-0.05, 0.5, loopNoise(this.grassNoise, x + 31, z - 17, 0.034, 3)) * sstep(2.6, 6, h) + 0.25 * (r4 - 0.4) : 1;
                         }
                     }
                     memo.idx.set(key, at);
                 }
                 if (at < 0) continue;
-                const D = memo.data, b = at * 7, h = D[b + 2], r3 = D[b + 3], w = D[b + 4];
+                const D = memo.data, b = at * 8, h = D[b + 2], r3 = D[b + 3], w = D[b + 4];
                 let x = D[b], z = D[b + 1];
                 if (round) { x = px + wrap(x - px); z = pz + wrap(z - pz); }
                 const d = Math.hypot(x - px, z - pz);
@@ -1196,7 +1199,7 @@ export class Vegetation {
                 const arr = out.array, o = n * 16;
                 const gx = D[b + 5], gz = D[b + 6];
                 arr[o] = c; arr[o + 1] = gx * c - gz * s; arr[o + 2] = -s; arr[o + 3] = 0;
-                arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0;
+                arr[o + 4] = 0; arr[o + 5] = sc * D[b + 7]; arr[o + 6] = 0; arr[o + 7] = 0;
                 arr[o + 8] = s; arr[o + 9] = gx * s + gz * c; arr[o + 10] = c; arr[o + 11] = 0;
                 arr[o + 12] = D[b]; arr[o + 13] = h - 0.03; arr[o + 14] = D[b + 1]; arr[o + 15] = 1;
                 cnt[w] = n + 1;

@@ -60,8 +60,8 @@ export interface OceanOptions {
     quality: Quality;
     /** Seabed height (water level is y = 0). */
     seabedAt(x: number, z: number): number;
-    /** the sea wraps round a small planet of this radius (castaway/render/planetBend.ts bends it); 0: a flat sea */
-    ball?: number;
+    /** the sea wraps round a small planet with this radius to its curve (castaway/render/planetBend.ts bends it); none: a flat sea */
+    ball?: () => number;
     /** Square of the world covered by the seabed texture. */
     seabed: { minX: number; minZ: number; size: number };
     sunDirection: Vector3;
@@ -91,6 +91,7 @@ varying vec2 vRippleUV;
 #ifdef BALL
 #define PB_SEA
 varying vec3 vBent;
+varying float vBallR;
 #endif
 
 float seabedHeight(vec2 xz) {
@@ -141,7 +142,7 @@ void main(void) {
     vRippleUV = ruv;
 #ifdef BALL
     vec4 bent = pbBend(vec4(p, 1.0));
-    vBent = bent.xyz;
+    vBent = bent.xyz; vBallR = pbHz.y;
     mat4 vp = viewProjection;   // (bent already: the patch leaves this one alone)
     gl_Position = vp * bent;
 #else
@@ -181,6 +182,7 @@ varying float vCrest;
 varying vec2 vRippleUV;
 #ifdef BALL
 varying vec3 vBent;      // where the water really is: round the planet
+varying float vBallR;    // the radius of the curve
 #define SEEN vBent
 #else
 #define SEEN vPos
@@ -263,7 +265,7 @@ void main(void) {
     {
         // (out there the water leans away from you, round the planet)
         vec2 o = vPos.xz - cameraPos.xz;
-        float r = max(length(o), 0.01), t = min(r / BALL, 3.14159), a = dot(N.xz, o / r), c = cos(t), s = sin(t);
+        float r = max(length(o), 0.01), t = min(r / vBallR, 3.14159), a = dot(N.xz, o / r), c = cos(t), s = sin(t);
         N = vec3(N.xz + o / r * (a * c + N.y * s - a), N.y * c - a * s).xzy;
         facing = dot(V, vec3(o / r * s, c).xzy);
         if (facing < -0.12 && !under) discard;   // the far side, seen through the planet
@@ -486,7 +488,7 @@ export class Ocean {
         const cam = this.scene.activeCamera;
         if (!cam) return true;
         const { minX, minZ, size } = this.opts.seabed, e = cam.globalPosition, n = SEABED_N, bed = this.bed;
-        const ball = this.opts.ball ?? 0;
+        const ball = this.opts.ball?.() ?? 0;
         if (e.x < minX || e.z < minZ || e.x > minX + size || e.z > minZ + size) return true;
         // the view's spread, sideways and up and down (from the corners and the edges' middles)
         const w = cam.getWorldMatrix().m, pr = cam.getProjectionMatrix().m, tx = 1 / pr[0], ty = 1 / pr[5], fw = this.scene.useRightHandedSystem ? -1 : 1;
@@ -538,8 +540,8 @@ export class Ocean {
         // Rings of points round the camera, close together near you and further apart in proportion to the distance, so every
         // part of the sea gets about the same detail on screen; in sectors, so the ones behind you are not drawn.
         const [segs, near, grow] = q === "high" ? [192, 0.36, 1.034] : q === "medium" ? [144, 0.46, 1.044] : [108, 0.56, 1.057];
-        // (round a planet: a quarter of the way round, all that can be seen from however high)
-        const outer = opts.ball ? opts.ball * 1.57 : 760, radii: number[] = [];
+        // (round a planet: as far as can be seen from however high)
+        const outer = opts.ball ? 230 : 760, radii: number[] = [];
         for (let r = near * 0.5, d = near; r < outer; r += d) { radii.push(r); d = Math.max(near, r * (grow - 1)); }
         radii.push(outer);
         this.cell = [near, Math.max((2 * Math.PI) / segs, grow - 1)];
@@ -596,7 +598,7 @@ export class Ocean {
                 attributes: ["position"],
                 uniforms: ["world", "viewProjection", "uwFog", "time", "waveA", "waveB", "seabedRect", "rippleRect", "rippleTexel", "cameraPos", "sunDir", "sunColor", "shallowColor", "deepColor", "daylight", "bio", "useRefl", "hzAway", "hzSun", "hzSunXZ", "flash", "rough", "camUnder", "cell", "reflVP", "holeA", "holeB", "boxA", "boxB"],
                 samplers: ["seabed", "ripples", "envMap", "reflTex", "detail"],
-                defines: [`#define NUM_WAVES ${n}`, ...(opts.ball ? [`#define BALL ${opts.ball.toFixed(4)}`] : []), ...(q === "mobile" ? [] : ["#define FINE"])],
+                defines: [`#define NUM_WAVES ${n}`, ...(opts.ball ? ["#define BALL"] : []), ...(q === "mobile" ? [] : ["#define FINE"])],
                 needAlphaBlending: true,
             },
         );

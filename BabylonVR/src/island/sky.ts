@@ -26,6 +26,8 @@ export async function createSky(scene: Scene, sunDirection: Vector3, quality: Qu
     const skybox = MeshBuilder.CreateBox("skyBox", { size: 1000, sideOrientation: Mesh.BACKSIDE }, scene);
     skybox.material = sky;
     skybox.infiniteDistance = true;
+    // (turned a little: looking exactly at one of its edges left holes in the sky with some renderers)
+    skybox.rotation.set(0.031, 0.137, 0.019);
     skybox.isPickable = false;
     skybox.applyFog = false;
 

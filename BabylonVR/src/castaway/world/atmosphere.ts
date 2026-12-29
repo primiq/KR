@@ -341,7 +341,9 @@ export class Atmosphere {
             if (this.ocean) this.ocean.horizon = { away: this.hzAway, toSun: this.hzSun, sunX: this.sunDir.x, sunZ: this.sunDir.z, grey: ov };
             // the fog is never switched off (that would rebuild every lit shader: a freeze, just as a storm blows up)
             if (this.scene.fogMode !== Scene.FOGMODE_EXP2) this.scene.fogMode = Scene.FOGMODE_EXP2;
-            this.scene.fogDensity = 0.0008 + 0.0017 * ov + 0.0012 * this.gloom + 0.0008 * this.desert + 0.0009 * this.cold;
+            this.scene.fogDensity = 0.0008 + 0.0017 * ov + 0.0012 * this.gloom + 0.0008 * this.desert + 0.0009 * this.cold
+                // (round the planet: the air thickens towards its close horizon, less and less so as you climb out of it)
+                + (PLANET.on ? 0.0038 * (1 - smoothstep(15, 90, this.scene.activeCamera?.globalPosition.y ?? 0)) : 0);
             // (materials take the fog's colour in gamma space, so distant land comes out a deeper blue than the horizon: far islands
             // stay visible against it)
             this.scene.fogColor = Color3.Lerp(Color3.Lerp(away, toSun, 0.35), greyG, ov).scale(dim);

@@ -3,7 +3,8 @@ import { type Node, type Scene, Vector3 } from "@babylonjs/core";
 import type { Input } from "../core/input";
 import { clamp } from "../core/noise";
 import { Hud } from "../ui/hud";
-import { heightAt } from "../world/island";
+import { findSpawn, heightAt } from "../world/island";
+import { flatAim } from "../render/planetBend";
 import { OpenSea } from "../world/opensea";
 import { clothPlane, CLOTH_H, CLOTH_W } from "./flag";
 import { ICE_R0, inSeaWorld } from "../world/arctic";
@@ -171,6 +172,8 @@ export class Game {
     /** how blurred the view is while your eyes open (px; main puts it on the canvas) */
     eyeBlur = 0;
     private wreckStage = 0;
+    /** the beach you began on */
+    private beach: { x: number; z: number } | null = null;
     private wakeAt = { x: 0, z: 0, yaw: 0 };
     private wreckRaft = false;
     private wreckSub = false;
@@ -951,7 +954,7 @@ export class Game {
         {
             const b = this.hasBed ? this.bed! : null;
             const mk: MapMarkers = {
-                bed: b ? { x: b.x, z: b.z } : null, death: this.deathMark,
+                bed: b ? { x: b.x, z: b.z } : null, death: this.deathMark, home: PLANET.on ? (this.beach ??= findSpawn()) : null,
                 springs: this.resources.springs.springs,
                 camps: this.structures.list.filter((q) => q !== b && q.kind !== "torch").map((q) => ({ x: q.x, z: q.z, kind: q.kind })),
                 friends: this.mapExtras.friends?.() ?? [], pings: this.mapExtras.pings?.() ?? [],
@@ -1076,6 +1079,8 @@ export class Game {
             dir.set(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp);
             this.assist = input.touch ? 1.4 : 1;
         }
+        // (round the planet: what you point at is where it looks to be)
+        flatAim(eye, dir, heightAt, 9);
 
         // ---------------- a treasure chest (on an islet, in a wreck): walk or swim up to it and press E
         if (!this.boats.atHelm) {

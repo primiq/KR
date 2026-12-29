@@ -104,15 +104,16 @@ import { cleanCode, fetchPeerjs, isPlanetCode, setTurn, type TransportKind } fro
 import { applyChar, applyWorld, captureChar, captureWorld } from "./net/world";
 import { getPref, setPref } from "./core/prefs";
 import { settings, onSetting, setSetting } from "./core/settings";
-import { type Antialias, type GfxCustom, pickQuality } from "./core/quality";
+import { type Antialias, type LensKind, type GfxCustom, pickQuality } from "./core/quality";
 import { Game } from "./game/game";
 import { planSprings } from "./game/resources";
 import { driveWind, Wind } from "./render/foliage";
 import { shadowCasters, shadowEpoch } from "./render/inst";
 import { cullRenderTarget } from "../island/cull";
 import { CLASSIC, cutBounds, findSpawn, heightAt, setPlanet, SPAWN_THETA, TERRAIN_SIZE } from "./world/island";
-import { onPlanet, PLANET, PLANET_R, wrap } from "./world/planet";
-import { bendPass, installPlanet, planetFlat, planetFrame, planetMirror } from "./render/planetBend";
+import { onPlanet, PLANET, wrap } from "./world/planet";
+import { CameraLens } from "./render/lens";
+import { bendPass, installPlanet, planetClouds, planetCurve, planetDip, planetFlat, planetFrame, planetMirror } from "./render/planetBend";
 import { Waterfall } from "./world/waterfall";
 import { Seabed } from "./world/seabed";
 import { Desert } from "./world/desert";
@@ -289,6 +290,7 @@ async function main() {
             sel("g-res").value = String(Math.round((1 / eff.scale) * 100) / 100 >= 1 ? 1 : Math.round((1 / eff.scale) * 100) / 100);
             sel("g-grass").value = eff.grassTier;
             sel("g-aa").value = eff.aa;
+            sel("g-lens").value = eff.lens;
             $("gfx-note").textContent = Object.keys(custom).length ? "Your own mix over the preset." : "The preset sets everything above; change any of it for your own mix.";
         };
         for (const b of document.querySelectorAll<HTMLButtonElement>("#q-seg button")) b.addEventListener("click", () => { pending = b.dataset.q!; custom = {}; show(); });
@@ -299,6 +301,7 @@ async function main() {
         sel("g-res").addEventListener("change", () => { custom.res = Number(sel("g-res").value); show(); });
         sel("g-grass").addEventListener("change", () => { custom.grass = sel("g-grass").value as GfxCustom["grass"]; show(); });
         sel("g-aa").addEventListener("change", () => { custom.aa = sel("g-aa").value as Antialias; show(); });
+        sel("g-lens").addEventListener("change", () => { custom.lens = sel("g-lens").value as LensKind; show(); });
         // (not a graphics setting: it takes effect the next time the mouse is captured)
         box("g-fullscreen").checked = getPref("castaway.fullscreen") === "1";
         box("g-fullscreen").addEventListener("change", () => setPref("castaway.fullscreen", box("g-fullscreen").checked ? "1" : "0"));
@@ -578,7 +581,7 @@ async function main() {
     const ocean = new Ocean(scene, {
         quality: q.tier,
         seabedAt: heightAt,
-        ball: PLANET.on ? PLANET_R : 0,
+        ball: PLANET.on ? planetCurve : undefined,
         seabed: { minX: -TERRAIN_SIZE / 2, minZ: -TERRAIN_SIZE / 2, size: TERRAIN_SIZE },
         sunDirection: SUN,
         sunColor: new Color3(1, 0.86, 0.68).scale(5),
@@ -1070,6 +1073,8 @@ async function main() {
         });
     }
     const pipeline = headset ? null : new DefaultRenderingPipeline("castawayPipeline", true, scene, [camera]);
+    // the camera's lens (render/lens.ts): aperture and focus, exposure, the sun's flare; first in the chain, on the scene's own light
+    const lens = pipeline && !SAFE ? new CameraLens(scene, camera) : null;
     // smoothing the edges (Graphics tab): multisampling for the geometry's edges, FXAA for what it cannot reach (the
     // cut-out edges of grass and leaves), or both; or TAA. (8 samples where the GPU has them, else as many as it has)
     function setAA(aa: Antialias) {
@@ -1078,6 +1083,7 @@ async function main() {
         if (aa === "taa" && !taaOk) aa = "fxaa";
         const most = engine.getCaps().maxMSAASamples || 4;
         pipeline.samples = aa === "max" ? Math.min(8, most) : aa === "msaa" ? Math.min(4, most) : 1;
+        if (lens) lens.samples = pipeline.samples;
         pipeline.fxaaEnabled = aa === "fxaa" || aa === "max";
         if (taa && taaOk && taa.isEnabled !== (aa === "taa")) {
             const pm = scene.postProcessRenderPipelineManager;
@@ -1126,6 +1132,22 @@ async function main() {
         if (on) pm.attachCamerasToRenderPipeline("ssao", camera); else pm.detachCamerasFromRenderPipeline("ssao", camera);
     };
     setAO(q.ao);
+    lens?.set(q.lens);
+    if (lens) {
+        const LOW = new Color3(1, 0.62, 0.34), HIGH = new Color3(1, 0.95, 0.86);
+        scene.onBeforeCameraRenderObservable.add((c) => {
+            if (c !== camera || !lens.on) return;
+            const s = clock.sunDir, L = lens.light, out = !player.cave && !game.under.active, dip = planetDip();
+            // (round a planet the sky is let down to its horizon, the sun with it)
+            const y = Math.max(-1, Math.min(1, s.y * (1 + dip) - dip)), k = Math.sqrt(1 - y * y) / Math.max(1e-4, Math.hypot(s.x, s.z));
+            L.sun.set(s.x * k, y, s.z * k);
+            const up = Math.max(0, Math.min(1, s.y * 2.4));
+            L.r = 1; L.g = LOW.g + (HIGH.g - LOW.g) * up; L.b = LOW.b + (HIGH.b - LOW.b) * up;
+            L.flare = out && !player.underwater && s.y > -0.03 ? 1 - Math.min(1, clock.overcast * 1.3) : 0;
+            L.follow = out && !player.underwater ? clock.day : 0;
+            lens.update();
+        });
+    }
     // ---- graphics changes in the middle of a game: what can be switched on the spot is; the rest needs the island rebuilt
     {
         let cur = { ...q };
@@ -1137,6 +1159,7 @@ async function main() {
             if (pipeline) pipeline.bloomEnabled = nq.bloom;
             if (nq.aa !== cur.aa) { setAA(nq.aa); if (pipeline?.sharpenEnabled) pipeline.sharpen.edgeAmount = nq.aa === "max" || nq.aa === "taa" ? 0.1 : 0.2; }
             if (nq.ao !== cur.ao) setAO(nq.ao);
+            if (nq.lens !== cur.lens) lens?.set(nq.lens);
             gfxNow.reflect = nq.reflect;
             if (nq.shadows !== cur.shadows) sun.shadowEnabled = nq.shadows;
             cur = { ...nq };
@@ -1452,6 +1475,7 @@ async function main() {
         caves.update();
         if (PLANET.on) {
             const c = scene.activeCamera ?? camera;
+            planetClouds(started ? dt : 0, clock.day, clock.overcast);
             planetFrame(c.position, !player.cave && onPlanet(c.position.x, c.position.z));
         }
         // the paws ride on the camera
