@@ -8,13 +8,14 @@ import type { ResNode } from "../game/nodes";
 import { meshFromThree } from "../render/geometry";
 import { type FieldLevel, ImpGroup, Inst, LodField, shadowCasters } from "../render/inst";
 import { foliageMaterial, rockMaterial } from "../render/materials";
-import { GrassLodPlugin, GrassMode } from "../render/grassLod";
+import { softBlades, GrassLodPlugin, GrassMode } from "../render/grassLod";
 import { bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
 import { crownTexture, bigLeafTexture, frondTexture, grassTexture, LEAF_CUT, leafTexture, smallLeaves } from "../render/leaves";
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
 import { overHorizon } from "../render/planetBend";
-import { behindLand, ridgeVersion } from "../render/ridge";
+import { LodFadePlugin } from "../render/lodFade";
+import { behindLand, drawnGround, ridgeVersion } from "../render/ridge";
 import { loopNoise, PLANET, PLANET_P, planetSpot, SEAM, wrap } from "./planet";
 import { heightAt, inCut, riverDist, rockiness, slopeAt } from "./island";
 import { buildBush, buildBigLeaf, buildDryFrond, buildFern, buildJungleTree, buildPalm, buildStump, buildTurf } from "./plants";
@@ -28,9 +29,10 @@ const CANON = { palms: 200, trees: 130, rocks: 150, berries: 22 };
 /** the same on the planet: four times the land, and greener */
 const CANON_P = { palms: 470, trees: 420, rocks: 330, berries: 64 };
 const CULL_TILE = 90;
+const SEAT = new Float64Array(3);
 /** how near (m) a tree, bush or rock is drawn in full, on High, Medium and Low (phones and headsets too) */
 const NEAR: Record<string, [number, number, number]> = {
-    palm: [65, 50, 34], jungle: [65, 50, 36], bush: [34, 26, 15], berry: [40, 34, 22], berryBare: [40, 34, 22], boulder: [45, 36, 24], ore: [45, 36, 24],
+    palm: [85, 65, 46], jungle: [85, 65, 46], bush: [55, 42, 27], berry: [55, 42, 30], berryBare: [55, 42, 30], boulder: [45, 36, 24], ore: [45, 36, 24],
 };
 
 export interface Collider { x: number; z: number; r: number }
@@ -520,6 +522,7 @@ export class Vegetation {
                 q.isPickable = false;
                     q.receiveShadows = this.q.shadows;
                 q.alwaysSelectAsActiveMesh = true;
+                if (this.q.grassTier === "low") softBlades(mat, [q]);
                 m.setImpostor(q);
             }
         }
@@ -577,6 +580,7 @@ export class Vegetation {
         // (each card's normal points out of the crown, so it lights as part of one round bush: seen from behind, two-sided
         //  lighting flipped it to point into the bush and half the cards went black)
         bushMat.twoSidedLighting = false;
+        for (const m of [palmMat, treeMat, bushMat]) new LodFadePlugin(m);
         // (their normals lean to the sky: seen from below that is a grazing angle, and the sky's mirror image frosted them white)
         for (const m of [treeMat, bushMat]) m.metallicF0Factor = 0.2;
         const stumpMat = foliageMaterial(scene, "stump", 0);
@@ -741,7 +745,8 @@ export class Vegetation {
         blobs.mesh.alwaysSelectAsActiveMesh = true;
         let blobIdx = 0;
         const blob = (p: Placement, size: number) => {
-            const h = (x: number, z: number) => heightAt(x, z), sx = (h(p.x + 0.6, p.z) - h(p.x - 0.6, p.z)) / 1.2, sz = (h(p.x, p.z + 0.6) - h(p.x, p.z - 0.6)) / 1.2;
+            // (on the ground as drawn: on phones' coarse one it sank under in places)
+            const h = (x: number, z: number) => (drawnGround(x, z, SEAT) ? SEAT[0] : heightAt(x, z)), sx = (h(p.x + 0.6, p.z) - h(p.x - 0.6, p.z)) / 1.2, sz = (h(p.x, p.z + 0.6) - h(p.x, p.z - 0.6)) / 1.2;
             dummy.position.set(p.x, h(p.x, p.z) + 0.04, p.z);
             dummy.rotation.set(-Math.atan(sz), 0, Math.atan(sx));
             dummy.scale.set(size, 1, size);
@@ -909,7 +914,7 @@ export class Vegetation {
                     const a = dice() * Math.PI * 2, d = 1.1 + 5.6 * Math.pow(dice(), 0.8), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, r = dice() * Math.PI * 2, s = 0.75 + dice() * 0.75, pick = dice();
                     const h = heightAt(x, z);
                     if (h < 3.2 || slopeAt(x, z) > 0.7 || rockiness(x, z) > 0.35 || riverDist(x, z) < 1.8 || extra.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) continue;
-                    kinds[pick < 0.36 ? 0 : pick < 0.7 ? 1 : 2].push({ x, y: h - 0.04, z, r, s });
+                    kinds[pick < 0.36 ? 0 : pick < 0.7 ? 1 : 2].push({ x, y: (drawnGround(x, z, SEAT) ? SEAT[0] : h) - 0.04, z, r, s });
                 }
                 const leafy = foliageMaterial(scene, "bigLeaf", 0.12);
                 leafy.roughness = 0.58; leafy.metallicF0Factor = 0.45;
@@ -975,13 +980,15 @@ export class Vegetation {
         for (const t of spec) {
             // (the ring is rebuilt every `step` metres: it holds every tuft that can come into it before the next rebuild)
             const cell = c0 * 2 ** t.level, last = t.level === spec.length - 1;
-            const inner = Math.max(0, t.r0 - t.step), outer = t.r1 + t.step;
+            const inner = Math.max(0, t.r0 * 0.8 - t.step), outer = t.r1 + t.step;
             const cap = Math.min(Math.ceil((Math.PI * (outer ** 2 - inner ** 2)) / cell ** 2), 40000);
             // each ring (and its keepers) its own material: sizes and fades are worked out on the GPU from the real camera distance
             const mk = (mode: number, n: number) => {
                 const name = `grass${t.level}${mode === GrassMode.Keep ? "k" : ""}`;
                 const mat = foliageMaterial(scene, name, 0.5, true, 0.35);
                 if (!this.grassMats.includes(mat)) this.grassMats.push(mat);
+                // (one sample a pixel on phones: bright blades on the darker ground blinked as they moved. Nearer its colour they do so less)
+                if (q.grassTier === "low") mat.albedoColor.set(0.78, 0.78, 0.78);
                 mat.metallicF0Factor = 0.2;
                 mat.albedoTexture = grassTexture(scene);
                 mat.useAlphaFromAlbedoTexture = true;
@@ -992,6 +999,7 @@ export class Vegetation {
                 if (!mat.pluginManager?.getPlugin("GrassLod")) new GrassLodPlugin(mat, t.r0, t.r1, R[2], mode);
                 const mesh = new Inst(name, this.turf(t.far), mat, n, scene);
                 mesh.count = 0;
+                if (q.grassTier === "low") softBlades(mat, [mesh.mesh]);
                 mesh.mesh.alwaysSelectAsActiveMesh = true;
                 return mesh;
             };
@@ -1165,7 +1173,9 @@ export class Vegetation {
     }
 
     private updateTier(t: (typeof this.tiers)[number], px: number, pz: number, force: boolean) {
-        if (!force && !LodField.turned(t.at.yaw, t.at.half) && ridgeVersion() === t.ridge && Math.hypot(px - t.at.x, pz - t.at.z) < t.step) return;
+        // (phones and headsets: their little grass is not worth gathering again every few steps for what a hill hides)
+        const hills = this.q.grassTier !== "low";
+        if (!force && !LodField.turned(t.at.yaw, t.at.half) && (!hills || ridgeVersion() === t.ridge) && Math.hypot(px - t.at.x, pz - t.at.z) < t.step) return;
         t.ridge = ridgeVersion();
         t.at.x = px;
         t.at.z = pz;
@@ -1177,7 +1187,8 @@ export class Vegetation {
         const c0 = cell / 2 ** level;
         // (the planet: a whole number of cells round it, so the grass meets itself where the map joins up)
         const round = PLANET.on ? Math.round(PLANET_P / cell) : 0, half = PLANET_P / 2;
-        const inner = Math.max(0, r0 - t.step), outer = r1 + t.step;
+        // (it starts to fade in a fifth before its inner line: grassLod.ts)
+        const inner = Math.max(0, r0 * 0.8 - t.step), outer = r1 + t.step;
         const outs = [t.mesh, t.keep];
         const cnt = [0, 0];
         const i0 = Math.floor((px - outer) / cell), i1 = Math.floor((px + outer) / cell);
@@ -1202,7 +1213,8 @@ export class Vegetation {
                     const h = heightAt(x, z);
                     if (!(h < 2.2 || x * x + z * z > ICE_GRASS2 || inCut(x, z, 0.6) || rockiness(x, z) > 0.35 || riverDist(x, z) < 1.6)) {
                         const patch = this.grassNoise.fbm(x * 0.05, z * 0.05, 2) * 0.5 + 0.5;
-                        const mask = sstep(2.3, 4.2, h) * (round ? 0.82 + 0.18 * patch : 0.55 + 0.45 * patch);
+                        // (none out on the bare sand: a few squashed scraps there only blinked. It thins out where the ground turns green)
+                        const mask = sstep(2.55, 4.2, h) * (round ? 0.82 + 0.18 * patch : 0.55 + 0.45 * patch);
                         if (!(r4 > mask) && !(slopeAt(x, z, 0.5) > 0.7)) {
                             if ((memo.n + 1) * 8 > memo.data.length) { const g = new Float64Array(memo.data.length * 2); g.set(memo.data); memo.data = g; }
                             at = memo.n++;
@@ -1210,12 +1222,14 @@ export class Vegetation {
                             const pi = Math.floor(i / 2), pj = Math.floor(j / 2), pp = subCell(pi, pj, level + 1);
                             const keeper = t.keep !== null && i === 2 * pi + (pp & 1) && j === 2 * pj + (pp >> 1);
                             const D = memo.data, b = at * 8;
-                            D[b] = x; D[b + 1] = z; D[b + 2] = h; D[b + 3] = r3; D[b + 4] = keeper ? 1 : 0;
+                            // (it stands on the ground as drawn, or on phones, whose ground is coarse, it sank in and stuck out by turns)
+                            const seat = drawnGround(x, z, SEAT);
+                            D[b] = x; D[b + 1] = z; D[b + 2] = seat ? SEAT[0] : h; D[b + 3] = r3; D[b + 4] = keeper ? 1 : 0;
                             // (the ground's slope there: the turf leans with it, or its outer blades would hang or sink)
-                            D[b + 5] = (heightAt(x + 0.4, z) - h) / 0.4; D[b + 6] = (heightAt(x, z + 0.4) - h) / 0.4;
+                            D[b + 5] = seat ? SEAT[1] : (heightAt(x + 0.4, z) - h) / 0.4; D[b + 6] = seat ? SEAT[2] : (heightAt(x, z + 0.4) - h) / 0.4;
                             // (the planet's meadows are nobody's lawn: knee-high drifts gone to straw at the tips, short lush turf
                             //  between them. grassLod.ts colours each tuft by how tall it stands)
-                            D[b + 7] = round ? 0.72 + 1.15 * sstep(-0.05, 0.5, loopNoise(this.grassNoise, x + 31, z - 17, 0.034, 3)) * sstep(2.6, 6, h) + 0.25 * (r4 - 0.4) : 1;
+                            D[b + 7] = round ? 0.72 + 1.15 * sstep(-0.05, 0.5, loopNoise(this.grassNoise, x + 31, z - 17, 0.034, 3)) * sstep(2.6, 6, h) + 0.25 * (r4 - 0.4) : 0.7 + 0.3 * sstep(2.6, 4.6, h);
                         }
                     }
                     memo.idx.set(key, at);
@@ -1225,13 +1239,15 @@ export class Vegetation {
                 let x = D[b], z = D[b + 1];
                 if (round) { x = px + wrap(x - px); z = pz + wrap(z - pz); }
                 const d = Math.hypot(x - px, z - pz);
-                if (d > outer || d < inner || (round && overHorizon(d - t.step - 3, h + 1.2)) || (d > 16 && behindLand(x, z, 1, h + 1.6))) continue;
+                if (d > outer || d < inner || (round && overHorizon(d - t.step - 3, h + 2.3)) || (hills && d > 16 && behindLand(x, z, 1, h + 2.3))) continue;
                 if (cone) { const ex = x - v.x + fx * back, ez = z - v.z + fz * back; if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos) continue; }
                 const out = outs[w]!;
                 const n = cnt[w]!;
                 if (n >= out.cap) continue;
                 const sc = 0.7 + 0.7 * r3;
-                const rot = r3 * Math.PI * 2, c = Math.cos(rot) * sc, s = Math.sin(rot) * sc;
+                // (a short tuft is a narrow one too: blades squashed to half their height were jagged strips that flickered)
+                const wide = sc * Math.min(1, 0.3 + 0.7 * D[b + 7]);
+                const rot = r3 * Math.PI * 2, c = Math.cos(rot) * wide, s = Math.sin(rot) * wide;
                 const arr = out.array, o = n * 16;
                 const gx = D[b + 5], gz = D[b + 6];
                 arr[o] = c; arr[o + 1] = gx * c - gz * s; arr[o + 2] = -s; arr[o + 3] = 0;

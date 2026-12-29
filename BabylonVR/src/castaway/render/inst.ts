@@ -1,3 +1,4 @@
+import { fades, LOD_BAND, LOD_FADE } from "./lodFade";
 import { behindLand, ridgeVersion } from "./ridge";
 import { nearX, nearZ, overHorizon, planetBent, planetView } from "./planetBend";
 import { BoundingInfo, type Camera, type Material, type Mesh, type Scene, Vector3, VertexBuffer } from "@babylonjs/core";
@@ -214,6 +215,8 @@ export interface FieldLevel {
     n: number;
     /** the box round the feet of its copies: x, y, z from and to */
     box: Float64Array;
+    /** it dissolves into its neighbours (render/lodFade.ts); the distances its copies were last told */
+    band: Float32Array | null; from: number; till: number;
 }
 
 /**
@@ -249,7 +252,11 @@ export class LodField {
 
     /** the next level out: another mesh of the same thing */
     level(mesh: Mesh, to: number): FieldLevel {
-        const l: FieldLevel = { mesh, to, arr: new Float32Array(Math.max(1, this.src.cap) * 16), n: 0, box: new Float64Array(6) };
+        const l: FieldLevel = { mesh, to, arr: new Float32Array(Math.max(1, this.src.cap) * 16), n: 0, box: new Float64Array(6), band: null, from: -1, till: -1 };
+        if (fades(mesh.material)) {
+            l.band = new Float32Array(Math.max(1, this.src.cap) * 2);
+            mesh.thinInstanceSetBuffer(LOD_BAND, l.band, 2, false);
+        }
         mesh.isPickable = false;
         mesh.alwaysSelectAsActiveMesh = false;
         mesh.thinInstanceSetBuffer("matrix", l.arr, 16, false);
@@ -329,7 +336,20 @@ export class LodField {
         const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), cone = v.half < Math.PI, cos = Math.cos(v.half);
         const ball = planetBent(), top = this.size.y;
         let reach = 0;
-        for (const l of L) { l.n = 0; l.box.fill(1e9, 0, 3); l.box.fill(-1e9, 3); reach = Math.max(reach, l.to); }
+        // (a copy near a hand-over is in both levels: they dissolve into each other by its real distance, frame by frame. `slack`:
+        //  how far you may go before the next packing)
+        const slack = this.step + 1;
+        let from = 0;
+        for (const l of L) {
+            l.n = 0; l.box.fill(1e9, 0, 3); l.box.fill(-1e9, 3);
+            if (l.band && (l.from !== from || l.till !== l.to)) {
+                for (let i = 0; i < l.band.length; i += 2) { l.band[i] = from; l.band[i + 1] = l.to; }
+                l.mesh.thinInstanceBufferUpdated(LOD_BAND);
+            }
+            l.from = from; l.till = l.to;
+            from = Math.max(from, l.to);
+            reach = Math.max(reach, l.to + (l.band ? slack : 0));
+        }
         for (let i = 0, o = 0; i < n; i++, o += 16) {
             if (A[o + 5] === 0 && A[o] === 0 && A[o + 2] === 0) continue;   // (felled, picked up: scale 0)
             let x = A[o + 12], z = A[o + 14];
@@ -342,14 +362,15 @@ export class LodField {
                 const ex = x - v.x, ez = z - v.z;
                 if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos - this.pad) continue;
             }
-            let k = 0;
-            while (k < L.length && d >= L[k].to) k++;
-            if (k === L.length) continue;
-            const l = L[k], q = l.n++ * 16, B = l.arr;
-            for (let j = 0; j < 16; j++) B[q + j] = A[o + j];
             const y = A[o + 13];
-            const b = l.box;
-            if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
+            for (let k = 0; k < L.length; k++) {
+                const l = L[k];
+                if (l.to <= l.from) continue;
+                if (l.band ? d >= l.to + slack || d < l.from * LOD_FADE - slack : d >= l.to || d < l.from) continue;
+                const q = l.n++ * 16, B = l.arr, b = l.box;
+                for (let j = 0; j < 16; j++) B[q + j] = A[o + j];
+                if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
+            }
         }
         for (const l of L) {
             l.mesh.thinInstanceCount = l.n;

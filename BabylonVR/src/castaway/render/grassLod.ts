@@ -1,5 +1,6 @@
 import { PLANET } from "../world/planet";
-import { type Material, MaterialPluginBase, type MaterialDefines, ShaderLanguage, type UniformBuffer } from "@babylonjs/core";
+import { type AbstractMesh, type Material, MaterialPluginBase, PBRMaterial, type MaterialDefines, ShaderLanguage, type UniformBuffer } from "@babylonjs/core";
+import { LEAF_CUT } from "./leaves";
 import { VELOCITY_FIX } from "./velocity";
 
 /**
@@ -13,6 +14,21 @@ import { VELOCITY_FIX } from "./velocity";
  */
 export const GrassMode = { Thin: 0, Keep: 1, Last: 2 } as const;
 
+/**
+ * Soft-edged blades, for the devices with one sample a pixel (phones, Low). A cut-out blade is there or not in each pixel, so
+ * thin grass blinked with every step and breath of wind. Here a blade's edge, one pixel wide, is mixed with the ground already
+ * drawn behind it instead. The grass writes depth and needs no sorting: only the rim of a blade in front of another shows
+ * ground where it might have shown grass. (Set after the material's cut-out mode, and before its first use.)
+ */
+export function softBlades(mat: PBRMaterial, meshes: (AbstractMesh | null | undefined)[]): void {
+    mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    mat.forceDepthWrite = true;
+    mat.useRadianceOverAlpha = false;
+    mat.useSpecularOverAlpha = false;
+    // (after the sky and its clouds, which a blade on the skyline mixes with)
+    for (const m of meshes) if (m) m.alphaIndex = 4;
+}
+
 export class GrassLodPlugin extends MaterialPluginBase {
     /** the outer rings draw clumps (vegetation.ts makeGrassCards): each of their spots stands for the four of the ring
      *  inside, so that ring does not thin out towards its edge any more; all of it cross-fades into the clumps instead */
@@ -20,10 +36,10 @@ export class GrassLodPlugin extends MaterialPluginBase {
     /** r0: where this ring starts (0: at your feet); r1: where it ends; rf: the outer edge of the last ring */
     /** `tall`: how much of the growth with distance goes into height (1: all of it; grass cards, wide already: little) */
     constructor(material: Material, private readonly r0: number, private readonly r1: number, private readonly rf: number, private readonly mode: number, private readonly tall = 1) {
-        super(material, "GrassLod", 150, { GRASSLOD: false });
+        super(material, "GrassLod", 150, { GRASSLOD: false, GRASSSOFT: false });
         this._enable(true);
     }
-    override prepareDefines(defines: MaterialDefines): void { defines["GRASSLOD"] = true; }
+    override prepareDefines(defines: MaterialDefines): void { defines["GRASSLOD"] = true; defines["GRASSSOFT"] = (this._material as PBRMaterial).transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND; }
     override getClassName(): string { return "GrassLodPlugin"; }
     override isCompatible(shaderLanguage: ShaderLanguage): boolean { return shaderLanguage === ShaderLanguage.GLSL; }
     override getUniforms() {
@@ -46,6 +62,11 @@ export class GrassLodPlugin extends MaterialPluginBase {
     float gDith = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     if (vGrassFade >= 0.0 ? gDith >= vGrassFade : gDith < -vGrassFade - 1.0) discard;
 }
+#endif
+`,
+            CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef GRASSSOFT
+    alpha = clamp((alpha - ${LEAF_CUT}) / max(fwidth(alpha), 0.02) + 0.5, 0.0, 1.0);
+    if (alpha < 0.06) discard;
 #endif
 `,
         };

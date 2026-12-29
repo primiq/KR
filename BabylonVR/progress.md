@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-08 (hidden land culling, cheaper shadows, undergrowth, sunbeams)
+Last updated: 2027-01-09 (small plants stand on the ground as drawn, trees and bushes dissolve between levels)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-08): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-09): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -81,6 +81,22 @@ screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, 
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
+
+- **Trees and bushes dissolve between levels (2027-01-09).** `render/lodFade.ts` (LodFadePlugin on palm, jungle, bush and their
+  pictures): near a hand-over a copy is in both levels, and each pixel shows one or the other by the real distance, every frame (last
+  22% of the distance, `LOD_FADE`). The distances travel as a thin-instance attribute `lodBand`, filled in by LodField; without it a
+  mesh is drawn as before (felled trees, oasis, islets). Full shapes reach further (`NEAR` in vegetation.ts). Measured on Low, one bush
+  walked up to: the switch was 3.2 times the usual change of a step, now none stands out. Cost with the soft grass below: Low meadow, three
+  runs each, 323 to 485 ms before and 331 to 408 after, no difference to be seen (software renderer); High forest 596k to 657k triangles, shadows 261k to 310k. Rocks still swap at once.
+- **Grass vanishing and flickering on phones (2027-01-09).** The grass was set by `heightAt`, but the drawn ground is flat triangles
+  between points up to 4.4 m apart on Low: a third of the tufts sat over 10 cm (up to 30) under it. Far tufts are drawn taller, so
+  they showed from afar and sank from sight as you came near. Now `drawnGround(x, z, out)` in `render/ridge.ts` gives the height and
+  slope of the ground as drawn: grass, ferns, wild flowers and the trunk shadows use it. **Anything small that stands on the ground
+  should.** Each ring holds its tufts from where it starts to fade in (`r0 * 0.8`). Low no longer culls grass behind hills.
+  Flicker (pixels blinking per 1000 a frame, 4 mm steps by the sand, Low, mean of 7 wind positions): planet 0.78 to 0.33, island 0.38
+  to 0.08. Most of it from `softBlades` (`render/grassLod.ts`, Low only): the blade's edge is blended over one pixel instead of cut
+  out, with depth written and no sorting (`alphaIndex` 4, after the sky). Also no stray tufts on bare sand, short tufts narrower
+  instead of squashed, calmer blade colours. MSAA 4x (Graphics) brings the planet to 0.21. Not tried on a real phone.
 
 - **Faster under the trees, undergrowth, sunbeams (2027-01-08).** The owner asked not to draw what is out of sight, and to spend
   the time won on looks. Measured per render pass (software renderer, 960x540, planet forest, before/after, ms a frame): High

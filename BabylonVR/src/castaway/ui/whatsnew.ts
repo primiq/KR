@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-09", title: "Steadier grass, trees and bushes",
+        items: [
+            "On phones and Low graphics, grass no longer sinks into the ground and vanishes as you walk up to it, and it flickers much less at the edge of the sand.",
+            "Trees and bushes no longer jump into another shape as you come closer: they stay detailed further away, and one shape melts into the next.",
+            "Flowers, ferns and the soft shadows under trees sit properly on the ground too.",
+        ],
+    },
+    {
         date: "2027-01-08", title: "Into the undergrowth",
         items: [
             "Ferns and big-leaved plants grow in the shade of the tall trees, on the planet and the island.",

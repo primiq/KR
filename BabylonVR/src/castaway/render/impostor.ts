@@ -17,6 +17,7 @@ import {
 } from "@babylonjs/core";
 import * as THREE from "three";
 import { FOL_TINT } from "./foliage";
+import { LodFadePlugin } from "./lodFade";
 import { VELOCITY_FIX } from "./velocity";
 
 /** views across and down the grid */
@@ -287,6 +288,7 @@ export function impostorMaterial(scene: Scene, name: string, bake: ImpostorBake,
     m.twoSidedLighting = false;
     m.metallicF0Factor = like.metallicF0Factor;
     new ImpostorPlugin(m, bake, gain, cut, tint);
+    new LodFadePlugin(m);
     return m;
 }
 

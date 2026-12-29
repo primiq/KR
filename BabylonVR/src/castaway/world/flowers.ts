@@ -11,6 +11,7 @@ import type { Scene } from '@babylonjs/core';
 import { Inst, LodField } from '../render/inst';
 import { foliageMaterial } from '../render/materials';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { drawnGround } from '../render/ridge';
 import { heightAt, slopeAt, rockiness, riverDist, inCut } from './island';
 import { mulberry32 } from '../core/noise';
 
@@ -205,6 +206,7 @@ export function flowerGeometry(k: number, plain = false): THREE.BufferGeometry {
 }
 
 // ---------------------------------------------------------------- the field
+const SEAT = new Float64Array(3);
 export interface Wild { x: number; y: number; z: number; k: number; rot: number; s: number }
 export interface Planted { nid: string; k: number; x: number; y: number; z: number; rot: number }
 export type FlowerHit = { wild: number; planted?: undefined; k: number; x: number; y: number; z: number } | { wild?: undefined; planted: Planted; k: number; x: number; y: number; z: number };
@@ -268,7 +270,7 @@ export class Flowers {
         const y = Math.min(heightAt(x, z), heightAt(x + 0.08, z), heightAt(x - 0.08, z), heightAt(x, z + 0.08), heightAt(x, z - 0.08)) - 0.02;
         if (y < 2.4 || slopeAt(x, z) > 0.5) continue;
         const kk = rnd() < 0.08 ? Math.floor(rnd() * 8) : k;   // the odd stray
-        const w: Wild = { x, y, z, k: kk, rot: rnd() * 6.28, s: 1.1 + rnd() * 0.55 };
+        const w: Wild = { x, y: drawnGround(x, z, SEAT) ? SEAT[0] - 0.02 : y, z, k: kk, rot: rnd() * 6.28, s: 1.1 + rnd() * 0.55 };
         const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
         let l = this.cells.get(key); if (!l) this.cells.set(key, (l = [])); l.push(this.wild.length);
         this.wild.push(w);

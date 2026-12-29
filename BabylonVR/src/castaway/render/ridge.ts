@@ -41,6 +41,24 @@ function ground(x: number, z: number): number {
   return i < 0 || j < 0 || i >= g.n || j >= g.n ? -40 : low[j * g.n + i];
 }
 
+/**
+ * The ground as it is drawn: flat triangles between the terrain's points, which lie up to 4.4 m apart on phones. The hills'
+ * own formula (heightAt) runs up to 30 cm above or below them there: grass set by it was sunk to the tips in one place and
+ * hung in the air in the next. Small plants stand on this. `out` gets the height, then the slope along x and along z.
+ */
+export function drawnGround(x: number, z: number, out: Float64Array): boolean {
+  if (!G) return false;
+  const { h, w, n, pad, step, half } = G;
+  if (PLANET.on) { x -= PLANET_P * Math.round(x / PLANET_P); z -= PLANET_P * Math.round(z / PLANET_P); }
+  const u = (x + half) / step, v = (z + half) / step, i = Math.floor(u), j = Math.floor(v);
+  if (i < 0 || j < 0 || i >= n - 1 || j >= n - 1) return false;
+  const o = (j + pad) * w + i + pad, a = u - i, b = v - j, x1 = h[o + 1], z1 = h[o + w];
+  // (each cell is cut from +x to +z, as terrain.ts does)
+  if (a + b <= 1) { const c = h[o]; out[1] = (x1 - c) / step; out[2] = (z1 - c) / step; out[0] = c + (x1 - c) * a + (z1 - c) * b; }
+  else { const c = h[o + w + 1]; out[1] = (c - z1) / step; out[2] = (c - x1) / step; out[0] = c + (z1 - c) * (1 - a) + (x1 - c) * (1 - b); }
+  return true;
+}
+
 /** once a frame, when the camera is in its place. `on`: outdoors, over the land */
 export function ridgeFrame(e: { x: number; y: number; z: number }, on: boolean): void {
   if (!G || !on || e.y > 60 || e.y < 0.6 || Math.max(Math.abs(e.x), Math.abs(e.z)) > G.half + 60) { if (at.on) { at.on = false; at.x = 1e9; at.ver++; } return; }
