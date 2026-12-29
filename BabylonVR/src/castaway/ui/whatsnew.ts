@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-08", title: "Into the undergrowth",
+        items: [
+            "Ferns and big-leaved plants grow in the shade of the tall trees, on the planet and the island.",
+            "On High graphics, low sun sends beams of light past the trunks and through the leaves.",
+            "The game runs much faster among the trees on High, and faster on Medium: shadows cost far less, and what lies behind a hill or deep under the sea is no longer drawn.",
+        ],
+    },
+    {
         date: "2027-01-07", title: "A bigger view of the planet, through a real lens",
         items: [
             "You can see much further round the planet before it curves away. The walk round is as long as before, and from high up it is still a little ball.",

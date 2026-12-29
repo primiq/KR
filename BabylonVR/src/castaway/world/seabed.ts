@@ -16,11 +16,16 @@ import { causticTexture } from "../../island/tileNoise";
 import { Wind } from "../render/foliage";
 import { LEAF_CUT, SEA_UV, seaPlantTexture } from "../render/leaves";
 import { VELOCITY_FIX } from "../render/velocity";
+import { LodField } from "../render/inst";
+import { behindLand, ridgeVersion } from "../render/ridge";
 
 const TILE = 20;
 type Kind = "rock" | "boulder" | "kelp" | "kelpTall" | "grass" | "weed" | "coral" | "knobs" | "fan" | "brain" | "urchin" | "star" | "shell";
 interface Inst { k: number; m: THREE.Matrix4; c?: THREE.Color }
 const KINDS: Kind[] = ["rock", "boulder", "kelp", "kelpTall", "grass", "weed", "coral", "knobs", "fan", "brain", "urchin", "star", "shell"];
+const SMALL = KINDS.map((k) => k === "urchin" || k === "star" || k === "shell");
+/** about how tall each stands */
+const TOP = KINDS.map((k) => (k === "kelpTall" ? 4.6 : k === "kelp" ? 2.5 : 1.6));
 const K = Object.fromEntries(KINDS.map((n, i) => [n, i])) as Record<Kind, number>;
 /** the kinds whose copies each have a colour of their own */
 const TINTED = new Set<Kind>(["weed", "coral", "knobs", "fan", "brain", "star", "shell"]);
@@ -441,6 +446,8 @@ export class Seabed {
     private dummy = new THREE.Object3D();
     private radius: number;
     private reach = 0;
+    /** the view it was gathered for: the lie of the land (render/ridge.ts), the way you looked and how wide */
+    private ridge = -1; private yaw = 0; private half = 0;
     /** a headset or a phone: things are drawn a little less far out under water (it hides them by there anyway) */
     private readonly lean: boolean;
     private density: number;
@@ -630,7 +637,11 @@ export class Seabed {
     if (!active) return;
     // (with your head under, nothing shows past the 34 m the water lets you see)
     const R = under ? Math.min(this.radius, this.lean ? 30 : 40) : this.radius;
-    if (Math.hypot(px - this.at.x, pz - this.at.z) < 6 && R === this.reach) return;
+    const v = LodField.view, rv = ridgeVersion();
+    if (Math.hypot(px - this.at.x, pz - this.at.z) < 6 && R === this.reach && rv === this.ridge && !LodField.turned(this.yaw, this.half)) return;
+    this.ridge = rv; this.yaw = v.yaw; this.half = v.half;
+    // (only what lies the way you look, and not behind the land)
+    const cone = v.half < Math.PI, fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), cos = Math.cos(v.half);
     this.at.x = px; this.at.z = pz; this.reach = R;
     const counts = this.meshes.map(() => 0);
     const t0 = Math.floor((px - R) / TILE), t1 = Math.floor((px + R) / TILE), u0 = Math.floor((pz - R) / TILE), u1 = Math.floor((pz + R) / TILE);
@@ -640,7 +651,12 @@ export class Seabed {
       if (cx * cx + cz * cz > (R + TILE) * (R + TILE)) continue;
       for (const it of this.tile(i, j)) {
         const e = it.m.elements, dx = e[12] - px, dz = e[14] - pz;
-        if (dx * dx + dz * dz > R2) continue;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > R2) continue;
+        // (from above the water the small ones are a pixel or two past here)
+        if (!under && d2 > 480 && SMALL[it.k]) continue;
+        if (cone && d2 > 64 && dx * fx + dz * fz < Math.sqrt(d2) * cos - 7) continue;
+        if (d2 > 200 && behindLand(e[12], e[14], 3, e[13] + 1 + e[5] * TOP[it.k])) continue;
         const k = it.k; if (counts[k] >= this.caps[k]) continue;
         this.setMatrixAt(k, counts[k], it.m);
         if (it.c) this.setColorAt(k, counts[k], it.c);

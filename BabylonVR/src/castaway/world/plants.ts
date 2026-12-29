@@ -385,3 +385,60 @@ export function buildDryFrond(far = false): THREE.BufferGeometry {
   }
   return b.build();
 }
+
+/** A fern of the forest floor: a shuttlecock of arching fronds (the palm's frond picture, far smaller), the young ones upright
+ *  in the middle, the old ones lying out over the ground. `far`: fewer and plainer. */
+export function buildFern(seed: number, far = false): THREE.BufferGeometry {
+  const rnd = mulberry32(seed), b = new GeoBuilder(), up = new THREE.Vector3(0, 1, 0);
+  const n = far ? 7 : 13, segs = far ? 2 : 5, cols = [-1, 0, 1], young = leaf('#cdf05a').multiplyScalar(1.25), full = leaf('#86c43a').multiplyScalar(1.25);
+  for (let f = 0; f < n; f++) {
+    const age = (f + 0.5) / n, a = f * 2.39996 + rnd() * 0.4, L = (0.75 + rnd() * 0.35) * (0.75 + 0.45 * age), pitch = 1.35 - 0.85 * age + (rnd() - 0.5) * 0.15, droop = 1.15 + rnd() * 0.4;
+    const half = 0.17 + rnd() * 0.05 + (far ? 0.04 : 0), col = young.clone().lerp(full, Math.min(1, age * 1.8)).multiplyScalar(0.85 + rnd() * 0.3), p = new THREE.Vector3(Math.cos(a) * 0.04, 0.02, Math.sin(a) * 0.04), rows: Vtx[][] = [];
+    for (let i = 0; i <= segs; i++) {
+      const s = i / segs, e = pitch - droop * Math.pow(s, 1.3), t = new THREE.Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
+      if (i) p.addScaledVector(t, L / segs);
+      const side = new THREE.Vector3().crossVectors(t, up).normalize(), top = new THREE.Vector3().crossVectors(side, t).normalize();
+      rows.push(cols.map((c) => ({
+        p: p.clone().addScaledVector(side, c * half).addScaledVector(top, -Math.abs(c) * half * 0.3),
+        n: top.clone().addScaledVector(side, c * 0.35).addScaledVector(up, 0.5).normalize(),
+        c: col.clone().multiplyScalar(0.42 + 0.58 * Math.min(1, s * 1.6)), s: 0.12 * s, f: 0.12 * s + 0.12 * Math.abs(c) * s, uv: [s * 0.94, 0.47 + c * 0.47],
+      })));
+    }
+    for (let i = 0; i < segs; i++) for (let j = 0; j < 2; j++) b.quad(rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1]);
+  }
+  return b.build();
+}
+
+/** A clump of big heart-shaped leaves on tall stems, as grows in the wet shade of a rainforest. */
+export function buildBigLeaf(seed: number, far = false): THREE.BufferGeometry {
+  const rnd = mulberry32(seed), b = new GeoBuilder(), up = new THREE.Vector3(0, 1, 0), n = 9, rowsN = far ? 4 : 8;
+  // how wide the leaf is along its length, from the back of its lobes to the tip
+  const wide = (s: number) => (s >= 1 ? 0 : 1.12 * Math.pow(Math.min(1, s / 0.2), 0.42) * Math.pow(1 - s, 0.62) * (0.55 + 0.45 * Math.cos(s * 1.4)) + 0.05);
+  for (let f = 0; f < n; f++) {
+    const age = f / n, a = f * 2.39996 + rnd() * 0.5, tall = (0.95 - 0.5 * age) * (0.85 + rnd() * 0.3), out = 0.12 + 0.42 * age + rnd() * 0.1, L = 0.42 + rnd() * 0.2;
+    const h = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), at = h.clone().multiplyScalar(out).setY(tall), foot = h.clone().multiplyScalar(0.04), side = new THREE.Vector3().crossVectors(h, up);
+    const col = leaf('#93c83c').lerp(leaf('#4a9a2c'), 0.2 + 0.8 * rnd()).multiplyScalar(0.72 + rnd() * 0.34), stem = leaf('#8aa04e').multiplyScalar(0.7), sw = 0.1 + 0.05 * tall;
+    // the stem: a thin blade, bowing out
+    {
+      const mid = foot.clone().lerp(at, 0.55).addScaledVector(up, 0.08), w = far ? 0.016 : 0.011, st = (p: THREE.Vector3, k: number, s: number): Vtx => ({ p: p.clone().addScaledVector(side, k * w), n: h.clone().addScaledVector(up, 0.3).normalize(), c: stem, s, f: 0, uv: [0.25, 0.5] });
+      if (far) b.quad(st(foot, -1, 0), st(at, -1, sw), st(at, 1, sw), st(foot, 1, 0));
+      else {
+      b.quad(st(foot, -1, 0), st(mid, -1, sw * 0.4), st(mid, 1, sw * 0.4), st(foot, 1, 0));
+      b.quad(st(mid, -1, sw * 0.4), st(at, -1, sw), st(at, 1, sw), st(mid, 1, sw * 0.4));
+      }
+    }
+    // the leaf hangs from where the stem meets it, its tip down and out, its two halves folded up a little from the rib
+    const dip = 0.35 + rnd() * 0.55, rows: Vtx[][] = [], roll = (rnd() - 0.5) * 0.5;
+    for (let i = 0; i <= rowsN; i++) {
+      const s = i / rowsN, e = 0.25 - dip * (0.4 + 1.3 * s), k = (s - 0.22) * L, p = at.clone().addScaledVector(h, k * Math.cos(e)).addScaledVector(up, k * Math.sin(e) - 0.05 * s * s), w = wide(s) * L * 0.52;
+      const nn = up.clone().multiplyScalar(Math.cos(e)).addScaledVector(h, -Math.sin(e)).addScaledVector(side, roll).normalize();
+      rows.push([-1, -0.55, 0, 0.55, 1].filter((c) => !far || c % 1 === 0).map((c) => ({
+        p: p.clone().addScaledVector(side, c * w).addScaledVector(up, (Math.abs(c) * 0.3 - c * c * 0.16 + c * roll) * w),
+        n: nn.clone().addScaledVector(side, -c * 0.4).normalize(),
+        c: col.clone().multiplyScalar(0.88 + 0.12 * s), s: sw, f: 0.05 + 0.1 * s, uv: [0.5 + c * 0.49, 0.02 + s * 0.96],
+      })));
+    }
+    for (let i = 0; i < rowsN; i++) for (let j = 0; j + 1 < rows[i].length; j++) b.quad(rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1]);
+  }
+  return b.build();
+}

@@ -10,13 +10,14 @@ import { type FieldLevel, ImpGroup, Inst, LodField, shadowCasters } from "../ren
 import { foliageMaterial, rockMaterial } from "../render/materials";
 import { GrassLodPlugin, GrassMode } from "../render/grassLod";
 import { bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
-import { crownTexture, frondTexture, grassTexture, LEAF_CUT, leafTexture, smallLeaves } from "../render/leaves";
+import { crownTexture, bigLeafTexture, frondTexture, grassTexture, LEAF_CUT, leafTexture, smallLeaves } from "../render/leaves";
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
 import { overHorizon } from "../render/planetBend";
+import { behindLand, ridgeVersion } from "../render/ridge";
 import { loopNoise, PLANET, PLANET_P, planetSpot, SEAM, wrap } from "./planet";
 import { heightAt, inCut, riverDist, rockiness, slopeAt } from "./island";
-import { buildBush, buildDryFrond, buildJungleTree, buildPalm, buildStump, buildTurf } from "./plants";
+import { buildBush, buildBigLeaf, buildDryFrond, buildFern, buildJungleTree, buildPalm, buildStump, buildTurf } from "./plants";
 import { ICE_R0 } from "./arctic";
 import { featuresNear, SEA_END, shoreR } from "./seafeatures";
 /** (no island grass out on the ice) */
@@ -258,7 +259,7 @@ export class Vegetation {
     /** the grass by night: its blades stand up into every bit of light there is and glowed against the dark ground, so they
      *  are toned down as the light goes (`day` 0..1) */
     setGrassLight(day: number) { const k = 0.34 + 0.66 * day; for (const m of this.grassMats) m.albedoColor.set(k, k, k); }
-    private tiers: { mesh: Inst; keep: Inst | null; cap: number; cell: number; level: number; r0: number; r1: number; at: { x: number; z: number; yaw: number; half: number }; step: number; memo?: GrassMemo; lod: [number, number, number] }[] = [];
+    private tiers: { mesh: Inst; keep: Inst | null; cap: number; cell: number; level: number; r0: number; r1: number; at: { x: number; z: number; yaw: number; half: number }; step: number; ridge?: number; memo?: GrassMemo; lod: [number, number, number] }[] = [];
     /** PC: the middle and far grass rings as crossed cards of whole clumps (see setImpostors); the governor's level */
     private grassCards = false;
     private grassLevel = 0;
@@ -603,6 +604,7 @@ export class Vegetation {
                     if (far) far.mesh.receiveShadows = shadows;
                     // (the far trees cast too: a wood a little way up the hill throws its shade down to where you see it)
                     if (far && castShadow && shadows && (name === "palm" || name === "jungle")) shadowCasters.add(far.mesh);
+                    if (far && castShadow && shadows && name === "jungle") f.shade(`${name}${gi}_shade`, farGeos![gi]);
                     return { f, near, far, imp: null, kind: name };
                 });
                 list.forEach((p, li) => {
@@ -899,6 +901,39 @@ export class Vegetation {
                 mesh.instanceMatrix.needsUpdate = true;
                 new LodField(mesh, q.name === "high" ? 55 : q.name === "medium" ? 45 : 30, 4, 3, 1);
             });
+            // ---- under the big trees: ferns and big-leaved plants in the shade, thickest round the trunks (their own dice, so
+            //      nothing you can chop or pick moves: saves and other players count those)
+            {
+                const dice = mulberry32(7411), each = q.name === "high" ? 13 : q.name === "medium" ? 9 : 4, kinds: { x: number; y: number; z: number; r: number; s: number }[][] = [[], [], []];
+                for (const t of trees) for (let k = 0; k < each; k++) {
+                    const a = dice() * Math.PI * 2, d = 1.1 + 5.6 * Math.pow(dice(), 0.8), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, r = dice() * Math.PI * 2, s = 0.75 + dice() * 0.75, pick = dice();
+                    const h = heightAt(x, z);
+                    if (h < 3.2 || slopeAt(x, z) > 0.7 || rockiness(x, z) > 0.35 || riverDist(x, z) < 1.8 || extra.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) continue;
+                    kinds[pick < 0.36 ? 0 : pick < 0.7 ? 1 : 2].push({ x, y: h - 0.04, z, r, s });
+                }
+                const leafy = foliageMaterial(scene, "bigLeaf", 0.12);
+                leafy.roughness = 0.58; leafy.metallicF0Factor = 0.45;
+                leafy.albedoTexture = bigLeafTexture(scene);
+                const fern = foliageMaterial(scene, "fern", 0.12);
+                fern.albedoTexture = frondTexture(scene); fern.useAlphaFromAlbedoTexture = true; fern.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST; fern.alphaCutOff = LEAF_CUT;
+                fern.twoSidedLighting = leafy.twoSidedLighting = false;
+                kinds.forEach((list, k) => {
+                    if (!list.length) return;
+                    const big = k === 2, name = big ? "bigLeaf" : `fern${k}`, geo = (far: boolean) => (big ? buildBigLeaf(61, far) : buildFern(41 + k, far));
+                    const mesh = new Inst(name, geo(q.name === "low"), big ? leafy : fern, list.length, scene);
+                    list.forEach((o, i) => {
+                        dummy.position.set(o.x, o.y, o.z);
+                        dummy.rotation.set(0, o.r, 0);
+                        dummy.scale.setScalar(o.s);
+                        dummy.updateMatrix();
+                        mesh.setMatrixAt(i, dummy.matrix);
+                        this.track(mesh, i, dummy.matrix.clone(), o.x, o.z, true);
+                    });
+                    mesh.instanceMatrix.needsUpdate = true;
+                    const f = new LodField(mesh, q.name === "low" ? 22 : 18, 3, 3, 1);
+                    if (q.name !== "low") f.addFar(`${name}_far`, geo(true), q.name === "high" ? 70 : 45);
+                });
+            }
             const fronds: { x: number; y: number; z: number; yaw: number; pitch: number; s: number }[] = [];
             for (const p of palms) {
                 const n = 1 + Math.floor(rnd() * 3);
@@ -1130,7 +1165,8 @@ export class Vegetation {
     }
 
     private updateTier(t: (typeof this.tiers)[number], px: number, pz: number, force: boolean) {
-        if (!force && !LodField.turned(t.at.yaw, t.at.half) && Math.hypot(px - t.at.x, pz - t.at.z) < t.step) return;
+        if (!force && !LodField.turned(t.at.yaw, t.at.half) && ridgeVersion() === t.ridge && Math.hypot(px - t.at.x, pz - t.at.z) < t.step) return;
+        t.ridge = ridgeVersion();
         t.at.x = px;
         t.at.z = pz;
         // (the grass well outside the view is left out: it is more than half of it. Measured from a few metres behind the
@@ -1189,7 +1225,7 @@ export class Vegetation {
                 let x = D[b], z = D[b + 1];
                 if (round) { x = px + wrap(x - px); z = pz + wrap(z - pz); }
                 const d = Math.hypot(x - px, z - pz);
-                if (d > outer || d < inner || (round && overHorizon(d - t.step - 3, h + 1.2))) continue;
+                if (d > outer || d < inner || (round && overHorizon(d - t.step - 3, h + 1.2)) || (d > 16 && behindLand(x, z, 1, h + 1.6))) continue;
                 if (cone) { const ex = x - v.x + fx * back, ez = z - v.z + fz * back; if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos) continue; }
                 const out = outs[w]!;
                 const n = cnt[w]!;

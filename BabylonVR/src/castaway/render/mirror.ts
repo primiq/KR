@@ -380,8 +380,13 @@ export class ThreeMirror {
         v.seen = this.frame;
     }
 
+    /** nothing below this height can be seen just now (m; main.ts sets it every frame) */
+    static buried = -1e9;
+
     /** true if something this big, this far away, would be less than a pixel or so on the screen */
     private speck(x: number, y: number, z: number, r2: number) {
+        const h = ThreeMirror.buried - y;
+        if (h > 0 && h * h > r2) return true;
         const dx = x - this.ex, dy = y - this.ey, dz = z - this.ez;
         return r2 < this.tiny2 * (dx * dx + dy * dy + dz * dz);
     }
@@ -509,6 +514,7 @@ export class ThreeMirror {
                 this.grow(b);
                 _im.fromArray(ia, o16);
                 _wm.multiplyMatrices(im.matrixWorld, _im);
+                if (_wm.elements[13] < ThreeMirror.buried - 8) continue;
                 putMatrix(b, _wm.elements);
                 if (b.col) {
                     if (ic) putColour(b, ic[i * 3], ic[i * 3 + 1], ic[i * 3 + 2], alpha ? alpha[i] : 1);

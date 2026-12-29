@@ -208,6 +208,31 @@ export function frondTexture(scene: Scene): RawTexture {
     return (FROND = leafSheet(scene, "palmFrond", ctx, true));
 }
 
+let BIGLEAF: RawTexture | null = null;
+/** The face of a big leaf, foot at the bottom, tip at the top (its outline is the mesh's own): a pale rib, side veins curving
+ *  out to the edge, the skin between them quilted, a little uneven in colour and dry at the rim. */
+export function bigLeafTexture(scene: Scene): RawTexture {
+    if (BIGLEAF && BIGLEAF.getScene() === scene) return BIGLEAF;
+    const S = Math.min(256, size), ctx = sheet(S, S), rnd = rng(77);
+    ctx.fillStyle = "rgb(176,186,150)"; ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 90; i++) {
+        const x = rnd() * S, y = rnd() * S, r = S * (0.03 + 0.1 * rnd()), g = ctx.createRadialGradient(x, y, 0, x, y, r), up = rnd() < 0.5;
+        g.addColorStop(0, up ? "rgba(214,220,160,0.22)" : "rgba(120,140,112,0.22)"); g.addColorStop(1, "rgba(160,170,140,0)");
+        ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    const n = 9;
+    for (const sg of [-1, 1]) for (let i = 0; i < n; i++) {
+        const y = S * (0.92 - 0.86 * ((i + (sg > 0 ? 0.35 : 0)) / n)), vein = (dy: number) => { ctx.beginPath(); ctx.moveTo(S / 2, y + dy); ctx.quadraticCurveTo(S / 2 + sg * S * 0.28, y + dy - S * 0.03, S / 2 + sg * S * 0.5, y + dy - S * (0.13 + 0.05 * rnd())); ctx.stroke(); };
+        // the hollow either side of a vein, then the vein, standing proud and pale
+        ctx.strokeStyle = "rgba(70,86,64,0.32)"; ctx.lineWidth = S * 0.034; vein(S * 0.02);
+        ctx.strokeStyle = "rgba(236,240,196,0.7)"; ctx.lineWidth = S * 0.008; vein(0);
+    }
+    ctx.strokeStyle = "rgba(70,86,64,0.35)"; ctx.lineWidth = S * 0.045; ctx.beginPath(); ctx.moveTo(S / 2, S); ctx.lineTo(S / 2, 0); ctx.stroke();
+    ctx.strokeStyle = "rgb(240,242,204)"; ctx.lineWidth = S * 0.018; ctx.beginPath(); ctx.moveTo(S / 2, S); ctx.lineTo(S / 2, 0); ctx.stroke();
+    for (const [x, d] of [[0, 1], [S, -1]]) { const g = ctx.createLinearGradient(x, 0, x + d * S * 0.07, 0); g.addColorStop(0, "rgba(190,150,84,0.55)"); g.addColorStop(1, "rgba(190,150,84,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, S, S); }
+    return (BIGLEAF = leafSheet(scene, "bigLeaf", ctx, true));
+}
+
 let GRASS: RawTexture | null = null;
 /** A strip of grass, repeating sideways, twice as wide as tall: fine arching blades, dark at the foot, some of them dry. */
 export function grassTexture(scene: Scene): RawTexture {

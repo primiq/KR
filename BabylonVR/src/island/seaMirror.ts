@@ -93,7 +93,7 @@ export class SeaMirror {
     private pick(m: AbstractMesh): AbstractMesh | null {
         let v = this.verdicts.get(m);
         if (!v) {
-            v = { skip: this.skip(m), ok: false, far: null, next: 0 };
+            v = { skip: this.skip(m) || !!(m.metadata as { shade?: boolean } | null)?.shade, ok: false, far: null, next: 0 };
             if (!v.skip && HAS_FAR.test(m.name) && !/_(far|imp)$/.test(m.name)) v.far = this.scene.getMeshByName(`${m.name}_far`);
             this.verdicts.set(m, v);
         }

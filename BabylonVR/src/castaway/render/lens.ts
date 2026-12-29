@@ -54,6 +54,35 @@ void main(void) {
     gl_FragColor = vec4(sum / w, n > 0.0 ? inv / n : 0.05, seen, how.y);
 }`;
 
+// Sunbeams: where the bright sky round the sun shows between leaves, its light hangs in the damp air this side of them. From
+// each point of the picture a walk towards the sun counts how much open sky it meets. Worked out from the last picture at a
+// quarter of its size (a soft thing, nobody sees it is a frame old), so it costs about as much as one more look per pixel.
+Effect.ShadersStore["lensBeamsFragmentShader"] = `
+precision highp float;
+varying vec2 vUV;
+uniform highp sampler2D depthSampler;
+uniform vec3 sunUV;
+uniform vec3 how;
+void main(void) {
+    vec2 go = sunUV.xy - vUV;
+    float len = length(go * vec2(how.x, 1.0)), turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float sum = 0.0, all = 0.0;
+    for (int i = 0; i < 22; i++) {
+        float t = (float(i) + turn) / 22.0;
+        vec2 uv = vUV + go * t;
+        float k = 1.0 - 0.55 * (1.0 - t);
+        all += k;
+        if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { sum += k * 0.35; continue; }
+        float z = abs(texture2D(depthSampler, uv).r);
+        if (z > 0.0 && z < 170.0) continue;
+        // (only the sky round the sun is bright enough to throw them)
+        float r = length((uv - sunUV.xy) * vec2(how.x, 1.0));
+        sum += k * exp(-r * r * 15.0);
+    }
+    float v = sum / all;
+    gl_FragColor = vec4(vec3(min(1.0, v * 1.15) * exp(-len * len * 1.1)), 1.0);
+}`;
+
 Effect.ShadersStore["lensFragmentShader"] = `
 precision highp float;
 varying vec2 vUV;
@@ -65,6 +94,10 @@ uniform vec4 sunUV;       // where the sun is in the picture, 1: in front of you
 uniform vec3 sunCol;
 uniform vec2 texel;
 uniform float blades;
+#ifdef FOCUS
+uniform sampler2D beams;
+uniform float beamK;
+#endif
 // how blurred something z metres off is (radius in pixels, < 0: nearer than the focus)
 float coc(float z, float focus) {
     if (z <= 0.0) return min(lens.x * focus, lens.y);
@@ -117,6 +150,10 @@ void main(void) {
     float lum = dot(col, vec3(0.2126, 0.7152, 0.0722)), over = max(0.0, lum - 0.75);
     col *= mix(1.0, (0.75 + over / (1.0 + 0.5 * over) + 0.5 * max(0.0, lum - 9.0)) / max(lum, 0.001), step(0.75, lum));
     col = mix(col, vec3(dot(col, vec3(0.333))) * mix(vec3(1.0), sunCol, 0.55) * 1.08, smoothstep(0.5, 1.5, lum) * 0.85 * sunUV.w);
+#ifdef FOCUS
+    // sunbeams, on what stands this side of the sky, more the further off it is (there is more air in between)
+    if (beamK > 0.002) col += sunCol * texture2D(beams, vUV).r * beamK * (z0 <= 0.0 || z0 > 170.0 ? 0.25 : 0.4 + 0.6 * smoothstep(1.0, 22.0, z0));
+#endif
     // the sun in the picture
     float vis = m.b * sunUV.w * sunUV.z;
     if (vis > 0.004) {
@@ -149,7 +186,9 @@ export class CameraLens {
     private readonly dir = new Vector3();
     private readonly at = new Vector3(0.5, 0.5, 0);
     /** set every frame: towards the sun, its colour and how bright it is; how much the meter counts (0: not in caves or by night) */
-    readonly light = { sun: new Vector3(0, 1, 0), r: 1, g: 0.95, b: 0.85, flare: 0, follow: 0 };
+    readonly light = { sun: new Vector3(0, 1, 0), r: 1, g: 0.95, b: 0.85, flare: 0, follow: 0, /** how thick the beams of sunlight hang in the air (0: none) */ beams: 0 };
+    private beams: RenderTargetTexture | null = null;
+    private beamWrap: EffectWrapper | null = null;
 
     constructor(private readonly scene: Scene, private readonly camera: Camera) {}
 
@@ -157,6 +196,7 @@ export class CameraLens {
     /** the first in the camera's chain (it carries the picture's own smoothing samples) */
     set samples(n: number) { this.n = n; if (this.pp) this.pp.samples = n; }
     private n = 1;
+    private drawn = false;
     private pic: InternalTexture | null = null;
     private met: { depth: Texture | null; rate: number } = { depth: null, rate: 1 };
 
@@ -182,7 +222,7 @@ export class CameraLens {
             scene.onAfterRenderCameraObservable.add((c) => { if (c === this.camera) this.read(); });
         }
         this.first = true; this.ready = false; this.pic = null;
-        const pp = new PostProcess("lens", "lens", ["lens", "sunUV", "sunCol", "texel", "blades"], ["depthSampler", "meter"], 1, null, Texture.BILINEAR_SAMPLINGMODE, engine, false,
+        const pp = new PostProcess("lens", "lens", ["lens", "sunUV", "sunCol", "texel", "blades", "beamK"], ["depthSampler", "meter", "beams"], 1, null, Texture.BILINEAR_SAMPLINGMODE, engine, false,
             `${focus ? "#define FOCUS\n" : ""}#define TAPS 40`, engine.getCaps().textureHalfFloatRender ? Constants.TEXTURETYPE_HALF_FLOAT : Constants.TEXTURETYPE_UNSIGNED_BYTE);
         pp.samples = this.n;
         if (focus) {
@@ -201,7 +241,16 @@ export class CameraLens {
             e.setFloat2("texel", 1 / w, 1 / h);
             e.setFloat("blades", 7);
             e.setTexture("meter", this.meter!);
-            if (focus) e.setTexture("depthSampler", this.depth());
+            if (focus) {
+                e.setTexture("depthSampler", this.depth());
+                if (!this.beams || Math.abs(this.beams.getSize().width - (w >> 2)) > 1 || Math.abs(this.beams.getSize().height - (h >> 2)) > 1) {
+                    this.beams?.dispose(); this.drawn = false;
+                    this.beams = new RenderTargetTexture("lensBeams", { width: Math.max(1, w >> 2), height: Math.max(1, h >> 2) }, scene, { generateMipMaps: false, type: Constants.TEXTURETYPE_UNSIGNED_BYTE, samplingMode: Texture.BILINEAR_SAMPLINGMODE, generateDepthBuffer: false });
+                    this.beams.wrapU = this.beams.wrapV = Texture.CLAMP_ADDRESSMODE;
+                }
+                e.setTexture("beams", this.beams);
+                e.setFloat("beamK", this.drawn ? L.beams : 0);
+            }
         };
         this.pp = pp;
         // (first in the chain: before bloom and tone mapping)
@@ -233,5 +282,21 @@ export class CameraLens {
         this.first = false; this.ready = true;
         d.render(w, m);
         engine.setAlphaMode(Constants.ALPHA_DISABLE);
+        // (only while the sun is in the picture, or little way out of it)
+        const s = this.at, b = this.beams;
+        this.drawn = false;
+        if (!depth || !b?.renderTarget || this.light.beams < 0.002 || s.z < 0.5 || s.x < -0.5 || s.x > 1.5 || s.y < -0.4 || s.y > 1.6) return;
+        if (!this.beamWrap) {
+            this.beamWrap = new EffectWrapper({ engine, name: "lensBeams", fragmentShader: Effect.ShadersStore["lensBeamsFragmentShader"], useShaderStore: false, uniformNames: ["sunUV", "how"], samplerNames: ["depthSampler"] });
+            this.beamWrap.onApplyObservable.add(() => {
+                const e = this.beamWrap!.effect;
+                e.setTexture("depthSampler", this.met.depth);
+                e.setVector3("sunUV", this.at);
+                e.setFloat3("how", engine.getAspectRatio(this.camera), 0, 0);
+            });
+        }
+        if (!this.beamWrap.effect.isReady()) return;
+        d.render(this.beamWrap, b);
+        this.drawn = true;
     }
 }

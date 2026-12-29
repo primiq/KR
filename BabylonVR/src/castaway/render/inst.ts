@@ -1,3 +1,4 @@
+import { behindLand, ridgeVersion } from "./ridge";
 import { nearX, nearZ, overHorizon, planetBent, planetView } from "./planetBend";
 import { BoundingInfo, type Camera, type Material, type Mesh, type Scene, Vector3, VertexBuffer } from "@babylonjs/core";
 import type * as THREE from "three";
@@ -8,6 +9,8 @@ let hooked: Scene | null = null;
 
 /** Every mesh that should cast shadows registers here; the sun's shadow generator picks them up. */
 export const shadowCasters = new Set<Mesh>();
+/** the shapes that only throw shadows (LodField.shade): on a layer the camera sees just while the shadow map is drawn */
+export const shades: Mesh[] = [];
 /** bumped whenever the casters change in a way their count would not show (one swapped for another) */
 export const shadowEpoch = { n: 0 };
 
@@ -209,6 +212,8 @@ export interface FieldLevel {
     to: number;
     arr: Float32Array;
     n: number;
+    /** the box round the feet of its copies: x, y, z from and to */
+    box: Float64Array;
 }
 
 /**
@@ -228,6 +233,7 @@ export class LodField {
     private px = 1e9; private pz = 1e9; private cx = 1e9; private cz = 1e9; private yaw = 0; private half = 0;
     /** the planet's horizon it was packed for */
     private far = 0;
+    private ridge = -1;
     private size = new Vector3(1, 1, 1);
 
     /** `src` holds the copies (its own mesh becomes the nearest level); `pad`: about how far a copy reaches from its foot */
@@ -243,7 +249,7 @@ export class LodField {
 
     /** the next level out: another mesh of the same thing */
     level(mesh: Mesh, to: number): FieldLevel {
-        const l: FieldLevel = { mesh, to, arr: new Float32Array(Math.max(1, this.src.cap) * 16), n: 0 };
+        const l: FieldLevel = { mesh, to, arr: new Float32Array(Math.max(1, this.src.cap) * 16), n: 0, box: new Float64Array(6) };
         mesh.isPickable = false;
         mesh.alwaysSelectAsActiveMesh = false;
         mesh.thinInstanceSetBuffer("matrix", l.arr, 16, false);
@@ -259,6 +265,31 @@ export class LodField {
         m.material = this.src.mesh.material;
         m.receiveShadows = this.src.mesh.receiveShadows;
         return this.level(m, to);
+    }
+
+    /**
+     * A lighter shape that throws the nearest level's shadow for it, and is never seen itself (on no layer). A leafy crown right
+     * over you covers the whole of the near shadow rings many cards deep: drawn in full it cost more than the picture did.
+     */
+    shade(name: string, geo: THREE.BufferGeometry): void {
+        const m = meshFromThree(name, geo, this.src.mesh.getScene()), near = this.levels[0].mesh;
+        m.material = near.material;
+        m.isPickable = false;
+        m.layerMask = 0;
+        m.metadata = { ...(near.metadata as object | null), shade: true };
+        m.thinInstanceSetBuffer("matrix", this.levels[0].arr, 16, false);
+        m.thinInstanceCount = 0;
+        m.setEnabled(false);
+        this.shadeMesh = m;
+        shades.push(m);
+        if (shadowCasters.delete(near)) shadowCasters.add(m);
+        this.dirty = true;
+    }
+    private shadeMesh: Mesh | null = null;
+
+    private bound(l: FieldLevel, m: Mesh): void {
+        const b = l.box, s = this.size;
+        m.setBoundingInfo(new BoundingInfo(new Vector3(b[0] - s.x, b[1] - s.y, b[2] - s.z), new Vector3(b[3] + s.x, b[4] + s.y, b[5] + s.z), m.computeWorldMatrix(true)));
     }
 
     /** once a frame, after everything has moved */
@@ -290,22 +321,23 @@ export class LodField {
 
     private update(px: number, pz: number, v: { x: number; z: number; yaw: number; half: number }) {
         const turned = LodField.turned(this.yaw, this.half);
-        const far = planetView();
-        if (!this.dirty && !turned && Math.abs(far - this.far) < 0.03 && Math.hypot(px - this.px, pz - this.pz) < this.step && Math.hypot(v.x - this.cx, v.z - this.cz) < this.step) return;
-        this.dirty = false; this.far = far;
+        const far = planetView(), ridge = ridgeVersion();
+        if (!this.dirty && ridge === this.ridge && !turned && Math.abs(far - this.far) < 0.03 && Math.hypot(px - this.px, pz - this.pz) < this.step && Math.hypot(v.x - this.cx, v.z - this.cz) < this.step) return;
+        this.dirty = false; this.far = far; this.ridge = ridge;
         this.px = px; this.pz = pz; this.cx = v.x; this.cz = v.z; this.yaw = v.yaw; this.half = v.half;
         const A = this.src.array, L = this.levels, n = this.src.visible ? this.src.count : 0;
         const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), cone = v.half < Math.PI, cos = Math.cos(v.half);
         const ball = planetBent(), top = this.size.y;
         let reach = 0;
-        for (const l of L) { l.n = 0; reach = Math.max(reach, l.to); }
-        let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (const l of L) { l.n = 0; l.box.fill(1e9, 0, 3); l.box.fill(-1e9, 3); reach = Math.max(reach, l.to); }
         for (let i = 0, o = 0; i < n; i++, o += 16) {
             if (A[o + 5] === 0 && A[o] === 0 && A[o + 2] === 0) continue;   // (felled, picked up: scale 0)
             let x = A[o + 12], z = A[o + 14];
             if (ball) { x = nearX(x); z = nearZ(z); }
             const d = Math.hypot(x - px, z - pz);
             if (d >= reach || (ball && overHorizon(d - this.step - 4, A[o + 13] + top))) continue;
+            // (nor what a hill hides; what is close is kept, it may throw its shadow over the top)
+            if (d > 30 && behindLand(x, z, this.pad, A[o + 13] + top)) continue;
             if (cone && d > this.keep) {
                 const ex = x - v.x, ez = z - v.z;
                 if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos - this.pad) continue;
@@ -316,17 +348,21 @@ export class LodField {
             const l = L[k], q = l.n++ * 16, B = l.arr;
             for (let j = 0; j < 16; j++) B[q + j] = A[o + j];
             const y = A[o + 13];
-            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+            const b = l.box;
+            if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
         }
-        const s = this.size;
         for (const l of L) {
             l.mesh.thinInstanceCount = l.n;
             const on = l.n > 0;
             if (l.mesh.isEnabled(false) !== on) l.mesh.setEnabled(on);
             if (!on) continue;
             l.mesh.thinInstanceBufferUpdated("matrix");
-            // (all the levels share one box: a shade larger than each needs, for one pass over the copies)
-            l.mesh.setBoundingInfo(new BoundingInfo(new Vector3(x0 - s.x, y0 - s.y, z0 - s.z), new Vector3(x1 + s.x, y1 + s.y, z1 + s.z), l.mesh.computeWorldMatrix(true)));
+            this.bound(l, l.mesh);
         }
+        const h = this.shadeMesh, near = L[0];
+        if (!h) return;
+        h.thinInstanceCount = near.n;
+        if (h.isEnabled(false) !== near.n > 0) h.setEnabled(near.n > 0);
+        if (near.n) { h.thinInstanceBufferUpdated("matrix"); this.bound(near, h); }
     }
 }

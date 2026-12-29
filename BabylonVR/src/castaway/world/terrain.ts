@@ -5,6 +5,7 @@ import type { Quality } from "../core/quality";
 import { heightAt, rockiness, TERRAIN_SIZE } from "./island";
 import { loopNoise, PLANET, PLANET_P, wrap } from "./planet";
 import { overHorizon } from "../render/planetBend";
+import { behindLand, ridgeGround, ridgeStale, ridgeVersion } from "../render/ridge";
 import { POOL_GLSL, POOL_RECTS, poolRectsTexture } from "../game/building";
 import { causticTexture } from "../../island/tileNoise";
 import { bindGroundTextures, groundDetail, loadGroundTextures, seaEyes, surfaceWet } from "../render/materials";
@@ -45,6 +46,9 @@ export class Terrain {
     private readonly err: Float32Array;
     private readonly levels: number;
     private readonly lod: Uint8Array;
+    /** the highest ground in each tile */
+    private readonly peak = new Float32Array(TILES * TILES);
+    private ridge = -1;
     private readonly idx: Uint32Array | Uint16Array;
     /** the error a level may show, as a part of the distance (at worst about two pixels on a PC's screen) */
     private readonly tol: number;
@@ -78,6 +82,7 @@ export class Terrain {
         this.heights(-1, -1, n + 1, n + 1);
         this.vertices(0, 0, n, n);
         for (let t = 0; t < TILES * TILES; t++) this.measure(t);
+        ridgeGround(this.h, w, 1, this.step, HALF);
         this.idx = n1 * n1 > 65535 ? new Uint32Array(n * n * 6) : new Uint16Array(n * n * 6);
 
         this.material = this.makeMaterial(false);
@@ -322,6 +327,9 @@ export class Terrain {
     /** how far a tile's ground lies from its own coarser grids, at worst */
     private measure(t: number): void {
         const { seg, h, levels, err } = this, w = this.n + 3, ti = t % TILES, tj = (t / TILES) | 0, g0 = (tj * seg + 1) * w + ti * seg + 1;
+        let top = -1e9;
+        for (let j = 0; j <= seg; j++) for (let i = 0; i <= seg; i++) top = Math.max(top, h[g0 + j * w + i]);
+        this.peak[t] = top + 0.5;
         for (let l = 1; l < levels; l++) {
             const st = 1 << l;
             let e = err[t * levels + l - 1];
@@ -356,7 +364,7 @@ export class Terrain {
         const half = reach > 0.25 && c.y < 60 ? Math.min(3.2, Math.atan(th / reach) + 0.3) : 9;
         const turned = half < 3 && (fx * a.dx + fz * a.dz) / (fl || 1) < 0.965;
         // (on the planet the horizon is close, and moves with how high you are)
-        if (!turned && half <= a.half + 0.1 && half > a.half - 0.6 && Math.abs(c.x - a.x) + Math.abs(c.y - a.y) + Math.abs(c.z - a.z) < 5) return;
+        if (ridgeVersion() === this.ridge && !turned && half <= a.half + 0.1 && half > a.half - 0.6 && Math.abs(c.x - a.x) + Math.abs(c.y - a.y) + Math.abs(c.z - a.z) < 5) return;
         a.x = c.x; a.y = c.y; a.z = c.z; a.half = half;
         if (fl > 1e-3) { a.dx = fx / fl; a.dz = fz / fl; }
         this.detail();
@@ -364,6 +372,7 @@ export class Terrain {
 
     /** picks every tile's level of detail, and rebuilds the triangles if any changed */
     private detail(): void {
+        this.ridge = ridgeVersion();
         const { seg, step, levels, err, lod, shown, idx, tol } = this, span = seg * step, { x: cx, y: cy, z: cz, dx: vx, dz: vz, half } = this.at;
         const tan = Math.tan(Math.min(half, 1.55)), sin = Math.sin(Math.min(half, 1.57));
         let changed = false;
@@ -382,7 +391,9 @@ export class Terrain {
             const along = mx * vx + mz * vz, side = Math.abs(mx * vz - mz * vx), r = span * 0.72;
             let see: number = half > 1.5 ? (half > 3 || d < 40 || along > -r ? 1 : 0) : d < 40 || side - along * tan < r / Math.max(0.2, 1 - sin * sin) ** 0.5 ? 1 : 0;
             // (nor what lies wholly behind the curve of the planet)
-            if (see && PLANET.on && overHorizon(Math.hypot(dx, dz), 36)) see = 0;
+            if (see && PLANET.on && overHorizon(Math.hypot(dx, dz), this.peak[t])) see = 0;
+            // (nor behind a hill)
+            if (see && d > 12 && behindLand(x0 + span / 2, z0 + span / 2, r, this.peak[t])) see = 0;
             if (see !== shown[t]) { shown[t] = see; changed = true; }
         }
         if (!changed) return;
@@ -419,6 +430,7 @@ export class Terrain {
 
     /** The ground inside this world rectangle changed (a building site was cut or restored). */
     refresh(x0: number, z0: number, x1: number, z1: number): void {
+        ridgeStale();
         const { n, step: s, seg } = this, n1 = n + 1;
         const lo = (v: number) => Math.floor((v + HALF) / s), hi = (v: number) => Math.ceil((v + HALF) / s);
         const i0 = lo(x0), i1 = hi(x1), j0 = Math.max(0, lo(z0) - 1), j1 = Math.min(n, hi(z1) + 1);

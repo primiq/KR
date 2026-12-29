@@ -108,8 +108,10 @@ import { type Antialias, type LensKind, type GfxCustom, pickQuality } from "./co
 import { Game } from "./game/game";
 import { planSprings } from "./game/resources";
 import { driveWind, Wind } from "./render/foliage";
-import { shadowCasters, shadowEpoch } from "./render/inst";
+import { shades, shadowCasters, shadowEpoch } from "./render/inst";
 import { cullRenderTarget } from "../island/cull";
+import { ridgeFrame } from "./render/ridge";
+import { shadowTurns } from "./render/shadowTurns";
 import { CLASSIC, cutBounds, findSpawn, heightAt, setPlanet, SPAWN_THETA, TERRAIN_SIZE } from "./world/island";
 import { onPlanet, PLANET, wrap } from "./world/planet";
 import { CameraLens } from "./render/lens";
@@ -464,11 +466,20 @@ async function main() {
     sun.diffuse = new Color3(1, 0.9, 0.76);
     // (no shadows: no shadow map at all, else every lit pixel still looks up an empty one. Switching them on rebuilds the island)
     if (!q.shadows) { sun.shadowEnabled = false; shadows.dispose(); }
+    // (high: three rings, evenly finer towards you, of 1536 points each: four of 2048 took half of every frame under the trees)
+    if (q.shadows && q.name === "high") { shadows.numCascades = 3; shadows.mapSize = 1536; }
     // medium: lighter shadows than high (two cascades, softer filtering, over a shorter distance)
     // (each cascade draws only the casters that can reach it, not every caster on the island four times over)
     // (after the number of cascades is set: changing that makes a new shadow map, which would draw every caster again)
-    if (q.shadows && q.name === "medium") { shadows.numCascades = 2; shadows.filteringQuality = CascadedShadowGenerator.QUALITY_MEDIUM; shadows.shadowMaxZ = 45; }
+    if (q.shadows && q.name === "medium") { shadows.numCascades = 2; shadows.mapSize = 1536; shadows.filteringQuality = CascadedShadowGenerator.QUALITY_MEDIUM; shadows.shadowMaxZ = 45; }
     if (q.shadows) cullRenderTarget(shadows.getShadowMap()!, scene, true, undefined, (on) => { bendPass.flat = on; });
+    if (q.shadows) {
+        const map = shadows.getShadowMap()!, layer = (n: number) => () => { for (const m of shades) m.layerMask = n; };
+        map.onBeforeBindObservable.add(layer(0x0fffffff));
+        map.onAfterUnbindObservable.add(layer(0));
+    }
+    // (the far rings of shadow take turns: render/shadowTurns.ts)
+    if (q.shadows && !new URLSearchParams(location.search).has("allshadows")) shadowTurns(shadows);
     scene.environmentIntensity = 1;
 
     const ip = scene.imageProcessingConfiguration;
@@ -994,7 +1005,7 @@ async function main() {
     // (only what matters for it, in its lighter shapes, and only every second or third frame: island/seaMirror.ts)
     const seaRefl = headset ? null : ocean.enableReflection(q.name === "high" ? 0.5 : 0.25, q.name === "high" ? 2 : 3, q.name === "high" ? 0.02 : 0.03, (m) => {
         const n = m.name;
-        if (/^(grass|flower|pebbles|stump|trunkShadow|dryFronds|pickup_|sea_|rain)/.test(n) || n === "oasisLake" || n === "seaShafts" || n === "seaSnow" || n === "fallsPool" || n === "falls") return true;
+        if (/^(grass|flower|fern|bigLeaf|pebbles|stump|trunkShadow|dryFronds|pickup_|sea_|rain)/.test(n) || n === "oasisLake" || n === "seaShafts" || n === "seaSnow" || n === "fallsPool" || n === "falls") return true;
         // (you are in it too: the mirror-only copy of you, not the head-less one you see your legs with)
         const md = m.metadata as { viewModel?: boolean; fpBody?: boolean } | null;
         return !!md?.viewModel || !!md?.fpBody;
@@ -1144,6 +1155,8 @@ async function main() {
             const up = Math.max(0, Math.min(1, s.y * 2.4));
             L.r = 1; L.g = LOW.g + (HIGH.g - LOW.g) * up; L.b = LOW.b + (HIGH.b - LOW.b) * up;
             L.flare = out && !player.underwater && s.y > -0.03 ? 1 - Math.min(1, clock.overcast * 1.3) : 0;
+            // (thickest early and late, when the light comes in low through damp air)
+            L.beams = L.flare * (0.75 + 1.5 * Math.max(0, 1 - Math.abs(s.y) * 1.5));
             L.follow = out && !player.underwater ? clock.day : 0;
             lens.update();
         });
@@ -1478,6 +1491,13 @@ async function main() {
             planetClouds(started ? dt : 0, clock.day, clock.overcast);
             planetFrame(c.position, !player.cave && onPlanet(c.position.x, c.position.z));
         }
+        // (outdoors, with your eyes above the ground and the sea, nothing deep down shows: caverns, the deep and what lives there)
+        {
+            const e = (scene.activeCamera ?? camera).position;
+            ThreeMirror.buried = started && !player.cave && !player.underwater && !game.under.active && !sky.active && !xmas.active && e.y > 0.3 && e.y > heightAt(e.x, e.z) + 0.3 && inSeaWorld(e.x, e.z) ? -12 : -1e9;
+        }
+        // (what the hills hide is not drawn; not from inside a cave, whose way out looks out from under the ground)
+        ridgeFrame((scene.activeCamera ?? camera).position, !player.cave && !game.under.active && !sky.active && !new URLSearchParams(location.search).has("noridge"));
         // the paws ride on the camera
         pawRig.matrix.fromArray(camera.getWorldMatrix().m as unknown as number[]);
         pawRig.matrixWorldNeedsUpdate = true;

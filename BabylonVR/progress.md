@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-07 (planet: gentler curve, camera lens, building)
+Last updated: 2027-01-08 (hidden land culling, cheaper shadows, undergrowth, sunbeams)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-07): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-08): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -48,6 +48,7 @@ the same game; each has its own save.
 - Levels live far away at fixed coordinates and are only drawn while you are in them: airstrip (3000, 0), hide isle
   (-3000, 0), tile trial (-6000, 0), cat room (6000, 0), volcano (0, -14000), desert (z 15000+).
 
+- `render/ridge.ts` (what hills hide) and `render/shadowTurns.ts` (far shadow rings take turns): both worlds.
 - `world/planet.ts` + `render/planetBend.ts`: planet mode. The game still runs on a FLAT map that repeats every `PLANET_P` (840 m)
   on x and z; every vertex shader is patched to move things to their nearest copy and bend them round a ball under your head,
   from the feet out. The curve you SEE is gentler than the true one near the ground (`curve(y)`: radius 334 m, closing to the real
@@ -80,6 +81,24 @@ screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, 
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
+
+- **Faster under the trees, undergrowth, sunbeams (2027-01-08).** The owner asked not to draw what is out of sight, and to spend
+  the time won on looks. Measured per render pass (software renderer, 960x540, planet forest, before/after, ms a frame): High
+  3005/1524, Medium 1272/1025, Low 389/327; High meadow 1789/1524, beach 1007/891; headset forest 379/358; island forest on High 3746/2033 (the old one measured with another job running).
+  (1) Shadows were half of every High frame in the forest: leafy crowns overhead fill the near rings many cards deep. Now High has
+  3 rings of 1536 (was 4 of 2048), Medium 2 of 1536; `render/shadowTurns.ts`: every ring but the nearest is drawn every second
+  frame, keeping its picture and matrices (drawn at once after a bigger move or turn; `?allshadows` turns it off); jungle trees
+  cast from their far shape (`LodField.shade`, a mesh on no layer except while the shadow map is drawn).
+  (2) `render/ridge.ts`: what the land hides. An elevation line in 128 directions round the camera, worked out every 2.5 m;
+  `behindLand(x, z, r, top)` leaves out ground tiles, plants, grass, sea floor pieces and (planet) any small mesh. It errs on the
+  side of drawing; `tests/unit/ridge.test.ts` checks that nothing hidden can be seen, island and planet. `?noridge` turns it off.
+  (3) `ThreeMirror.buried`: outdoors above the water, nothing deeper than 12 m is mirrored (caverns, deep sea life). The sea floor's
+  pieces are gathered only the way you look; small ones only near you from above. Each LOD level has its own bounding box.
+  (4) Ferns (`buildFern`) and big leaves (`buildBigLeaf`, `bigLeafTexture`) round the big trees, 13/9/4 a tree on High/Medium/Low,
+  with their own dice: not nodes, so saves and multiplayer numbering are untouched. Not harvestable.
+  (5) Sunbeams in `render/lens.ts` (only with an aperture set, so High by default): a quarter-size pass over the last frame's
+  depth, `lens.light.beams`, strongest with a low sun.
+  Careful when measuring: a pile of unplaced trees stands at the planet's centre (sea floor); pick forest spots with ground above 5 m.
 
 - **Planet: see further, camera lens, building (2027-01-07).** The owner wanted it as realistic as possible, "camera simulation",
   houses that follow the curve, to see further ahead (hard to find the way), and said the clouds moving along gave vertigo.

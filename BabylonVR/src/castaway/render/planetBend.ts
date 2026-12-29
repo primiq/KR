@@ -1,4 +1,5 @@
 import { AbstractMesh, type Effect, type Engine, type Mesh, type Plane, SubMesh } from "@babylonjs/core";
+import { behindLand } from "./ridge";
 import { CLOUD_DECK, PLANET_P, PLANET_R } from "../world/planet";
 
 // Planet mode (world/planet.ts): everything is drawn bent into a ball round your head.
@@ -232,6 +233,7 @@ function sees(planes: Plane[], x: number, y: number, z: number, r: number): bool
   if (Math.max(Math.abs(x), Math.abs(z)) > 1000 + r) return false;
   if (!bendPass.flat) {
     if (overHorizon(Math.hypot(nearX(x) - now.x, nearZ(z) - now.z) - r, y + r)) return false;
+    if (r < 20 && behindLand(x, z, r, y + r)) return false;
     const p = bendPoint(x, y, z);
     x = p.x; y = p.y; z = p.z; r += 0.5 + (r * r) / now.R;
   } else { x = nearX(x); z = nearZ(z); }
