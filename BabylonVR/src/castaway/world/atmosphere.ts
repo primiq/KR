@@ -1,3 +1,5 @@
+import { planetFlat } from "../render/planetBend";
+import { PLANET } from "./planet";
 import { Wind } from "../render/foliage";
 import { seaEyes } from "../render/materials";
 import { type BaseTexture, Color3, HemisphericLight, Scene, CubeMapToSphericalPolynomialTools, DirectionalLight, HDRFiltering, Mesh, MeshBuilder, StandardMaterial, VertexData, type RenderTargetTexture, type ShaderMaterial, Vector3 } from "@babylonjs/core";
@@ -137,6 +139,7 @@ export class Atmosphere {
         this.cloudMat.backFaceCulling = false;
         this.clouds.material = this.cloudMat;
         this.clouds.infiniteDistance = true;
+        if (PLANET.on) for (const m of [this.clouds, this.stars, this.moonDisc]) planetFlat(m);
         this.clouds.isPickable = false;
         this.clouds.applyFog = false;
         // (drawn with the sky, before the sea and anything else see-through: its lower half used to be drawn over the sea, so

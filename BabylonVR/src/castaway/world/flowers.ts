@@ -5,6 +5,7 @@
 // be picked up again. Drawing: one instanced mesh per kind, filled only with the flowers near the player (refilled every few metres
 // walked), using the grass material so they sway in the wind and part round your legs.
 // Babylon port: the field is drawn with Babylon thin instances (render/inst.ts) in the wind-blown foliage material.
+import { PLANET, planetSpot } from './planet';
 import * as THREE from 'three';
 import type { Scene } from '@babylonjs/core';
 import { Inst, LodField } from '../render/inst';
@@ -252,7 +253,7 @@ export class Flowers {
     const rnd = mulberry32(4242);
     let tries = 0;
     while (this.wild.length < count && tries++ < 40000) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 330, cx = Math.cos(a) * r, cz = Math.sin(a) * r;
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 330, [cx, cz] = PLANET.on ? planetSpot(rnd, 9) : [Math.cos(a) * r, Math.sin(a) * r];
       const h = heightAt(cx, cz);
       if (h < 2.6 || h > 34 || slopeAt(cx, cz) > 0.45 || rockiness(cx, cz) > 0.25 || riverDist(cx, cz) < 2.5) continue;
       // what grows here: meadows low down, the jungle-edge flowers higher up, the shade lovers higher still

@@ -9,6 +9,7 @@
 // on the deck they are ('on'), so everybody sees them riding along; boats are part of the world save and the join snapshot.
 // Babylon port: Castaway's code, drawn by render/mirror.ts. The deck planks ('woodSlab') and the cabin windows ('glass') get
 // the Babylon building materials; the depth-only 'boatLid' keeps the sea out of the hull.
+import { PLANET } from './planet';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { heightAt } from './island';
@@ -1104,7 +1105,7 @@ export class Boats {
   update(dt: number, time: number, ctl: { x: number; y: number; boost: boolean }, me: PV, look: { yaw: number }, free: boolean, away: boolean) {
     this.clock += dt;
     // ---- the storm round me
-    const r = away ? 0 : Math.hypot(me.x, me.z);
+    const r = away || PLANET.on ? 0 : Math.hypot(me.x, me.z);
     let want = Math.max(0, Math.min(1, (r - STORM_R0) / (STORM_R1 - STORM_R0)));
     // (the storm only rages over the reef's ring: once you are through it, out on the open sea or up north, it is behind you)
     if (r > PASS_R1) want = 0;
@@ -1602,7 +1603,7 @@ export class Boats {
       }
       if (at) break;
     }
-    if (!at) { const a = a0, R = 260; at = [Math.cos(a) * R, Math.sin(a) * R, Math.atan2(-Math.cos(a), -Math.sin(a))]; }
+    if (!at) { const a = a0, R = PLANET.on ? 80 : 260; at = [Math.cos(a) * R, Math.sin(a) * R, Math.atan2(-Math.cos(a), -Math.sin(a))]; }
     this.warp(b, at[0], at[1], at[2]);
     if (!remote) this.onEvent?.({ op: 'warp', n: b.nid, x: +at[0].toFixed(2), z: +at[1].toFixed(2), r: +at[2].toFixed(3) });
   }

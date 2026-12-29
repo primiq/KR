@@ -15,6 +15,8 @@ export class SeaMirror {
     readonly texture: MirrorTexture;
     /** the view the picture was taken from: the sea looks things up in it through this, so it need not be redrawn each frame */
     readonly viewProjection = new Matrix();
+    /** told when the mirrored view is about to be used, and when it no longer is (castaway/render/planetBend.ts) */
+    onPass: ((on: boolean) => void) | null = null;
     /** false until it has been drawn once */
     drawn = false;
     private readonly verdicts = new Map<AbstractMesh, Verdict>();
@@ -58,9 +60,11 @@ export class SeaMirror {
             const cam = scene.activeCamera; if (!cam) return;
             cam.getViewMatrix().multiplyToRef(scene.getProjectionMatrix(), this.viewProjection);
             this.frame++;
+            this.onPass?.(true);
         });
         mt.onAfterRenderObservable.add(() => {
             this.drawn = true;
+            this.onPass?.(false);
             this.giveBack();
         });
         scene.customRenderTargets.push(mt);

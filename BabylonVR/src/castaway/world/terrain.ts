@@ -3,16 +3,21 @@ import { PBRCustomMaterial } from "@babylonjs/materials";
 import { clamp, lerp, Noise2D, smoothstep } from "../core/noise";
 import type { Quality } from "../core/quality";
 import { heightAt, rockiness, TERRAIN_SIZE } from "./island";
+import { loopNoise, PLANET, PLANET_P, wrap } from "./planet";
+import { overHorizon } from "../render/planetBend";
 import { POOL_GLSL, POOL_RECTS, poolRectsTexture } from "../game/building";
 import { causticTexture } from "../../island/tileNoise";
 import { bindGroundTextures, groundDetail, loadGroundTextures, seaEyes, surfaceWet } from "../render/materials";
 
 /** Tiles per side: each one picks its own level of detail. */
 const TILES = 16;
-const HALF = TERRAIN_SIZE / 2;
+let HALF = TERRAIN_SIZE / 2;
+/** how far a coordinate is from the camera's, the short way round on the planet */
+const off = (v: number) => (PLANET.on ? wrap(v) : v);
 
 /** Ground height with the border skirt pulled down, so the edge of the map never shows through the sea. */
 function skirtH(x: number, z: number): number {
+    if (PLANET.on) return heightAt(x, z);
     const e = Math.max(Math.abs(x), Math.abs(z)) / HALF;
     return lerp(heightAt(x, z), -90, smoothstep(0.94, 1.0, e));
 }
@@ -55,7 +60,9 @@ export class Terrain {
         q: Quality,
         private readonly sunDir: { x: number; y: number; z: number },
     ) {
-        this.seg = Math.round(q.terrainSegments / TILES);
+        HALF = TERRAIN_SIZE / 2;
+        // (the planet's ground is a little larger: more points, for the same spacing)
+        this.seg = Math.round((q.terrainSegments * TERRAIN_SIZE) / 760 / TILES / 4) * 4;
         this.n = this.seg * TILES;
         this.step = TERRAIN_SIZE / this.n;
         this.tol = q.name === "high" ? 0.0022 : q.name === "medium" ? 0.003 : 0.0035;
@@ -131,6 +138,10 @@ export class Terrain {
     private makeMaterial(pools: boolean): PBRCustomMaterial {
         const m = new PBRCustomMaterial(pools ? "castawayGroundPools" : "castawayGround", this.scene);
         const lean = groundDetail.lean, sun = this.sunDir;
+        // (on the planet the ground's textures fit round it a whole number of times, so there is no join anywhere)
+        const N = PLANET.on ? PLANET_P : 0, w1 = N ? `${311 / N}` : "0.37";
+        const turn = N ? `mat2(${48 / N}, ${36 / N}, ${-36 / N}, ${48 / N}) * wxz` : "vec2(wxz.x * 0.8 - wxz.y * 0.6, wxz.x * 0.6 + wxz.y * 0.8) * 0.071";
+        const rk = (k: number) => (N ? (Math.round((k * N) / (2 * Math.PI)) * 2 * Math.PI) / N : k).toFixed(N ? 6 : 1);
         m.metallic = 0;
         m.roughness = 0.92;
         m.AddAttribute("ground");
@@ -163,8 +174,8 @@ export class Terrain {
             float nA = vGround.y * 2.0 - 1.0, nB = vGround.z * 2.0 - 1.0, bend = vGround.w;
             // the packed tile twice: close up, and turned and five times as wide, which breaks up the repeating and gives
             // the ground some grain from afar
-            vec3 d1 = texture2D(detailTex, wxz * 0.37).rgb;
-            vec3 d2 = texture2D(detailTex, vec2(wxz.x * 0.8 - wxz.y * 0.6, wxz.x * 0.6 + wxz.y * 0.8) * 0.071).rgb;
+            vec3 d1 = texture2D(detailTex, wxz * ${w1}).rgb;
+            vec3 d2 = texture2D(detailTex, ${turn}).rgb;
             // (and the clumps in the grass, for ragged edges between one ground and the next)
             float rag = (d2.g - 0.5) * 2.6 + (d1.g - 0.5) * 1.1;
 
@@ -173,7 +184,7 @@ export class Terrain {
             vec3 sand = mix(vec3(0.62, 0.445, 0.245), vec3(0.5, 0.335, 0.165), clamp(0.5 + nA * 0.35 + nB * 0.4, 0.0, 1.0));
             sand *= 0.36 + 1.0 * d1.r + 0.28 * d2.r;
             float eyeD = distance(vEyePosition.xyz, vPositionW);
-            float rip = wxz.x * 11.0 + wxz.y * 19.0 + nB * 14.0 + nA * 9.0 + (d2.b - 0.5) * 5.0;
+            float rip = wxz.x * ${rk(11)} + wxz.y * ${rk(19)} + nB * 14.0 + nA * 9.0 + (d2.b - 0.5) * 5.0;
             float ripK = smoothstep(-0.35, 0.5, nA + nB * 0.6) * (1.0 - wet) * smoothstep(26.0, 5.0, eyeD) * smoothstep(0.09, 0.02, slope);
             float ripS = sin(rip);
             sand *= 1.0 + ripS * 0.055 * ripK;
@@ -218,7 +229,7 @@ export class Terrain {
             col *= 1.0 - 0.15 * soak * pud;
             ${lean ? "" : `
             // relief: the rock's slabs and cracks (fainter in the earth), and the sand's ripples
-            vec2 rel = (texture2D(reliefTex, wxz * 0.37).rg - 0.5) * (rockMask * 1.7 + soilMask * grassMask * 0.35);
+            vec2 rel = (texture2D(reliefTex, wxz * ${w1}).rg - 0.5) * (rockMask * 1.7 + soilMask * grassMask * 0.35);
             rel += vec2(0.5, 0.866) * cos(rip) * 0.13 * ripK * (1.0 - grassMask) * (1.0 - rockMask);
             terrN = vec3(-rel.x, 0.0, -rel.y);`}
             // underwater: red is absorbed first, then green, so the shelf fades to turquoise and blue
@@ -291,6 +302,7 @@ export class Terrain {
     /** per vertex: bare rock, two sizes of soft patches, and how the ground bends (a hollow 0, flat 0.5, a ridge 1) */
     private looks(): Uint8Array {
         const { n, step: s, h } = this, w = n + 3, out = new Uint8Array((n + 1) * (n + 1) * 4), N = new Noise2D(4242);
+        const fbm = (x: number, z: number, f: number, ox: number, oz: number) => (PLANET.on ? loopNoise(N, x, z, f, 2) : N.fbm(x * f + ox, z * f + oz, 2));
         const r = Math.max(1, Math.round(6 / s));
         const b = (v: number) => Math.round(clamp(v, 0, 1) * 255);
         for (let j = 0; j <= n; j++) {
@@ -298,8 +310,8 @@ export class Terrain {
                 const x = -HALF + i * s, z = -HALF + j * s, g = (j + 1) * w + i + 1, o = (j * (n + 1) + i) * 4;
                 if (h[g] < -12) { out[o + 1] = out[o + 2] = out[o + 3] = 128; continue; }
                 out[o] = b(rockiness(x, z));
-                out[o + 1] = b(0.5 + 0.75 * N.fbm(x * 0.017, z * 0.017, 2));
-                out[o + 2] = b(0.5 + 0.7 * N.fbm(x * 0.07 + 31, z * 0.07 - 17, 2));
+                out[o + 1] = b(0.5 + 0.75 * fbm(x, z, 0.017, 0, 0));
+                out[o + 2] = b(0.5 + 0.7 * fbm(x, z, 0.07, 31, -17));
                 const i0 = Math.max(0, i + 1 - r), i1 = Math.min(w - 1, i + 1 + r), j0 = Math.max(0, j + 1 - r) * w, j1 = Math.min(w - 1, j + 1 + r) * w;
                 out[o + 3] = b(0.5 + (h[g] - (h[(j + 1) * w + i0] + h[(j + 1) * w + i1] + h[j0 + i + 1] + h[j1 + i + 1]) / 4) * 0.55);
             }
@@ -343,6 +355,7 @@ export class Terrain {
         const tv = Math.tan((cam.fov || 0.8) / 2), th = Math.max(tv * this.scene.getEngine().getAspectRatio(cam), 1.45), reach = fl - tv * fy;
         const half = reach > 0.25 && c.y < 60 ? Math.min(3.2, Math.atan(th / reach) + 0.3) : 9;
         const turned = half < 3 && (fx * a.dx + fz * a.dz) / (fl || 1) < 0.965;
+        // (on the planet the horizon is close, and moves with how high you are)
         if (!turned && half <= a.half + 0.1 && half > a.half - 0.6 && Math.abs(c.x - a.x) + Math.abs(c.y - a.y) + Math.abs(c.z - a.z) < 5) return;
         a.x = c.x; a.y = c.y; a.z = c.z; a.half = half;
         if (fl > 1e-3) { a.dx = fx / fl; a.dz = fz / fl; }
@@ -356,7 +369,8 @@ export class Terrain {
         let changed = false;
         for (let t = 0; t < TILES * TILES; t++) {
             const x0 = -HALF + (t % TILES) * span, z0 = -HALF + ((t / TILES) | 0) * span;
-            const dx = Math.max(x0 - cx, 0, cx - x0 - span), dz = Math.max(z0 - cz, 0, cz - z0 - span), dy = Math.max(0, cy - 45);
+            const mx = off(x0 + span / 2 - cx), mz = off(z0 + span / 2 - cz);
+            const dx = Math.max(0, Math.abs(mx) - span / 2), dz = Math.max(0, Math.abs(mz) - span / 2), dy = Math.max(0, cy - 45);
             const d = Math.hypot(dx, dy, dz);
             let l = 0;
             while (l + 1 < levels && d > 32 << l && err[t * levels + l + 1] < d * tol) l++;
@@ -365,8 +379,10 @@ export class Terrain {
             if (was !== 255 && l < was && d * 1.12 > 32 << (was - 1) && err[t * levels + was] < d * 1.12 * tol) l = was;
             if (l !== was) { lod[t] = l; changed = true; }
             // in view? (its circle against the wedge the camera looks along; never for the tiles close by)
-            const mx = x0 + span / 2 - cx, mz = z0 + span / 2 - cz, along = mx * vx + mz * vz, side = Math.abs(mx * vz - mz * vx), r = span * 0.72;
-            const see = half > 1.5 ? (half > 3 || d < 40 || along > -r ? 1 : 0) : d < 40 || side - along * tan < r / Math.max(0.2, 1 - sin * sin) ** 0.5 ? 1 : 0;
+            const along = mx * vx + mz * vz, side = Math.abs(mx * vz - mz * vx), r = span * 0.72;
+            let see: number = half > 1.5 ? (half > 3 || d < 40 || along > -r ? 1 : 0) : d < 40 || side - along * tan < r / Math.max(0.2, 1 - sin * sin) ** 0.5 ? 1 : 0;
+            // (nor what lies wholly behind the curve of the planet)
+            if (see && PLANET.on && overHorizon(Math.hypot(dx, dz), 36)) see = 0;
             if (see !== shown[t]) { shown[t] = see; changed = true; }
         }
         if (!changed) return;
@@ -376,8 +392,12 @@ export class Terrain {
             if (!shown[t]) continue;
             const ti = t % TILES, tj = (t / TILES) | 0, st = 1 << lod[t], base = tj * seg * n1 + ti * seg;
             // the coarser of this tile's grid and its neighbour's, along each edge: the finer side bends to the coarser
-            const W = ti > 0 ? Math.max(st, 1 << lod[t - 1]) : st, E = ti < TILES - 1 ? Math.max(st, 1 << lod[t + 1]) : st;
-            const S = tj > 0 ? Math.max(st, 1 << lod[t - TILES]) : st, N = tj < TILES - 1 ? Math.max(st, 1 << lod[t + TILES]) : st;
+            // (the planet's edges meet each other: the neighbour there is the tile on the far side)
+            const nb = (i: number, j: number) => {
+                if (PLANET.on) { i = (i + TILES) % TILES; j = (j + TILES) % TILES; } else if (i < 0 || j < 0 || i >= TILES || j >= TILES) return st;
+                return Math.max(st, 1 << lod[j * TILES + i]);
+            };
+            const W = nb(ti - 1, tj), E = nb(ti + 1, tj), S = nb(ti, tj - 1), N = nb(ti, tj + 1);
             const at = (i: number, j: number) => {
                 if (i === 0) j -= j % W; else if (i === seg) j -= j % E;
                 if (j === 0) i -= i % S; else if (j === seg) i -= i % N;

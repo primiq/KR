@@ -1,3 +1,4 @@
+import { PLANET } from "../world/planet";
 import { type Node, type Scene, Vector3 } from "@babylonjs/core";
 import type { Input } from "../core/input";
 import { clamp } from "../core/noise";
@@ -358,7 +359,7 @@ export class Game {
                 p.teleport(x, this.building.ground(x, z, P.y + 2), z, Math.atan2(x - P.x, z - P.z));
             }
             this.sfx.pipe8();
-            this.hud.message("You pop out of the pipe, back on the island.");
+            this.hud.message(`You pop out of the pipe, back ${PLANET.on ? "on the planet" : "on the island"}.`);
         };
         this.guitar = new Guitar(this.sfx);
         this.flute = new Flute(this.sfx);
@@ -2124,8 +2125,7 @@ export class Game {
         }
         this.prints.update(dt, W);
         this.flowers.update(dt, me.x, me.z, onIsland && !north);
-        this.openSea.update(dt, me, !onIsland || !!p.cave);
-        this.penguins.update(dt, me, !onIsland || !!p.cave);
+        if (!PLANET.on) { this.openSea.update(dt, me, !onIsland || !!p.cave); this.penguins.update(dt, me, !onIsland || !!p.cave); }
         // seagulls out at sea by day: over the nearest islet, or round you
         { const atSea = onIsland && !p.cave && Math.hypot(me.x, me.z) > 560 && hour > 6 && hour < 19.5; this.gulls.update(dt, atSea ? this.openSea.nearest(me) ?? me : null, atSea); }
         this.prints.mesh.visible = onIsland;
@@ -2191,8 +2191,8 @@ export class Game {
                 if (iv.seated) inp.attackQueued = false;
                 this.clock.dawn = iv.sky;
             }
-            this.offshore.tick(hour, wx.kind === 0);
-            if (onIsland) this.offshore.atSea(dt, me);
+            if (!PLANET.on) this.offshore.tick(hour, wx.kind === 0);
+            if (onIsland && !PLANET.on) this.offshore.atSea(dt, me);
             this.offshore.update(dt, me, performance.now() / 1000, wx.rough, 1 - (this.clock.day ?? 1), !onIsland || !!p.cave);
             this.sfx.setWeather(local && !p.underwater ? wx.rain : 0, local ? Math.max(0, Math.min(1, (wx.wind - 1.4) / 2.8)) : 0, this.roofed, dt);
         }

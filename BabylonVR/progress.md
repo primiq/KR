@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-05 (hands hold things properly, on screen and in VR)
+Last updated: 2027-01-06 (planet mode)
 
 ## The project in one paragraph
 
@@ -14,12 +14,15 @@ page (`BabylonVR/index.html`), built with Vite, deployed to Cloudflare (`wrangle
 craft, build houses, rafts, boats and a submarine, explore an island with caves, levels and secret rooms, and now sail out
 through rings of open sea to an Arctic. Multiplayer is peer to peer (PeerJS), the host's world is the truth.
 
+There are two worlds, picked on the main menu: the **island** and the small round **planet** (`PLANET.on`, `?planet`). Both run
+the same game; each has its own save.
+
 ## Rules (from the owner; never break them)
 
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-01): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-06): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -45,6 +48,12 @@ through rings of open sea to an Arctic. Multiplayer is peer to peer (PeerJS), th
 - Levels live far away at fixed coordinates and are only drawn while you are in them: airstrip (3000, 0), hide isle
   (-3000, 0), tile trial (-6000, 0), cat room (6000, 0), volcano (0, -14000), desert (z 15000+).
 
+- `world/planet.ts` + `render/planetBend.ts`: planet mode. The game still runs on a FLAT map that repeats every `PLANET_P` (840 m)
+  on x and z; every vertex shader is patched to move things to their nearest copy and bend them round a ball under your head
+  (nothing within 1.5 m is bent). New code that measures a distance outdoors must go the short way round (`wrap`, `near`);
+  things you can touch stay `SEAM` (5 m) off the line x or z = 420. A custom shader must keep `gl_Position` in a form the patch
+  knows, or call `pbBend(` itself (ocean.ts); full-sky meshes are marked with `planetFlat`. Caves, rooms and levels are not bent.
+
 ## The world out at sea (radial rings, the same in every direction)
 
 | Distance from the island's middle | What |
@@ -61,6 +70,7 @@ the player and dropped behind. Chests out there use the deep sea chest system (l
 
 ## Feature list (what exists, roughly)
 
+Two worlds: the island, and a small planet you can walk right round (planet mode).
 Survival, gathering, crafting (Essentials first: hand-craftable recipes), building (walls, floors, windows, doors, pools,
 railings), stations (workbench, campfire, furnace with fuel buttons, bed, box), armour slots, fishing, cooking, animals,
 night creatures (Stalker, ghost twins), weather (rain, storms, rainbow), day/night with stars and moon, caves, many levels
@@ -69,6 +79,17 @@ screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, 
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
+
+- **Planet mode (2027-01-06).** The owner asked for a small planet to walk right round in under five minutes, lush with grass, trees
+  and palms, with water that follows its shape, our water shader and everything the game has. Island / Planet switch on the main
+  menu; saved apart (`castaway.bjs.planet`); room codes of a planet start with P and take a friend to the right world. Walking
+  round is 840 m, 3 min 25 s (radius 134 m). One sea with an islet, three lakes, a creek, a high hill, rock, 16 cave ways in,
+  huts, wrecks, slide, stone circle, 11 springs. Not there: the open sea, the storms at sea, the Arctic. How it works: the
+  architecture map above. Friends and animals are always at their copy nearest to you (`near`), so hits and name tags work across the
+  join. Building is refused within 5 m of it. The map screen shows the whole planet and repeats across its edges. Tests:
+  `tests/unit/planet.test.ts` and the "planet" smoke check.
+  Measured (software renderer, ms per frame, planet / island, each world's own spots): Low beach 287 / 412, forest 209 / 337,
+  diving 283 / 349, looking up under a tree 226 / 184; headset 332 / 458, 214 / 362, 321 / 317, 250 / 192.
 
 - **Hands hold things properly.** The thumb was folded inside the rock (and most round things). Every `Grip` in `game/hands.ts` was
   refitted against the realistic hand's skin (measured distance to the item: touching, not sinking in); `Grip.ty` turns the thumb about

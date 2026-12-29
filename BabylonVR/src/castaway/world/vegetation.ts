@@ -13,6 +13,8 @@ import { bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor
 import { crownTexture, frondTexture, grassTexture, LEAF_CUT, leafTexture, smallLeaves } from "../render/leaves";
 import { hash3 } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
+import { overHorizon } from "../render/planetBend";
+import { PLANET, PLANET_P, planetSpot, SEAM, wrap } from "./planet";
 import { heightAt, inCut, riverDist, rockiness, slopeAt } from "./island";
 import { buildBush, buildDryFrond, buildJungleTree, buildPalm, buildStump, buildTurf } from "./plants";
 import { ICE_R0 } from "./arctic";
@@ -22,6 +24,8 @@ const ICE_GRASS2 = (ICE_R0 - 50) ** 2;
 
 /** gameplay objects: identical for every player, whatever their graphics setting */
 const CANON = { palms: 200, trees: 130, rocks: 150, berries: 22 };
+/** the same on the planet: four times the land, and greener */
+const CANON_P = { palms: 470, trees: 420, rocks: 330, berries: 64 };
 const CULL_TILE = 90;
 /** how near (m) a tree, bush or rock is drawn in full, on High, Medium and Low (phones and headsets too) */
 const NEAR: Record<string, [number, number, number]> = {
@@ -110,8 +114,9 @@ function scatter(count: number, rnd: () => number, minDist: number, radius: numb
     let attempts = 0;
     while (out.length < count && attempts < count * 60) {
         attempts++;
-        const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * radius;
-        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        let x: number, z: number;
+        if (PLANET.on) [x, z] = planetSpot(rnd, SEAM + 2);
+        else { const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * radius; x = Math.cos(a) * r; z = Math.sin(a) * r; }
         if (zones.some((q) => Math.hypot(x - q.x, z - q.z) < q.r)) continue;
         const h = heightAt(x, z);
         const s = slopeAt(x, z);
@@ -543,7 +548,7 @@ export class Vegetation {
     ) {
         let rnd = mulberry32(2024);
         const reseed = (n: number) => { rnd = mulberry32(n); };
-        const cluster = new Noise2D(31);
+        const cluster = new Noise2D(31), C = PLANET.on ? CANON_P : CANON;
         const shadows = q.shadows;
         const dummy = new THREE.Object3D();
         const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -683,7 +688,7 @@ export class Vegetation {
         const palmGeos = [11, 23, 37].map((s) => buildPalm(s, lite ? 1 : 2));
         this.impKinds.set("palm", { geos: palmGeos, mat: palmMat, tiles: [], clear: [0.06, 0.1, 0.03], tex: palmMat.albedoTexture, cut: 0.4 });
         reseed(101);
-        const palms = scatter(CANON.palms, rnd, 4.5, 300, (x, z, h, s) => {
+        const palms = scatter(C.palms, rnd, 4.5, 300, (x, z, h, s) => {
             if (h < 1.6 || h > 13 || s > 0.5 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
             const c = cluster.fbm(x * 0.02, z * 0.02, 2) * 0.5 + 0.5;
             return sstep(1.6, 3.2, h) * (1 - sstep(9, 14, h)) * (0.25 + 0.75 * c) + 0.05;
@@ -694,10 +699,10 @@ export class Vegetation {
         const treeGeos = [5, 17].map((s) => buildJungleTree(s, lite ? 1 : 2));
         this.impKinds.set("jungle", { geos: treeGeos, mat: treeMat, tiles: [], clear: [0.06, 0.18, 0.04], tex: treeMat.albedoTexture, gain: 1.3, cut: 0.4 });
         reseed(202);
-        const trees = scatter(CANON.trees, rnd, 6.5, 300, (x, z, h, s) => {
-            if (h < 6 || h > 36 || s > 0.62 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
+        const trees = scatter(C.trees, rnd, 6.5, 300, (x, z, h, s) => {
+            if (h < (PLANET.on ? 4 : 6) || h > 36 || s > 0.62 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
             const c = cluster.fbm(x * 0.015 + 9, z * 0.015 - 4, 2) * 0.5 + 0.5;
-            return sstep(6, 15, h) * (0.3 + 0.7 * c);
+            return PLANET.on ? sstep(4, 8, h) * (0.12 + 0.88 * sstep(0.4, 0.62, c)) : sstep(6, 15, h) * (0.3 + 0.7 * c);
         }, avoids);
         const treeRefs = instanced("jungle", treeGeos, treeMat, trees, -0.25, [0.9, 1.4], true, 0.45, false, [5, 17].map((s) => buildJungleTree(s, 0)));
         this.palmPlacements.push(...palms);
@@ -798,7 +803,7 @@ export class Vegetation {
         this.impKinds.set("berry", { ...bushImp, geos: [buildBush(21, "berry"), buildBush(22, "berry")], tiles: [] });
         this.impKinds.set("berryBare", { ...bushImp, geos: [buildBush(21, "bare"), buildBush(22, "bare")], tiles: [] });
         reseed(303);
-        const bushes = scatter(q.bushes, rnd, 1.8, 300, (x, z, h, s) => {
+        const bushes = scatter(PLANET.on ? q.bushes * 3 : q.bushes, rnd, 1.8, 300, (x, z, h, s) => {
             if (h < 2.5 || h > 32 || s > 0.62 || rockiness(x, z) > 0.3 || riverDist(x, z) < 3) return 0;
             const c = cluster.fbm(x * 0.03 + 3, z * 0.03 + 5, 2) * 0.5 + 0.5;
             return sstep(2.5, 6, h) * (0.3 + 0.7 * c);
@@ -807,7 +812,7 @@ export class Vegetation {
 
         // ---- berry bushes (harvestable): a full and a picked-bare copy of each
         reseed(404);
-        const berries = scatter(CANON.berries, rnd, 6, 300, (x, z, h, s) => {
+        const berries = scatter(C.berries, rnd, 6, 300, (x, z, h, s) => {
             if (h < 2.5 || h > 24 || s > 0.5 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
             return sstep(2.5, 5, h) * 0.6;
         }, [{ x: spawn.x, z: spawn.z, r: 6 }, ...extra]);
@@ -829,7 +834,7 @@ export class Vegetation {
         const rockGeos = [1, 2, 3].map((s) => buildRockGeometry(s));
         const oreGeos = [4, 5].map((s) => buildRockGeometry(s));
         reseed(505);
-        const rocks = scatter(CANON.rocks, rnd, 3, 300, (x, z, h, s) => {
+        const rocks = scatter(C.rocks, rnd, 3, 300, (x, z, h, s) => {
             if (h < -2.2 || h > 70 || riverDist(x, z) < 3) return 0;
             let pr = rockiness(x, z) * 0.22;
             if (s > 0.3) pr += 0.8;
@@ -925,7 +930,8 @@ export class Vegetation {
 
         // ---- grass: three nested rings round the player, each thinning into the next (render/grassLod.ts)
         const R = q.grassTier === "high" ? [16, 40, 70] : q.grassTier === "medium" ? [12, 30, 50] : [10, 22, 36];
-        const c0 = q.grassTier === "high" ? 0.55 : q.grassTier === "medium" ? 0.7 : 0.85;
+        // (the planet: lusher, for its horizon is close and hides the rest; and a cell that goes a whole number of times round)
+        const c1 = q.grassTier === "high" ? 0.55 : q.grassTier === "medium" ? 0.7 : 0.85, c0 = PLANET.on ? PLANET_P / (4 * Math.round(PLANET_P / 4 / (c1 * (q.grassTier === "low" ? 0.62 : 0.8)))) : c1;
         const spec = [
             { r0: 0, r1: R[0], level: 0, step: 3, far: false },
             { r0: R[0], r1: R[1], level: 1, step: 6, far: false },
@@ -1133,6 +1139,8 @@ export class Vegetation {
         t.at.yaw = v.yaw; t.at.half = v.half;
         const { cell, r0, r1, level } = t;
         const c0 = cell / 2 ** level;
+        // (the planet: a whole number of cells round it, so the grass meets itself where the map joins up)
+        const round = PLANET.on ? Math.round(PLANET_P / cell) : 0, half = PLANET_P / 2;
         const inner = Math.max(0, r0 - t.step), outer = r1 + t.step;
         const outs = [t.mesh, t.keep];
         const cnt = [0, 0];
@@ -1140,8 +1148,10 @@ export class Vegetation {
         const j0 = Math.floor((pz - outer) / cell), j1 = Math.floor((pz + outer) / cell);
         let memo = t.memo;
         if (!memo || memo.idx.size > 160000) memo = t.memo = { idx: new Map(), data: new Float64Array(7 * 4096), n: 0 };
-        for (let j = j0; j <= j1; j++) {
-            for (let i = i0; i <= i1; i++) {
+        for (let jj0 = j0; jj0 <= j1; jj0++) {
+            for (let ii0 = i0; ii0 <= i1; ii0++) {
+                let i = ii0, j = jj0;
+                if (round) { i -= round * Math.floor((i * cell + half) / PLANET_P); j -= round * Math.floor((j * cell + half) / PLANET_P); }
                 const key = (i + 32768) * 65536 + (j + 32768);
                 let at = memo.idx.get(key);
                 if (at === undefined) {
@@ -1156,7 +1166,7 @@ export class Vegetation {
                     const h = heightAt(x, z);
                     if (!(h < 2.2 || x * x + z * z > ICE_GRASS2 || inCut(x, z, 0.6) || rockiness(x, z) > 0.35 || riverDist(x, z) < 1.6)) {
                         const patch = this.grassNoise.fbm(x * 0.05, z * 0.05, 2) * 0.5 + 0.5;
-                        const mask = sstep(2.3, 4.2, h) * (0.55 + 0.45 * patch);
+                        const mask = sstep(2.3, 4.2, h) * (round ? 0.82 + 0.18 * patch : 0.55 + 0.45 * patch);
                         if (!(r4 > mask) && !(slopeAt(x, z, 0.5) > 0.7)) {
                             if ((memo.n + 1) * 7 > memo.data.length) { const g = new Float64Array(memo.data.length * 2); g.set(memo.data); memo.data = g; }
                             at = memo.n++;
@@ -1172,9 +1182,11 @@ export class Vegetation {
                     memo.idx.set(key, at);
                 }
                 if (at < 0) continue;
-                const D = memo.data, b = at * 7, x = D[b], z = D[b + 1], h = D[b + 2], r3 = D[b + 3], w = D[b + 4];
+                const D = memo.data, b = at * 7, h = D[b + 2], r3 = D[b + 3], w = D[b + 4];
+                let x = D[b], z = D[b + 1];
+                if (round) { x = px + wrap(x - px); z = pz + wrap(z - pz); }
                 const d = Math.hypot(x - px, z - pz);
-                if (d > outer || d < inner) continue;
+                if (d > outer || d < inner || (round && overHorizon(d - t.step - 3, h + 1.2))) continue;
                 if (cone) { const ex = x - v.x + fx * back, ez = z - v.z + fz * back; if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos) continue; }
                 const out = outs[w]!;
                 const n = cnt[w]!;
@@ -1186,7 +1198,7 @@ export class Vegetation {
                 arr[o] = c; arr[o + 1] = gx * c - gz * s; arr[o + 2] = -s; arr[o + 3] = 0;
                 arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0;
                 arr[o + 8] = s; arr[o + 9] = gx * s + gz * c; arr[o + 10] = c; arr[o + 11] = 0;
-                arr[o + 12] = x; arr[o + 13] = h - 0.03; arr[o + 14] = z; arr[o + 15] = 1;
+                arr[o + 12] = D[b]; arr[o + 13] = h - 0.03; arr[o + 14] = D[b + 1]; arr[o + 15] = 1;
                 cnt[w] = n + 1;
             }
         }

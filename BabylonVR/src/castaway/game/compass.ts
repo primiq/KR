@@ -5,7 +5,8 @@
 import { Color3, DynamicTexture, type Mesh, Quaternion, type Scene, StandardMaterial, type TransformNode } from "@babylonjs/core";
 import * as THREE from "three";
 import { tok } from "../render/bake";
-import { heightAt } from "../world/island";
+import { findSpawn, heightAt } from "../world/island";
+import { PLANET, wrap } from "../world/planet";
 
 /** the card's height on the stand, and its radius */
 export const CARD_Y = 1.06, CARD_R = 0.17;
@@ -92,6 +93,8 @@ export function makeDial(scene: Scene, card: TransformNode, home: TransformNode,
 
 /** how far from (x, z) to the island's shore, walking straight towards its middle (m) */
 export function homeDistance(x: number, z: number): number {
+  // (the planet: home is the beach where you first woke)
+  if (PLANET.on) { const h = homeWay(x, z), d = Math.hypot(h.x, h.z); return d < 12 ? 0 : d; }
   const r = Math.hypot(x, z);
   // (only the island itself is home: the islets, the ice and the Arctic further out are not)
   const HOME = 700;
@@ -101,11 +104,20 @@ export function homeDistance(x: number, z: number): number {
   return r;
 }
 
+let woke: { x: number; z: number } | null = null;
+/** the way from home to (x, z): from the island's middle, or on the planet from the first beach, the short way round */
+function homeWay(x: number, z: number) {
+  if (!PLANET.on) return { x, z };
+  woke ??= findSpawn();
+  return { x: wrap(x - woke.x), z: wrap(z - woke.z) };
+}
+
 /** turn the card to north and the house towards home; now and then, write the distance on the screen */
 export function updateDial(dl: Dial, x: number, z: number, yaw: number, dt: number) {
   // (yaw: which way the stand faces; the card turns the other way so its north stays north)
   Quaternion.RotationYawPitchRollToRef(-yaw, 0, 0, dl.card.rotationQuaternion ??= new Quaternion());
-  Quaternion.RotationYawPitchRollToRef(Math.atan2(x, z) - yaw, 0, 0, dl.home.rotationQuaternion ??= new Quaternion());
+  const h = homeWay(x, z);
+  Quaternion.RotationYawPitchRollToRef(Math.atan2(h.x, h.z) - yaw, 0, 0, dl.home.rotationQuaternion ??= new Quaternion());
   dl.t -= dt;
   if (dl.t > 0) return;
   dl.t = 0.5;

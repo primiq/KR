@@ -89,6 +89,39 @@ async function main() {
       noErrors(a); noErrors(b); await a.context().close();
     });
 
+    await check('planet: right round, its own save, a friend joins', async () => {
+      const a = await page(browser, { viewport: { width: 400, height: 225 } }), b = await a.context().newPage();
+      b.errors = []; b.on('pageerror', (e) => b.errors.push(e.message)); b.setDefaultTimeout(600_000);
+      // chosen in the menu, as a player does
+      await a.goto(`${BASE}/index.html?quality=low&net=local`);
+      await a.click('#world-planet');
+      await a.click('#mp-open'); await a.click('#mp-host');
+      await a.waitForFunction(() => window.getSync?.(), null, { polling: 500 });
+      await a.waitForFunction(() => !document.getElementById('ready').classList.contains('hidden'), null, { polling: 300 });
+      await a.evaluate(() => document.getElementById('ready-play').click());
+      const code = await a.evaluate(() => window.getSync().session.code);
+      // the code alone takes a friend to the planet, whatever they had chosen
+      await b.goto(`${BASE}/index.html?go&auto&quality=low&net=local&join=${code}`);
+      const sees = () => { const s = window.getSync?.(); return !!s && !s.session.closed && s.session.players.size === 2 && s.avatars.positions.length === 1; };
+      for (const p of [a, b]) await p.waitForFunction(sees, null, { polling: 500, timeout: 180_000 });
+      // both sides of the line where the map joins up: the same ground, and the friend stays beside you across it
+      const r = await a.evaluate(() => {
+        let step = 0;
+        for (let t = -400; t <= 400; t += 10) step = Math.max(step, Math.abs(window.heightAt(419.99, t) - window.heightAt(-419.99, t)), Math.abs(window.heightAt(t, 419.99) - window.heightAt(t, -419.99)));
+        const p = window.player.pos; p.x = 421; p.z = -60; p.y = window.heightAt(421, -60) + 0.1;
+        return step;
+      });
+      if (r > 0.1) throw new Error(`the ground steps ${r.toFixed(2)} m at the join`);
+      await a.waitForFunction(() => window.player.pos.x < -410 && window.player.pos.x > -421, null, { polling: 200, timeout: 60_000 });
+      await b.evaluate(() => { const p = window.player.pos; p.x = 416; p.z = -60; p.y = window.heightAt(416, -60) + 0.1; });
+      await a.waitForFunction(() => { const f = window.getSync().avatars.positions[0], p = window.player.pos; return f && Math.hypot(f.x - p.x, f.z - p.z) < 12; }, null, { polling: 300, timeout: 60_000 })
+        .catch(async () => { throw new Error('a friend across the join is not beside you: ' + await a.evaluate(() => JSON.stringify([window.getSync().avatars.positions, window.player.pos]))); });
+      await a.evaluate(() => window.board.menuActions.save());
+      const keys = await a.evaluate(() => Object.keys(localStorage));
+      if (!keys.includes('castaway.bjs.planet') || keys.includes('castaway.bjs.world')) throw new Error('the planet is not saved on its own: ' + keys.join(', '));
+      noErrors(a); noErrors(b); await a.context().close();
+    });
+
     await check('customise with each body', async () => {
       const p = await page(browser, { viewport: { width: 1100, height: 750 } });
       await p.goto(`${BASE}/index.html`);

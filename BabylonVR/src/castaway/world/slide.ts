@@ -10,8 +10,9 @@
 // long flat bits), bank up the wall in the bends, and come out at the end with your speed. You can't drown in the tube.
 // Everything here is built from fixed numbers, so every player has the same slide; riders show to others sitting down.
 // Babylon port: Castaway's code, drawn by render/mirror.ts (the chute is a plain warm yellow, the tube a faint glass).
+import { PLANET } from './planet';
 import * as THREE from 'three';
-import { heightAt, SPAWN_THETA } from './island';
+import { coast, heightAt, SPAWN_THETA } from './island';
 
 /** a position or velocity (Babylon's Vector3 here) */
 interface PV { x: number; y: number; z: number; set(x: number, y: number, z: number): unknown }
@@ -21,8 +22,8 @@ const R = 1.3;                  // tube radius (m)
 const UP = new THREE.Vector3(0, 1, 0);
 const G = 9.81;
 
-const shoreR = (a: number) => { for (let r = 30; r < 370; r += 0.5) if (heightAt(Math.cos(a) * r, Math.sin(a) * r) < 0) return r; return 200; };
-const at = (a: number, r: number) => ({ x: Math.cos(a) * r, z: Math.sin(a) * r });
+const shoreR = (a: number) => { for (let r = 30; r < 370; r += 0.5) { const p = at(a, r); if (heightAt(p.x, p.z) < 0) return r; } return 200; };
+const at = (a: number, r: number) => coast(Math.cos(a), Math.sin(a), r);
 
 export class Slide {
   readonly group = new THREE.Group();
@@ -36,7 +37,7 @@ export class Slide {
   /** which face of the square tower the ladder is on (the angle of its outward normal): the one looking most towards the
    *  island, never the side the chute leaves from */
   private ladderFace() {
-    const T = this.tower, land = Math.atan2(-T.z, -T.x), toStart = Math.atan2(this.start.z - T.z, this.start.x - T.x);
+    const T = this.tower, land = PLANET.on ? Math.atan2(T.z, T.x) : Math.atan2(-T.z, -T.x), toStart = Math.atan2(this.start.z - T.z, this.start.x - T.x);
     let la = 0, best = -9;
     for (let k = 0; k < 4; k++) {
       const a = (k / 4) * Math.PI * 2;

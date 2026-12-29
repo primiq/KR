@@ -6,6 +6,15 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-06", title: "A whole planet of your own",
+        items: [
+            "Pick Planet next to Island on the main menu: a tiny round world of long grass, palms and trees that you can walk right round in under four minutes.",
+            "The ground, the sea and the lakes curve away over the horizon, with the same water, waves and reflections as the island.",
+            "Everything comes with you: crafting, building, caves, animals, boats, diving, multiplayer and VR. The open sea and the Arctic stay on the island.",
+            "The planet has its own save, so your island is safe. A friend's room code takes you to the right world by itself.",
+        ],
+    },
+    {
         date: "2027-01-05", title: "Hands that really hold things",
         items: [
             "Your fingers and thumb now wrap around what you carry: stones, coconuts, logs, fish and everything else.",

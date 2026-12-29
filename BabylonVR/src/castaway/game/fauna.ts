@@ -1,7 +1,8 @@
 // Ported from Castaway unchanged in behaviour: the rigs are three.js objects animated here and drawn by render/mirror.ts.
+import { near, onPlanet, PLANET, planetSpot, wrap } from '../world/planet';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { heightAt, slopeAt } from '../world/island';
+import { coast, heightAt, slopeAt } from '../world/island';
 import { mulberry32 } from '../core/noise';
 import type { ColliderGrid } from '../world/vegetation';
 import type { ItemId } from './items';
@@ -358,11 +359,11 @@ export class Fauna {
   constructor(scene: THREE.Scene, private colliders: ColliderGrid, private shadows: boolean, spawn: { x: number; z: number }, scale = 1) {
     scene.add(this.group);
     const rnd = mulberry32(8080);
-    const spots = (n: number, ok: (x: number, z: number, h: number, s: number) => boolean, minSep: number, tries = 9000) => {
+    const spots = (n: number, ok: (x: number, z: number, h: number, s: number) => boolean, minSep: number, tries = PLANET.on ? 24000 : 9000) => {
       const out: { x: number; z: number }[] = [];
       for (let i = 0; i < tries && out.length < n; i++) {
         const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 235;
-        const x = Math.cos(a) * r, z = Math.sin(a) * r, h = heightAt(x, z);
+        const [x, z] = PLANET.on ? planetSpot(rnd, 30) : [Math.cos(a) * r, Math.sin(a) * r], h = heightAt(x, z);
         if (!ok(x, z, h, slopeAt(x, z))) continue;
         if (this.colliders.anyIn(x - 0.6, z - 0.6, x + 0.6, z + 0.6)) continue;
         if (out.some((p) => Math.hypot(p.x - x, p.z - z) < minSep)) continue;
@@ -371,17 +372,18 @@ export class Fauna {
       return out;
     };
     const far = (x: number, z: number, d: number) => Math.hypot(x - spawn.x, z - spawn.z) > d;
-    for (const p of spots(Math.round(26 * scale), (x, z, h, s) => h > 0.3 && h < 1.5 && s < 0.25 && far(x, z, 12), 5)) this.spawn('crab', p.x, p.z, rnd);
-    for (const p of spots(Math.round(14 * scale), (x, z, h, s) => h > 3 && h < 24 && s < 0.4 && far(x, z, 70), 30)) this.spawn('boar', p.x, p.z, rnd);
-    for (const p of spots(Math.round(8 * scale), (x, z, h, s) => h > 8 && h < 38 && s < 0.5 && far(x, z, 130), 70)) this.spawn('jaguar', p.x, p.z, rnd);
+    for (const p of spots(Math.round((PLANET.on ? 36 : 26) * scale), (x, z, h, s) => h > 0.3 && h < 1.5 && s < 0.25 && far(x, z, 12), 5)) this.spawn('crab', p.x, p.z, rnd);
+    for (const p of spots(Math.round((PLANET.on ? 26 : 14) * scale), (x, z, h, s) => h > 3 && h < 24 && s < 0.4 && far(x, z, 70), 30)) this.spawn('boar', p.x, p.z, rnd);
+    for (const p of spots(Math.round((PLANET.on ? 12 : 8) * scale), (x, z, h, s) => h > 8 && h < 38 && s < 0.5 && far(x, z, 130), 70)) this.spawn('jaguar', p.x, p.z, rnd);
 
     // gulls wheeling over the coast
     const nG = Math.round(10 * scale);
     for (let i = 0; i < nG; i++) {
       const th = rnd() * Math.PI * 2;
       let r = 330;
-      while (r > 0 && heightAt(Math.cos(th) * r, Math.sin(th) * r) < 0.2) r -= 2;
-      const cx = Math.cos(th) * (r - 6), cz = Math.sin(th) * (r - 6);
+      const at = (q: number) => coast(Math.cos(th), Math.sin(th), q);
+      while (r > 0 && heightAt(at(r).x, at(r).z) < 0.2) r -= 2;
+      const { x: cx, z: cz } = at(r - 6);
       const rig = buildGull(shadows);
       rig.root.userData.rig = true;
       this.group.add(rig.root);
@@ -582,21 +584,22 @@ export class Fauna {
   indexOf(a: Animal) { return this.animals.indexOf(a); }
 
   /** Host: the animals worth sending (anywhere near a player). */
-  exportState(near: (x: number, z: number) => boolean): number[][] {
+  exportState(inReach: (x: number, z: number) => boolean): number[][] {
     const rows: number[][] = [];
     this.animals.forEach((a, i) => {
       if (a.state === 'dead' && a.deadT > 25) return;
-      if (!near(a.x, a.z)) return;
-      rows.push([i, +a.x.toFixed(2), +a.z.toFixed(2), +a.yaw.toFixed(2), a.state === 'dead' ? 7 : Math.max(0, STATE_CODES.indexOf(a.state)), Math.max(0, Math.ceil(a.hp))]);
+      if (!inReach(a.x, a.z)) return;
+      rows.push([i, +(PLANET.on ? wrap(a.x) : a.x).toFixed(2), +(PLANET.on ? wrap(a.z) : a.z).toFixed(2), +a.yaw.toFixed(2), a.state === 'dead' ? 7 : Math.max(0, STATE_CODES.indexOf(a.state)), Math.max(0, Math.ceil(a.hp))]);
     });
     return rows;
   }
 
   /** Client: remember what the host reported. */
   importState(rows: number[][]) {
-    for (const [i, x, z, yaw, st, hp] of rows) {
+    for (let [i, x, z, yaw, st, hp] of rows) {
       const a = this.animals[i];
       if (!a) continue;
+      if (PLANET.on && a.net) { x = near(x, a.x); z = near(z, a.z); }
       if (!a.net) { a.x = x; a.z = z; a.yaw = yaw; a.y = heightAt(x, z); }
       a.net = { x, z, yaw, st, hp, seen: this.clock };
     }
@@ -621,8 +624,15 @@ export class Fauna {
 
     for (const a of this.animals) {
       // the nearest player is who this animal reacts to
+      // (round the planet: it is where it is nearest to you, and the others are where they are nearest to it)
+      const round = onPlanet(L.x, L.z);
+      if (round) {
+        const mx = near(a.x, L.x) - a.x, mz = near(a.z, L.z) - a.z;
+        if (mx) { a.x += mx; a.tx += mx; a.hx += mx; if (a.net) a.net.x += mx; }
+        if (mz) { a.z += mz; a.tz += mz; a.hz += mz; if (a.net) a.net.z += mz; }
+      }
       let T = L, d = Math.hypot(a.x - L.x, a.z - L.z);
-      for (let k = 1; k < targets.length; k++) { const q = targets[k], dq = Math.hypot(a.x - q.x, a.z - q.z); if (dq < d) { d = dq; T = q; } }
+      for (let k = 1; k < targets.length; k++) { let q = targets[k]; if (round && onPlanet(q.x, q.z)) q = { ...q, x: near(q.x, a.x), z: near(q.z, a.z) }; const dq = Math.hypot(a.x - q.x, a.z - q.z); if (dq < d) { d = dq; T = q; } }
       const px = T.x, pz = T.z, sprinting = T.sprint;
       const dl = T === L ? d : Math.hypot(a.x - L.x, a.z - L.z);
       const root = a.rig.root;
@@ -712,6 +722,7 @@ export class Fauna {
     for (const g of this.gulls) {
       g.th += g.w * g.dir * dt;
       g.ph += dt * (7 + Math.sin(g.th * 0.7) * 1.5);
+      if (onPlanet(gpx, gpz)) { g.cx = near(g.cx, gpx); g.cz = near(g.cz, gpz); }
       const x = g.cx + Math.cos(g.th) * g.r, z = g.cz + Math.sin(g.th) * g.r;
       const y = Math.max(heightAt(x, z), 0) + g.alt + Math.sin(g.th * 3.1) * 2.5;
       const r = g.rig.root;

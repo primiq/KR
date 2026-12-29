@@ -5,12 +5,13 @@
 // Treasure chests lie scattered on the floor of the abyss (the same places for everybody, from a fixed seed). A faint
 // golden glow leaks from under the lid. Bring a submarine close and anyone inside can loot it; a looted chest stands open
 // and empty, and fills up again after a while. Multiplayer: looting is an event ('dp'); the looted chests are saved.
+import { PLANET } from './planet';
 import * as THREE from 'three';
 import { mulberry32 } from '../core/noise';
 import { heightAt, TERRAIN_SIZE } from './island';
 
 /** where the abyss is: sea floor at least this deep (m) */
-const DEEP = -55;
+const DEEP = -55, deepAt = () => (PLANET.on ? -36 : DEEP);
 /** a chest fills up again this long after it was looted (ms) */
 const REFILL = 40 * 60 * 1000;
 const CHESTS = 30;
@@ -144,7 +145,9 @@ export class DeepSea {
     for (let i = 0; i < CHESTS; i++) {
       const a = (i / CHESTS) * Math.PI * 2 + (r() - 0.5) * 0.25;
       let at: [number, number] | null = null;
-      for (let d = 240; d < 600; d += 2) {
+      // (the planet's own deep, in the middle of its sea)
+      if (PLANET.on) { const d = 6 + r() * 40, x = Math.cos(a) * d, z = Math.sin(a) * d; if (heightAt(x, z) < -40) at = [x, z]; }
+      else for (let d = 240; d < 600; d += 2) {
         const x = Math.cos(a) * d, z = Math.sin(a) * d;
         if (heightAt(x, z) > DEEP - 10) continue;
         // (anywhere from the foot of the wall out to the far deep)
@@ -163,7 +166,7 @@ export class DeepSea {
       this.chests.push({ id: i, x, y, z, yaw, lid: c.lid, glow: c.glow, looted: 0 });
     }
     // ---- the floor of the deep beyond the island's own ground (which ends 380 m out): on to the edge of the world
-    {
+    if (!PLANET.on) {
       const n = (FLOOR_R * 2) / FLOOR_STEP, pos: number[] = [], idx: number[] = [], v = (i: number, j: number) => j * (n + 1) + i;
       for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const x = -FLOOR_R + i * FLOOR_STEP, z = -FLOOR_R + j * FLOOR_STEP; pos.push(x, heightAt(x, z), z); }
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -203,7 +206,7 @@ export class DeepSea {
   }
 
   /** is the sea floor here part of the abyss? */
-  static isDeep(x: number, z: number) { return heightAt(x, z) < DEEP; }
+  static isDeep(x: number, z: number) { return heightAt(x, z) < deepAt(); }
 
   /** `eye`: where you are looking from; `deep`: 0..1 how far down into the dark */
   update(dt: number, eye: { x: number; y: number; z: number }, deep: number) {
@@ -217,7 +220,7 @@ export class DeepSea {
       c.lid.rotation.x += (want - c.lid.rotation.x) * Math.min(1, dt * 2);
       for (const o of c.glow) o.visible = !open;
     }
-    const on = deep > 0.15 && heightAt(eye.x, eye.z) < DEEP + 15;
+    const on = deep > 0.15 && heightAt(eye.x, eye.z) < deepAt() + 15;
     if (on !== this.on) { this.on = on; if (on) { this.life.visible = true; for (const c of this.critters) { c.y = -1e4; c.fade = 0; } } }
     // (leaving the deep: they fade away rather than vanish)
     this.lifeK = Math.max(0, Math.min(1, this.lifeK + (on ? dt : -dt) / FADE_S));
@@ -230,8 +233,8 @@ export class DeepSea {
         let ok = false;
         for (let k = 0; k < 8 && !ok; k++) {
           const a = Math.random() * Math.PI * 2, d = 12 + Math.random() * 22, x = eye.x + Math.cos(a) * d, z = eye.z + Math.sin(a) * d, fl = heightAt(x, z);
-          if (fl > DEEP) continue;
-          const lo = fl + (c.kind === 'angler' ? 1.2 : 4), hi = Math.min(-30, eye.y + 14);
+          if (fl > deepAt()) continue;
+          const lo = fl + (c.kind === 'angler' ? 1.2 : 4), hi = Math.min(PLANET.on ? -20 : -30, eye.y + 14);
           if (hi <= lo) continue;
           c.x = x; c.z = z; c.y = c.kind === 'angler' ? lo + Math.random() * 2 : lo + Math.random() * (hi - lo); c.yaw = Math.random() * Math.PI * 2;
           c.v = c.kind === 'fish' ? 1.6 : c.kind === 'squid' ? 0.8 : c.kind === 'jelly' ? 0.15 : 0.25;
@@ -253,7 +256,7 @@ export class DeepSea {
       if (c.kind === 'squid') v = c.v * (0.3 + 2.4 * Math.max(0, Math.sin(c.t * 1.4 + c.seed)) ** 4);
       const nx = c.x - Math.sin(c.yaw) * v * dt, nz = c.z - Math.cos(c.yaw) * v * dt;
       // (they stay over the abyss and off the floor)
-      if (heightAt(nx, nz) < DEEP) { c.x = nx; c.z = nz; } else c.yaw += Math.PI * dt;
+      if (heightAt(nx, nz) < deepAt()) { c.x = nx; c.z = nz; } else c.yaw += Math.PI * dt;
       const floor = heightAt(c.x, c.z);
       if (c.kind === 'jelly') c.y += Math.max(0, Math.sin(c.t * 1.6 + c.seed)) * 0.25 * dt - 0.04 * dt;
       else c.y += Math.sin(c.t * 0.5 + c.seed) * 0.12 * dt;

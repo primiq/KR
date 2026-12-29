@@ -3,6 +3,7 @@ import { getOutfit, parseOutfit } from "./outfit";
 import { eventOk, RateLimit, stateOk } from "./guard";
 // A multiplayer session: one host, any number of clients, star topology.
 // The host owns the room: it assigns ids, hands joiners a snapshot of the world, and relays everything.
+import { PLANET } from '../world/planet';
 import { hostRoom, joinRoom, newCode, type Link, type Room, type TransportKind } from './transport';
 
 export interface PlayerInfo { id: number; name: string; /** the look they picked in the customise screen (see outfit.ts) */ look?: number[]; /** the game version they run (the menu's version line) */ bv?: string }
@@ -32,7 +33,8 @@ const STATIONS_EVERY = 3;
 export const MAX_PLAYERS = 8;
 /** bump when messages change incompatibly, so mismatched versions get a clear error instead of weirdness */
 /** Babylon port: its own protocol line (the three.js and Babylon builds cannot share a room) */
-export const PROTOCOL = CLASSIC ? 1001 : 1000;
+/** (a planet's rooms and an island's are different worlds: their codes tell them apart, and this makes sure) */
+export const protocol = () => (CLASSIC ? 1001 : 1000) + (PLANET.on ? 100 : 0);
 // How long the other side may be silent before it counts as gone. A game that is only busy (building the island it just joined,
 // starting VR, a headset lifted off for a moment) says nothing for many seconds and must not be thrown out: at 6 s, joiners were
 // dropped while their island was still being built. Really leaving is quick all the same: 'bye', or the connection closing.
@@ -132,7 +134,7 @@ export class Session {
         resolve({ session: s, snap: m.snap, hour: m.hour });
       };
       link.onClose = () => { clearTimeout(timer); reject(new Error('Connection closed')); };
-      link.send({ t: 'hi', name, v: PROTOCOL, look: getOutfit(), bv: __CASTAWAY_VERSION__ });
+      link.send({ t: 'hi', name, v: protocol(), look: getOutfit(), bv: __CASTAWAY_VERSION__ });
     });
   }
 
@@ -141,7 +143,7 @@ export class Session {
     let id = -1;
     l.onMessage = (m) => {
       if (m.t === 'hi' && id < 0) {
-        if (m.v !== PROTOCOL) { l.send({ t: 'bad', why: 'This game is a different version. Everyone should reload the page, then try again.' }); l.close(); return; }
+        if (m.v !== protocol()) { l.send({ t: 'bad', why: 'This game is a different version. Everyone should reload the page, then try again.' }); l.close(); return; }
         // somebody coming back (they closed the page, or dropped): whoever still has their name is their old self, a ghost
         // now; it goes, so there are never two of them
         const nm = String(m.name || 'Castaway').slice(0, 14);

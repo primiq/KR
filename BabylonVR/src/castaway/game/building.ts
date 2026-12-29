@@ -1,4 +1,5 @@
 import { Constants, Mesh, type Material, RawTexture, type Scene, Texture, TransformNode } from "@babylonjs/core";
+import { nearSeam, SEAM_WHY } from "../world/planet";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { PBRCustomMaterial } from "@babylonjs/materials";
@@ -880,6 +881,7 @@ export class BuildingSystem {
     else if (kind === 'stairs') a = this.aimStairs(eye, dir);
     else if (kind === 'roof') a = this.aimRoof(eye, dir);
     else a = this.aimEdge(kind, eye, dir);
+    if (a.ok && nearSeam(a.x, a.z, CELL)) { a.ok = false; a.reason = SEAM_WHY; }
     this.aim = a;
     for (const [k, g] of this.ghosts) g.setEnabled(k === kind && a.show);
     const g = this.ghosts.get(kind)!;

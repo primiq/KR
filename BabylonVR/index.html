@@ -35,6 +35,10 @@
       <p class="sub">A tropical island survival game</p>
 
       <div id="menu-main" class="menu-main">
+        <div id="world-pick" class="world-pick" role="radiogroup" aria-label="World">
+          <button id="world-island" type="button" role="radio" aria-checked="true" class="on"><svg viewBox="0 0 48 32" aria-hidden="true"><path d="M3 26c6-6 13-8 21-8s15 2 21 8z" fill="#e8cf95"/><path d="M12 21c4-3 8-4 12-4s8 1 12 4c-7 2-17 2-24 0z" fill="#5da04c"/><path d="M25 18c0-5-1-8-3-11" stroke="#7a5b3a" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M22 7c-4-3-8-2-10 1 4-1 7-1 10-1zm0 0c0-4 4-6 8-4-3 1-6 2-8 4zm0 0c4 0 7 2 7 6-2-3-4-5-7-6z" fill="#4c8f3e"/><path d="M1 27h46" stroke="#3fb7c4" stroke-width="3" stroke-linecap="round"/></svg><b>Island</b><small>The open sea and all its secrets</small></button>
+          <button id="world-planet" type="button" role="radio" aria-checked="false"><svg viewBox="0 0 48 32" aria-hidden="true"><circle cx="24" cy="18" r="11.5" fill="#5da04c"/><path d="M14 13c3-3 8-2 10 1s-1 6-5 7-7-4-5-8z" fill="#3fb7c4"/><path d="M27 24c3-1 5-4 7-4-1 4-4 7-7 8-1-1-1-3 0-4z" fill="#3fb7c4"/><path d="M24 7c0-2 0-3-1-5m0 0c-2-1-4 0-5 1m5-1c1-1 3-1 4 1" stroke="#4c8f3e" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M33 10l2-4" stroke="#7a5b3a" stroke-width="1.6"/><circle cx="35.6" cy="5" r="2.4" fill="#4c8f3e"/></svg><b>Planet</b><small>Small enough to walk round</small></button>
+        </div>
         <button id="continue" class="mbtn primary hidden">Continue</button>
         <button id="play" class="mbtn">New game</button>
         <button id="mp-open" type="button" class="mbtn">Multiplayer</button>
@@ -95,7 +99,7 @@
           <label>Bloom glow <input type="checkbox" id="g-bloom" /></label>
           <label>Ambient occlusion <input type="checkbox" id="g-ao" /></label>
           <label>Resolution <select id="g-res"><option value="1">100%</option><option value="0.85">85%</option><option value="0.7">70%</option></select></label>
-          <label title="Far away trees and bushes are drawn as pictures and the far grass as clumps, so the whole island stays in view at little cost">Far trees <input type="checkbox" id="g-imp" checked /></label>
+          <label title="Far away trees and bushes are drawn as pictures and the far grass as clumps, so the whole world stays in view at little cost">Far trees <input type="checkbox" id="g-imp" checked /></label>
           <label>Grass <select id="g-grass"><option value="low">Short range</option><option value="medium">Medium</option><option value="high">Far and thick</option></select></label>
           <label>Smooth edges <select id="g-aa"><option value="off">Off</option><option value="fxaa">FXAA</option><option value="msaa">MSAA 4x</option><option value="max">Max (8x + FXAA)</option></select></label>
         </div>
@@ -118,8 +122,8 @@
         <h3>Privacy</h3>
         <label class="mp-opt"><input type="checkbox" id="telemetry-on" checked /> Send anonymous usage data</label>
         <p class="gfx-note">How the game is played (device kind, quality, which body, sessions, errors), to make it better. No names, no chat, no pictures, nothing personal.</p>
-        <h3>Your island</h3>
-        <p class="gfx-note" id="save-note">Your island saves by itself every 30 seconds and when you leave.</p>
+        <h3>Your saved game</h3>
+        <p class="gfx-note" id="save-note">Your game saves by itself every 30 seconds and when you leave.</p>
         <div class="gfx-actions"><button type="button" id="save-export" class="ghost-btn">Export save</button><button type="button" id="save-import" class="ghost-btn">Import save</button><input type="file" id="save-file" accept=".json,application/json" hidden /></div>
         <details class="credits"><summary>Credits</summary>
           <p class="gfx-note">Made with Babylon.js, Havok physics, three.js, PeerJS, ez-tree, nipplejs and the Draco decoder (Apache-2.0 and MIT licences). Sky and ground textures from the Babylon.js assets and Poly Haven. The song by Petr and Stewart. Everything else was made for this game.</p>
@@ -162,7 +166,7 @@
   <div id="ready" class="hidden">
     <div class="loading-inner">
       <h1><span class="owner">Petr's</span>CASTAWAY</h1>
-      <p id="ready-text">Your island is ready.</p>
+      <p id="ready-text">Your world is ready.</p>
       <button id="ready-play">Play</button>
       <button id="ready-vr" class="hidden">Enter VR</button>
     </div>
@@ -281,13 +285,17 @@
     // out as soon as the game is running.
     (function () {
       var raw = null;
-      try { raw = localStorage.getItem("castaway.bjs.world"); } catch (e) {}
+      var planet = /[?&]planet\b/.test(location.search), join = /[?&]join=(\w)/.exec(location.search);
+      try { planet = join ? /p/i.test(join[1]) : planet || localStorage.getItem("castaway.planet") === "1"; } catch (e) {}
+      var isl = document.getElementById("world-island"), pla = document.getElementById("world-planet");
+      isl.classList.toggle("on", !planet); pla.classList.toggle("on", planet);
+      try { raw = localStorage.getItem(planet ? "castaway.bjs.planet" : "castaway.bjs.world"); } catch (e) {}
       var m = raw && /"savedAt":(\d+)/.exec(raw), v = raw && /^\{"v":1[,}]/.test(raw);
       var cb = document.getElementById("continue"), pb = document.getElementById("play");
       if (raw && v) {
         cb.classList.remove("hidden");
         cb.textContent = m ? "Continue · " + new Date(+m[1]).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "Continue";
-        pb.textContent = "New island";
+        pb.textContent = planet ? "New planet" : "New island";
       }
       var early = function (e) {
         if (window.__castawayReady) return;

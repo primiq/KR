@@ -1,4 +1,5 @@
 import { type AbstractMesh, Color3, Quaternion, Constants, DynamicTexture, type Material, PBRMaterial, PointLight, type Scene, StandardMaterial, TransformNode, Vector3 } from "@babylonjs/core";
+import { nearSeam, SEAM_WHY } from "../world/planet";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { bakeGroup, disposeBaked, tok } from "../render/bake";
@@ -663,6 +664,7 @@ export class StructureManager {
     const top = small ? this.tableTop(r.x, r.z, ref) : -1e9, onTop = top > -1e8 && Math.abs(hMax - top) < 0.03;
     const a: PlaceAim = { ok: true, reason: "", x: r.x, y: onTop ? top : hMax - 0.02, z: r.z, yaw };
     if (!r.hit) { a.ok = false; a.reason = "Too far away"; }
+    else if (nearSeam(r.x, r.z, 2)) { a.ok = false; a.reason = SEAM_WHY; }
     else if (hMin < 0.12) { a.ok = false; a.reason = "Can’t build in the water"; }
     else if (hMax - hMin > 0.5) { a.ok = false; a.reason = "Ground is too uneven"; }
     else if (onTop) {

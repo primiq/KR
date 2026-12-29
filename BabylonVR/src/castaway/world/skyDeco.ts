@@ -41,6 +41,7 @@ function eq(ra: number, dec: number): [number, number, number] {
 
 Effect.ShadersStore["skyDomeVertexShader"] = `
 precision highp float;
+const float PB_FLAT = 1.0;   // (the sky is not bent round a planet: render/planetBend.ts)
 attribute vec3 position;
 uniform mat4 world;
 uniform mat4 viewProjection;
@@ -51,6 +52,7 @@ void main() { vDir = position; gl_Position = viewProjection * (world * vec4(posi
 // seam where the sea ends. Drawn at the far plane: it only shows where nothing nearer was drawn (never over the island)
 Effect.ShadersStore["skyHorizonVertexShader"] = `
 precision highp float;
+const float PB_FLAT = 1.0;   // (the sky is not bent round a planet: render/planetBend.ts)
 attribute vec3 position;
 uniform mat4 world;
 uniform mat4 viewProjection;
@@ -171,6 +173,7 @@ void main() {
 // stars: camera-facing quads round the sky, each with its own colour, size and twinkle; turned round the pole with the hour
 Effect.ShadersStore["skyStarsVertexShader"] = `
 precision highp float;
+const float PB_FLAT = 1.0;   // (the sky is not bent round a planet: render/planetBend.ts)
 attribute vec3 position;
 attribute vec4 star;        // corner x, corner y, size, twinkle phase
 attribute vec4 tint;        // rgb, brightness
@@ -215,6 +218,7 @@ void main() {
 // the moon: a billboard with maria, a few craters, a darker limb and a soft halo
 Effect.ShadersStore["skyMoonVertexShader"] = `
 precision highp float;
+const float PB_FLAT = 1.0;   // (the sky is not bent round a planet: render/planetBend.ts)
 attribute vec3 position;
 attribute vec2 uv;
 uniform mat4 viewProjection;
@@ -265,6 +269,7 @@ void main() {
 // the sun: a round, camera-facing disc where the scattering sky has its sun, white-hot by day, swollen and red at the horizon
 Effect.ShadersStore["skySunVertexShader"] = `
 precision highp float;
+const float PB_FLAT = 1.0;   // (the sky is not bent round a planet: render/planetBend.ts)
 attribute vec3 position;
 attribute vec2 uv;
 uniform mat4 viewProjection;

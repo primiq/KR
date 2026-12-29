@@ -1,3 +1,4 @@
+import { nearX, nearZ, overHorizon, planetBent, planetView } from "./planetBend";
 import { BoundingInfo, type Camera, type Material, type Mesh, type Scene, Vector3, VertexBuffer } from "@babylonjs/core";
 import type * as THREE from "three";
 import { meshFromThree } from "./geometry";
@@ -225,6 +226,8 @@ export class LodField {
     readonly levels: FieldLevel[] = [];
     dirty = true;
     private px = 1e9; private pz = 1e9; private cx = 1e9; private cz = 1e9; private yaw = 0; private half = 0;
+    /** the planet's horizon it was packed for */
+    private far = 0;
     private size = new Vector3(1, 1, 1);
 
     /** `src` holds the copies (its own mesh becomes the nearest level); `pad`: about how far a copy reaches from its foot */
@@ -287,18 +290,22 @@ export class LodField {
 
     private update(px: number, pz: number, v: { x: number; z: number; yaw: number; half: number }) {
         const turned = LodField.turned(this.yaw, this.half);
-        if (!this.dirty && !turned && Math.hypot(px - this.px, pz - this.pz) < this.step && Math.hypot(v.x - this.cx, v.z - this.cz) < this.step) return;
-        this.dirty = false;
+        const far = planetView();
+        if (!this.dirty && !turned && Math.abs(far - this.far) < 0.03 && Math.hypot(px - this.px, pz - this.pz) < this.step && Math.hypot(v.x - this.cx, v.z - this.cz) < this.step) return;
+        this.dirty = false; this.far = far;
         this.px = px; this.pz = pz; this.cx = v.x; this.cz = v.z; this.yaw = v.yaw; this.half = v.half;
         const A = this.src.array, L = this.levels, n = this.src.visible ? this.src.count : 0;
         const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), cone = v.half < Math.PI, cos = Math.cos(v.half);
+        const ball = planetBent(), top = this.size.y;
         let reach = 0;
         for (const l of L) { l.n = 0; reach = Math.max(reach, l.to); }
         let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
         for (let i = 0, o = 0; i < n; i++, o += 16) {
             if (A[o + 5] === 0 && A[o] === 0 && A[o + 2] === 0) continue;   // (felled, picked up: scale 0)
-            const x = A[o + 12], z = A[o + 14], d = Math.hypot(x - px, z - pz);
-            if (d >= reach) continue;
+            let x = A[o + 12], z = A[o + 14];
+            if (ball) { x = nearX(x); z = nearZ(z); }
+            const d = Math.hypot(x - px, z - pz);
+            if (d >= reach || (ball && overHorizon(d - this.step - 4, A[o + 13] + top))) continue;
             if (cone && d > this.keep) {
                 const ex = x - v.x, ez = z - v.z;
                 if (ex * fx + ez * fz < Math.hypot(ex, ez) * cos - this.pad) continue;

@@ -1,4 +1,5 @@
 // Ported from Castaway (the cat-house and gorilla bodies are left for the world-content port); drawn by render/mirror.ts.
+import { near, onPlanet } from '../world/planet';
 import { F_LOUNGE, LOUNGER } from "../game/structures";
 import * as THREE from 'three';
 import type { Scene } from '@babylonjs/core';
@@ -303,9 +304,9 @@ class Avatar {
 
   /** which arms reach for a headset's controllers this frame */
   private reach = [false, false];
-  update(dt: number) {
+  update(dt: number, viewer?: { x: number; z: number }) {
     this.reach[0] = this.reach[1] = false;
-    this.animate(dt);
+    this.animate(dt, viewer);
     // Bora copies the puppet's pose (see net/bora.ts)
     if (this.look.bora) {
       if (!this.bora && boraReady()) { this.bora = makeBora(this.R, this.look); if (this.fpView) this.bora?.firstPerson(this.fpView.head, this.fpView.arms, this.fpView.hands); }
@@ -313,7 +314,7 @@ class Avatar {
     }
   }
 
-  private animate(dt: number) {
+  private animate(dt: number, viewer?: { x: number; z: number }) {
     const s = this.target;
     if (!s) return;
     dt = Math.min(dt, 0.1);
@@ -322,6 +323,12 @@ class Avatar {
     // (a driver rides the already smoothed car; a player on a deck is placed exactly on the moving boat: smoothing them
     //  as well left them trailing behind it, more the faster it sailed)
     const k = (s.flags & 64) || s.deck ? 1 : 1 - Math.exp(-dt * 12);
+    // (round the planet: they are where it is nearest to you, over the line where its map joins up too)
+    let sx = s.x, sz = s.z;
+    if (viewer && onPlanet(sx, sz) && onPlanet(viewer.x, viewer.z)) {
+      sx = near(sx, viewer.x); sz = near(sz, viewer.z);
+      if (onPlanet(this.cur.x, this.cur.z)) { this.cur.x = near(this.cur.x, sx); this.cur.z = near(this.cur.z, sz); }
+    }
     this.prev.copy(this.cur);
     // swimming: ride MY water. A VR swimmer's head sits just above it (their real head height says where the feet go); a
     // desktop swimmer's hips are put on it below. The height follows more gently, so the waves don't make them judder.
@@ -332,7 +339,7 @@ class Avatar {
       if (s.v) ty = this.surf + 0.1 - s.v.h[1];
     } else this.surf = 0;
     const ky = swimNow ? 1 - Math.exp(-dt * 4) : k;
-    this.cur.x += (s.x - this.cur.x) * k; this.cur.y += (ty - this.cur.y) * ky; this.cur.z += (s.z - this.cur.z) * k;
+    this.cur.x += (sx - this.cur.x) * k; this.cur.y += (ty - this.cur.y) * ky; this.cur.z += (sz - this.cur.z) * k;
     let dy = s.yaw - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     this.yaw += dy * k; this.pitch += (s.pitch - this.pitch) * k;
     this.spd += (s.spd - this.spd) * Math.min(1, dt * 8);
@@ -897,7 +904,7 @@ export class ThreeAvatars {
     }
     for (const [id, a] of this.map) {
       if (!players.has(id)) { this.group.remove(a.group); a.dispose(this.scene); this.map.delete(id); }
-      else { a.update(dt); a.updateFish(this.scene, this.clock); if (viewer) a.fade(Math.hypot(a.group.position.x - viewer.x, a.group.position.y - viewer.y, a.group.position.z - viewer.z)); a.hideLabels(this.labelsOff); }
+      else { a.update(dt, viewer); a.updateFish(this.scene, this.clock); if (viewer) a.fade(Math.hypot(a.group.position.x - viewer.x, a.group.position.y - viewer.y, a.group.position.z - viewer.z)); a.hideLabels(this.labelsOff); }
       // surface and caves are separate worlds: you only see the players who are in yours
       if (viewer) a.group.visible = a.group.visible && (a.group.position.y < -20) === (viewer.y < -20);
       if (((states.get(id)?.flags ?? 0) & 256) !== 0) a.group.visible = false;   // hiding in a box on Hideaway Isle

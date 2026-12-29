@@ -97,10 +97,10 @@ import { setupCustomise, setNameLocked } from "./ui/customise";
 import { setViewSkin } from "./game/viewmodel";
 import { fpArmsPending } from "./game/fpArms";
 import { Avatars, playerColor } from "./net/avatars";
-import { eraseSaves, exportSaves, guestKey, importSaves, lastSaved, LAYOUT, loadChar, loadWorld, migrateWorld, newWorldId, saveChar, saveWorld, setOnSaveProblem } from "./net/save";
+import { eraseSaves, exportSaves, guestKey, importSaves, lastSaved, layout, loadChar, loadWorld, migrateWorld, newWorldId, saveChar, saveWorld, setOnSaveProblem } from "./net/save";
 import { HOST_LEFT, type PState, Session } from "./net/session";
 import { WorldSync } from "./net/sync";
-import { cleanCode, fetchPeerjs, setTurn, type TransportKind } from "./net/transport";
+import { cleanCode, fetchPeerjs, isPlanetCode, setTurn, type TransportKind } from "./net/transport";
 import { applyChar, applyWorld, captureChar, captureWorld } from "./net/world";
 import { getPref, setPref } from "./core/prefs";
 import { settings, onSetting, setSetting } from "./core/settings";
@@ -110,7 +110,9 @@ import { planSprings } from "./game/resources";
 import { driveWind, Wind } from "./render/foliage";
 import { shadowCasters, shadowEpoch } from "./render/inst";
 import { cullRenderTarget } from "../island/cull";
-import { CLASSIC, cutBounds, findSpawn, heightAt, SPAWN_THETA, TERRAIN_SIZE } from "./world/island";
+import { CLASSIC, cutBounds, findSpawn, heightAt, setPlanet, SPAWN_THETA, TERRAIN_SIZE } from "./world/island";
+import { onPlanet, PLANET, PLANET_R, wrap } from "./world/planet";
+import { bendPass, installPlanet, planetFlat, planetFrame, planetMirror } from "./render/planetBend";
 import { Waterfall } from "./world/waterfall";
 import { Seabed } from "./world/seabed";
 import { Desert } from "./world/desert";
@@ -220,7 +222,7 @@ async function main() {
                 if (!n || !mine || n <= mine) return;
                 said = true;
                 $("version").textContent = `${__CASTAWAY_VERSION__} · a new version is out: reload the page`;
-                (window as unknown as { game?: { hud?: { message(t: string): void } } }).game?.hud?.message("A new version of the game is out: reload the page when you like (your island is saved).");
+                (window as unknown as { game?: { hud?: { message(t: string): void } } }).game?.hud?.message("A new version of the game is out: reload the page when you like (your game is saved).");
             } catch { /* offline: try again later */ }
         };
         setInterval(() => void check(), 10 * 60_000);
@@ -334,7 +336,7 @@ async function main() {
         try { saveBeforeReload(); } catch { /* best effort */ }
         $("loading").classList.remove("hidden");
         progress(2, "The graphics were reset by your computer.");
-        loadingNote("Your island is saved. The game reloads by itself as soon as the graphics are back. If nothing happens, close every window of this browser and open it again.");
+        loadingNote("Your game is saved. The game reloads by itself as soon as the graphics are back. If nothing happens, close every window of this browser and open it again.");
         if (document.pointerLockElement) document.exitPointerLock();
     });
     engine.onContextRestoredObservable.add(() => { leaving = true; location.reload(); });
@@ -375,14 +377,28 @@ async function main() {
     $<HTMLInputElement>("mp-name").value = getPref("name") ?? "";
     // an invite link: ?join=CODE opens the join tab with the code filled in
     if (params.get("join")) { page("mp-panel"); tab(false); $<HTMLInputElement>("mp-code").value = cleanCode(params.get("join")!); }
-    const saved = loadWorld();
-    {
+    // which world: the island or the small planet, each with its own save (the choice is remembered; a room's code decides
+    // for whoever joins it)
+    const WORLD_PREF = "castaway.planet";
+    const inviteCode = params.get("join") ? cleanCode(params.get("join")!) : "";
+    setPlanet(inviteCode ? isPlanetCode(inviteCode) : params.has("planet") || getPref(WORLD_PREF) === "1");
+    let saved = loadWorld();
+    /** what the world is called in the menus */
+    const land = () => (PLANET.on ? "planet" : "island");
+    /** the menu's words for the world picked */
+    const worldWords = () => {
         const cb = $("continue"), pb = $("play");
-        if (saved) {
-            cb.classList.remove("hidden");
-            cb.textContent = `Continue · ${new Date(saved.savedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
-            pb.textContent = "New island";
-        }
+        for (const [id, on] of [["world-island", !PLANET.on], ["world-planet", PLANET.on]] as const) { $(id).classList.toggle("on", on); $(id).setAttribute("aria-checked", String(on)); }
+        cb.classList.toggle("hidden", !saved);
+        if (saved) cb.textContent = `Continue · ${new Date(saved.savedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+        pb.textContent = saved ? `New ${land()}` : "New game";
+        $("mp-host").textContent = PLANET.on ? "Host a planet" : "Host a game";
+    };
+    const pickWorld = (planet: boolean) => { setPlanet(planet); setPref(WORLD_PREF, planet ? "1" : "0"); saved = loadWorld(); worldWords(); };
+    $("world-island").addEventListener("click", () => pickWorld(false));
+    $("world-planet").addEventListener("click", () => pickWorld(true));
+    {
+        worldWords();
         // (the headset check is cheap; the XR session itself is set up with the island)
         // (in a headset Continue and New game go straight into VR, so there is no separate VR button there)
         void navigator.xr?.isSessionSupported("immersive-vr").then((ok) => { if (ok) { if (!headset) $("play-vr").classList.remove("hidden"); } }).catch(() => {});
@@ -412,8 +428,8 @@ async function main() {
                 // a new island over a saved one: a second press confirms, as in Castaway
                 if (id === "play" && saved && Date.now() > armed) {
                     armed = Date.now() + 4000;
-                    const pb = $("play"); pb.textContent = "Tap again: erase saved island";
-                    setTimeout(() => { if (Date.now() >= armed) pb.textContent = "New island"; }, 4100);
+                    const pb = $("play"); pb.textContent = `Tap again: erase saved ${land()}`;
+                    setTimeout(() => { if (Date.now() >= armed) pb.textContent = `New ${land()}`; }, 4100);
                     return;
                 }
                 startWith = id;
@@ -423,6 +439,9 @@ async function main() {
             for (const b of ids) $(b).addEventListener("click", h, true);
         });
     }
+    if (startWith === "mp-join") { setPlanet(isPlanetCode(cleanCode($<HTMLInputElement>("mp-code").value))); saved = loadWorld(); }
+    $("world-pick").classList.add("hidden");
+    if (PLANET.on) installPlanet(engine);
     $("menu").classList.add("hidden");
     $("loading").classList.remove("hidden");
     progress(0.05, "Painting the sky…");
@@ -431,6 +450,7 @@ async function main() {
     const { skybox, env } = await createSky(scene, SUN, q.tier, false);
     {
         // Castaway's clear tropical sky: little haze and glare, so the blue overhead is deep and the clouds stand out against it
+        planetFlat(skybox);
         const sm = skybox.material as SkyMaterial;
         sm.turbidity = 2.2;
         sm.rayleigh = 1.6;
@@ -445,7 +465,7 @@ async function main() {
     // (each cascade draws only the casters that can reach it, not every caster on the island four times over)
     // (after the number of cascades is set: changing that makes a new shadow map, which would draw every caster again)
     if (q.shadows && q.name === "medium") { shadows.numCascades = 2; shadows.filteringQuality = CascadedShadowGenerator.QUALITY_MEDIUM; shadows.shadowMaxZ = 45; }
-    if (q.shadows) cullRenderTarget(shadows.getShadowMap()!, scene, true);
+    if (q.shadows) cullRenderTarget(shadows.getShadowMap()!, scene, true, undefined, (on) => { bendPass.flat = on; });
     scene.environmentIntensity = 1;
 
     const ip = scene.imageProcessingConfiguration;
@@ -525,6 +545,7 @@ async function main() {
         subBowlMat.emissiveColor.set(0.02 + 0.06 * lit, 0.13 + 0.26 * lit, 0.17 + 0.32 * lit);
     };
     uwShell.setEnabled(false);
+    if (PLANET.on) { planetFlat(uwShell); planetFlat(deepBowl); }
     /**
      * Under water: a blue grade and a haze close round you. Under the volcano's lava (`lava` 0..1: 1 with your head under, a
      * glow growing with the heat while you swim on top), the same, burning orange.
@@ -547,7 +568,7 @@ async function main() {
         clock.underwater = lavaLook ? 0 : uwK;
     };
 
-    progress(0.2, "Raising the island…");
+    progress(0.2, PLANET.on ? "Rounding the planet…" : "Raising the island…");
     await nextFrame();
     const terrain = new Terrain(scene, q, SUN);
     void terrain.loadTextures();
@@ -557,6 +578,7 @@ async function main() {
     const ocean = new Ocean(scene, {
         quality: q.tier,
         seabedAt: heightAt,
+        ball: PLANET.on ? PLANET_R : 0,
         seabed: { minX: -TERRAIN_SIZE / 2, minZ: -TERRAIN_SIZE / 2, size: TERRAIN_SIZE },
         sunDirection: SUN,
         sunColor: new Color3(1, 0.86, 0.68).scale(5),
@@ -699,7 +721,7 @@ async function main() {
         afloat: () => game.boats.list.length > 0 || game.inv.count("raft") + game.inv.count("boat") > 0,
         touch: input.touch,
     });
-    goals.onDone = (title, last) => { game.sfx.craft(); game.hud.message(last ? "You know the ropes now. The island, and the sea, are yours!" : `Done: ${title}`); };
+    goals.onDone = (title, last) => { game.sfx.craft(); game.hud.message(last ? `You know the ropes now. The ${land()}, and the sea, are yours!` : `Done: ${title}`); };
     // the ice grottos: a hole in the foot of some big bergs, under the water; a treasure chest inside
     const grottos = new IceGrottos(scene, arctic.bergMaterial, game.natureRoot as unknown as THREE.Object3D, game.deepSea);
     grottos.say = (t) => game.hud.message(t);
@@ -974,7 +996,7 @@ async function main() {
         const md = m.metadata as { viewModel?: boolean; fpBody?: boolean } | null;
         return !!md?.viewModel || !!md?.fpBody;
     });
-    if (seaRefl) { terrain.coarse(4); seaRefl.setGround(terrain.mesh); }
+    if (seaRefl) { seaRefl.onPass = planetMirror; terrain.coarse(4); seaRefl.setGround(terrain.mesh); }
     let seaReflOn = !!seaRefl;
     // ---- a soft glow round the deep sea life's lights (flat screens only, and only down in the dark: off, it costs nothing)
     let glow: GlowLayer | null = null, glowScan = 0;
@@ -1244,6 +1266,11 @@ async function main() {
             // (a menu open stops the controls (they read nothing then), not the body: it keeps falling, riding, being carried)
             if (!game.bodyFrozen) player.update(dt, input);
             else input.consumeLook();
+            // (right round the planet: over the line where the map joins up, on to its other side)
+            if (onPlanet(player.pos.x, player.pos.z)) {
+                const dx = wrap(player.pos.x) - player.pos.x, dz = wrap(player.pos.z) - player.pos.z;
+                if (dx || dz) { player.pos.x += dx; player.pos.z += dz; player.eye.x += dx; player.eye.z += dz; }
+            }
             vrMode?.afterPlayer(dt);
             if (air.driving && !vrActive()) {
                 // the third-person chase camera behind the car
@@ -1372,7 +1399,7 @@ async function main() {
                 // (in a surfaced sub the top of the window is above the water: see subWaterline)
                 const subSplit = !!game.subs.mine && game.subs.mine.depth < 1.2;
                 subWaterline(subSplit);
-                deepBelow(onIsland && !player.cave && !player.underwater && heightAt(player.pos.x, player.pos.z) < 12);
+                deepBelow(!PLANET.on && onIsland && !player.cave && !player.underwater && heightAt(player.pos.x, player.pos.z) < 12);
                 underwaterLook(dt, player.underwater && !lava.active && !subSplit, lava.active ? (lava.submerged ? 1 : lava.heat * 0.45) : 0);
                 // the deep: the further down the eyes, the less daylight (black past ~45 m); its life comes out round you
                 {
@@ -1384,8 +1411,8 @@ async function main() {
                 }
                 {
                     const c = camera.globalPosition;
-                    arctic.update(dt, c, !onIsland);
-                    northGate.update(c, !onIsland);
+                    arctic.update(dt, c, !onIsland || PLANET.on);
+                    northGate.update(c, !onIsland || PLANET.on);
                     clock.cold = onIsland ? coldAt(c.x, c.z) : 0;
                     // (up there it snows: lightly always, hard when the weather turns)
                     const w = game.weather, snowK = Math.min(1, Math.max(0, (clock.cold - 0.3) / 0.5)) * (player.underwater ? 0 : 1);
@@ -1423,6 +1450,10 @@ async function main() {
             camera.rotation.set(-0.05, spawn.yaw + Math.sin(t * 0.05) * 0.6, 0);
         }
         caves.update();
+        if (PLANET.on) {
+            const c = scene.activeCamera ?? camera;
+            planetFrame(c.position, !player.cave && onPlanet(c.position.x, c.position.z));
+        }
         // the paws ride on the camera
         pawRig.matrix.fromArray(camera.getWorldMatrix().m as unknown as number[]);
         pawRig.matrixWorldNeedsUpdate = true;
@@ -1469,7 +1500,7 @@ async function main() {
             // the first time they show; not thin-instanced meshes with no instances yet, which would compile a broken shader)
             const ms = scene.meshes.filter((m) => m.subMeshes?.length && m.material && !(m instanceof Mesh && m.hasThinInstances && m.thinInstanceCount === 0));
             const ok = ms.filter((m) => m.isReady(true)).length;
-            progress(0.92 + 0.08 * (ok / Math.max(1, ms.length)), `Preparing the island… ${Math.round((100 * ok) / Math.max(1, ms.length))}%`);
+            progress(0.92 + 0.08 * (ok / Math.max(1, ms.length)), `Preparing the ${land()}… ${Math.round((100 * ok) / Math.max(1, ms.length))}%`);
             // (all of them: the last few are often the ones that would show first far out at sea; unless it stalls)
             if (ok > bestOk) { bestOk = ok; tBest = performance.now(); }
             if ((ok >= ms.length && !fpArmsPending()) || performance.now() - tBest > 6000 || performance.now() - t0 > 60000) {
@@ -1504,7 +1535,7 @@ async function main() {
     applyOutfit();
     const doSave = () => {
         if (!started || game.stats.dead || noSave) return;
-        if (!guestWorld && (!sync || sync.session.isHost)) saveWorld({ v: 1, layout: LAYOUT, wid, hour: clock.hour, world: captureWorld(game), savedAt: Date.now() });
+        if (!guestWorld && (!sync || sync.session.isHost)) saveWorld({ v: 1, layout: layout(), wid, hour: clock.hour, world: captureWorld(game), savedAt: Date.now() });
         saveChar(charId(), captureChar(game));
     };
     saveBeforeReload = doSave;
@@ -1514,7 +1545,7 @@ async function main() {
     setInterval(() => {
         if (!lastSaved || !$("settings").offsetParent) return;
         const t = new Date(lastSaved);
-        if (!$("save-note").dataset.problem) $("save-note").textContent = `Your island saves by itself. Last saved at ${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
+        if (!$("save-note").dataset.problem) $("save-note").textContent = `Your ${land()} saves by itself. Last saved at ${t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
     }, 2000);
     $("save-export").addEventListener("click", () => {
         doSave();
@@ -1527,7 +1558,7 @@ async function main() {
     $<HTMLInputElement>("save-file").addEventListener("change", async (e) => {
         const f = (e.target as HTMLInputElement).files?.[0];
         if (!f) return;
-        if (started && !confirm("Importing replaces the island you are playing. Continue?")) return;
+        if (started && !confirm(`Importing replaces the ${land()} you are playing. Continue?`)) return;
         const err = importSaves(await f.text());
         if (err) { $("save-note").textContent = err; return; }
         leaving = true; location.reload();
@@ -1609,22 +1640,18 @@ async function main() {
     /** the Multiplayer page, said for a game in progress: open this island, or visit a friend's */
     const mpWords = () => {
         if (!started) return;
-        $("mp-host-help").textContent = "Invite friends to this island: you get a 5-letter code (the same one each time you host it). They see everything you have built and can help.";
-        $("mp-host").textContent = "Host this island";
-        $("mp-join-help").textContent = "Visit a friend's island with their code. Yours is saved first and comes back when you leave.";
+        $("mp-host-help").textContent = `Invite friends to this ${land()}: you get a 5-letter code (the same one each time you host it). They see everything you have built and can help.`;
+        $("mp-host").textContent = `Host this ${land()}`;
+        $("mp-join-help").textContent = "Visit a friend with their code. Yours is saved first and comes back when you leave.";
     };
     const inGameMenu = () => {
         mpWords();
         contBtn.classList.remove("hidden");
         contBtn.textContent = "Resume";
         $("quit-menu").classList.remove("hidden");
-        if (armed < Date.now()) playBtn.textContent = "New island";
+        if (armed < Date.now()) playBtn.textContent = `New ${land()}`;
     };
-    if (saved) {
-        contBtn.classList.remove("hidden");
-        contBtn.textContent = `Continue · ${new Date(saved.savedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
-        playBtn.textContent = "New island";
-    }
+    worldWords();
     contBtn.addEventListener("click", () => {
         if (started) { begin(); return; }
         if (loadSaved()) begin();
@@ -1634,8 +1661,8 @@ async function main() {
             // starting over: confirm with a second press, then wipe the saves
             if (Date.now() > armed) {
                 armed = Date.now() + 4000;
-                playBtn.textContent = started ? "Tap again: erase this island" : "Tap again: erase saved island";
-                setTimeout(() => { if (Date.now() >= armed) playBtn.textContent = "New island"; }, 4100);
+                playBtn.textContent = `Tap again: erase ${started ? "this" : "saved"} ${land()}`;
+                setTimeout(() => { if (Date.now() >= armed) playBtn.textContent = `New ${land()}`; }, 4100);
                 return;
             }
             noSave = true;
@@ -1697,7 +1724,7 @@ async function main() {
         });
     };
     // the island is built: one more click starts it (pointer lock, fullscreen, audio and VR all need a click)
-    const ready = (wantVR: boolean, text = "Your island is ready.") => prewarm(() => readyNow(wantVR, text));
+    const ready = (wantVR: boolean, text = `Your ${land()} is ready.`) => prewarm(() => readyNow(wantVR, text));
     const readyNow = (wantVR: boolean, text: string) => {
         diagStage("ready screen");
         if (params.has("go")) { begin(); return; }
@@ -1731,7 +1758,7 @@ async function main() {
         noSave = true;
         try { sync?.session.close(); } catch { /* already gone */ }
         const u = new URL(location.href);
-        for (const k of ["join", "go"]) u.searchParams.delete(k);
+        for (const k of ["join", "go", "planet"]) u.searchParams.delete(k);
         leaving = true; location.assign(u.toString());
     });
 
@@ -1805,7 +1832,7 @@ async function main() {
         // off a friend's island: back to the main menu, where Continue brings your own island back (your character on
         // theirs is kept for next time)
         if (guestWorld) { noSave = true; (leaving = true, location.reload()); return; }
-        game.hud.message("You left the room. Your island is yours alone again.");
+        game.hud.message(`You left the room. Your ${land()} is yours alone again.`);
     };
     const attach = (session: Session, snap?: unknown) => {
         if (sync) { sync.detach(); sync.avatars.clear(); }
@@ -1888,7 +1915,7 @@ async function main() {
             if (!started && saved) loadSaved();
             // the same island gets the same room code every time it is hosted (if it is free), so friends can come back
             // with the code they already have
-            const roomKey = `castaway.room.${wid}`, old = getPref(roomKey) ?? undefined, pvp = $<HTMLInputElement>("mp-pvp").checked;
+            const roomKey = `castaway.room.${wid}`, kept = getPref(roomKey) ?? undefined, old = kept && isPlanetCode(kept) === PLANET.on ? kept : undefined, pvp = $<HTMLInputElement>("mp-pvp").checked;
             let session: Session;
             try { session = await Session.host(netKind, myName(), pvp, wid, old); }
             catch (e) { if (!old) throw e; session = await Session.host(netKind, myName(), pvp, wid); }
@@ -1897,7 +1924,7 @@ async function main() {
             guestWorld = false;
             attach(session);
             say(`Room code <b>${session.code}</b><br>Friends open this page, tap Multiplayer, and enter it.`);
-            if (started) game.hud.message(`Your island is open to friends: room code ${session.code}. They tap Multiplayer and enter it.`);
+            if (started) game.hud.message(`Your ${land()} is open to friends: room code ${session.code}. They tap Multiplayer and enter it.`);
             if (!started) ready(wantVR, `Room ${session.code} is open. Friends tap Multiplayer and enter this code.`);
             return null;
         } catch (e) {
@@ -1910,6 +1937,17 @@ async function main() {
     const doJoin = async (raw: string, wantVR = false) => {
         const code = cleanCode(raw);
         if (code.length < 5) { say("Enter the 5-letter room code", true); return "Enter the 5-letter room code"; }
+        // (a room on the other kind of world: this page has built the wrong one, so it starts again with the right one)
+        if (isPlanetCode(code) !== PLANET.on) {
+            if (vrActive()) return `That room is ${PLANET.on ? "an island" : "a planet"}. Leave VR and join it from the main menu.`;
+            if (started && !guestWorld) doSave();
+            noSave = true;
+            const u = new URL(location.href);
+            for (const k of ["go", "auto", "host", "planet"]) u.searchParams.delete(k);
+            u.searchParams.set("join", code);
+            leaving = true; location.assign(u.toString());
+            return null;
+        }
         const b = $<HTMLButtonElement>("mp-join");
         b.disabled = true;
         say("Joining…");
@@ -1948,7 +1986,7 @@ async function main() {
             gfx: () => ({ pref: getPref("castaway.quality") ?? "auto", custom: { ...gfx } }),
             gfxPreview: (pref, custom) => pickQuality(pref, custom),
             dev: devMode ? devTools : undefined,
-            applyGfx: (pref, custom) => game.hud.message(applyGfx(pref, custom) === "Applied." ? "Graphics applied." : "Rebuilding the island for that…"),
+            applyGfx: (pref, custom) => game.hud.message(applyGfx(pref, custom) === "Applied." ? "Graphics applied." : `Rebuilding the ${land()} for that…`),
             chat: (t) => { if (sync) { sync.sendChat(t); chat.add("You", "#ffffff", t); } else game.hud.message("Host or join a room to chat"); },
             pingAt: (x, z) => { if (sync) sync.pingAt(x, z); else game.hud.message("Pings are for rooms with friends"); },
             players: () => {
@@ -1976,7 +2014,7 @@ async function main() {
     const vrBox = () => headset;
     switch (startWith) {
         // (in a headset, straight into VR)
-        case "continue": if (loadSaved()) ready(headset, "Your island is ready."); break;
+        case "continue": if (loadSaved()) ready(headset); break;
         case "play": if (saved) eraseSaves(); ready(headset); break;
         case "play-vr": if (saved) loadSaved(); ready(true); break;
         case "mp-host": void doHost(vrBox()); break;

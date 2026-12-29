@@ -6,6 +6,7 @@
 // surface: down below it is calm. If the giant wave does get you, the sub washes up off the beach, like a raft.
 // Multiplayer: seats are claimed by whoever sits first (event 'su' / op 'seat'); the driver moves the sub and tells the
 // others ('mv'); everyone's avatar is placed exactly in their seat. Subs are part of the world save and the join snapshot.
+import { PLANET } from './planet';
 import * as THREE from 'three';
 import { heightAt } from './island';
 import { keepInSea } from './arctic';
@@ -536,7 +537,7 @@ export class Subs {
       }
       if (at) break;
     }
-    if (!at) { const R = 260; at = [Math.cos(a0) * R, Math.sin(a0) * R, Math.atan2(-Math.cos(a0), -Math.sin(a0))]; }
+    if (!at) { const R = PLANET.on ? 80 : 260; at = [Math.cos(a0) * R, Math.sin(a0) * R, Math.atan2(-Math.cos(a0), -Math.sin(a0))]; }
     this.warp(s, at[0], at[1], at[2]);
     if (!remote) this.onEvent?.({ op: 'warp', n: s.nid, x: +at[0].toFixed(2), z: +at[1].toFixed(2), r: +at[2].toFixed(3) });
   }

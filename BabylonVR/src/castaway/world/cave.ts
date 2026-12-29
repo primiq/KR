@@ -4,6 +4,7 @@
 // the same caves; only what has been mined / opened is remembered.
 // Babylon port: generation is Castaway's, unchanged; the materials are named stand-ins that render/mirror.ts swaps for
 // Babylon ones (see caveMaterial in game/underground.ts), and the point lights are copied onto Babylon lights each frame.
+import { PLANET, planetSpot } from './planet';
 import * as THREE from 'three';
 import { edgeTable, triTable } from 'three/examples/jsm/objects/MarchingCubes.js';
 import { mulberry32 } from '../core/noise';
@@ -41,10 +42,10 @@ const binKey = (ix: number, iy: number, iz: number) => ((ix + 64) * 128 + (iz + 
 
 /** Where the cave shafts open on the surface (shared so the surface buildings can keep clear of them). */
 function pickEntrancePoints(rnd: () => number): Entrance[] {
-  const want = 9, out: Entrance[] = [];
+  const want = PLANET.on ? 16 : 9, out: Entrance[] = [];
   for (let tries = 0; tries < 6000 && out.length < want; tries++) {
     const r = 30 + rnd() * 165, a = rnd() * Math.PI * 2;
-    const x = Math.cos(a) * r, z = Math.sin(a) * r, h = baseHeightAt(x, z);
+    const [x, z] = PLANET.on ? planetSpot(rnd, 25) : [Math.cos(a) * r, Math.sin(a) * r], h = baseHeightAt(x, z);
     if (h < 3.6 || h > 20) continue;
     if (slopeAt(x, z, 2) > 0.45 || rockiness(x, z) > 0.2 || h > 40) continue;
     if (out.some((e) => Math.hypot(e.x - x, e.z - z) < 70)) continue;
@@ -81,7 +82,7 @@ export class CaveNet {
 
   private pickEntrances() { this.entrances.push(...pickEntrancePoints(this.rnd)); }
 
-  private inland(x: number, z: number) { return baseHeightAt(x, z) > 2.2 && Math.hypot(x, z) < 235; }
+  private inland(x: number, z: number) { return baseHeightAt(x, z) > 2.2 && (PLANET.on ? Math.max(Math.abs(x), Math.abs(z)) < 400 : Math.hypot(x, z) < 235); }
 
   private add(s: Seg) {
     this.segs.push(s);
@@ -121,7 +122,8 @@ export class CaveNet {
       for (let t = 0; t < 7; t++) {
         nx = x + Math.cos(ang) * Math.cos(pitch) * L; ny = y + Math.sin(pitch) * L; nz = z + Math.sin(ang) * Math.cos(pitch) * L;
         if (this.inland(nx, nz)) { ok = true; break; }
-        ang = Math.atan2(-z, -x) + (this.rnd() - 0.5) * 1.3;
+        // (back towards the middle of the island; on the planet, away from the shore or the edge it has come to)
+        ang = PLANET.on ? ang + 0.9 : Math.atan2(-z, -x) + (this.rnd() - 0.5) * 1.3;
       }
       if (!ok) break;
       const nr = clamp(r + (this.rnd() - 0.5) * 0.55, 2.3, 3.5);

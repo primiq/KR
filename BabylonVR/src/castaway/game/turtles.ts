@@ -3,9 +3,10 @@
 // the ones left alone hatch half a day later, and the hatchlings mill about the nest for a while before they all scramble
 // down the sand and swim away. The host simulates; clients mirror (like the other wildlife). Nests are saved with the world.
 // Babylon port: Castaway's code, drawn by render/mirror.ts.
+import { PLANET } from '../world/planet';
 import * as THREE from 'three';
 import { Mesher } from '../net/playerModel';
-import { heightAt, slopeAt, rockiness, SEA_LEVEL } from '../world/island';
+import { coast, heightAt, slopeAt, rockiness, SEA_LEVEL } from '../world/island';
 
 /** adult: 0 swim in, 1 crawl up, 2 dig, 3 lay, 4 cover, 5 crawl back, 6 swim off */
 interface Adult { id: number; x: number; z: number; yaw: number; st: number; t: number; nx: number; nz: number; sx: number; sz: number; ex: number; ez: number; nest?: Nest; fx: number }
@@ -82,19 +83,21 @@ export class Turtles {
   // ------------------------------------------------------------------ places
   /** A sandy beach along bearing `theta`: the waterline, a nest site up the sand, and a spot out at sea. */
   private beach(theta: number) {
-    const dx = Math.cos(theta), dz = Math.sin(theta);
-    let r = 372;
-    while (r > 40 && heightAt(dx * r, dz * r) < SEA_LEVEL) r -= 0.5;
+    const dx = Math.cos(theta), dz = Math.sin(theta), at = (r: number) => coast(dx, dz, r), H = (r: number) => { const p = at(r); return heightAt(p.x, p.z); };
+    let r = PLANET.on ? 335 : 372;
+    while (r > 40 && H(r) < SEA_LEVEL) r -= 0.5;
     if (r <= 40) return null;
+    const steep = (p: { x: number; z: number }) => slopeAt(p.x, p.z) > 0.22 || rockiness(p.x, p.z) > 0.25;
     // a gentle sandy slope: no cliffs, no rocks, the sea right there
-    for (let k = 1; k <= 5; k++) { const q = r - k * 2.5; if (slopeAt(dx * q, dz * q) > 0.22 || rockiness(dx * q, dz * q) > 0.25) return null; }
-    let d = 5, nx = 0, nz = 0;
-    for (; d < 30; d += 0.5) { nx = dx * (r - d); nz = dz * (r - d); const h = heightAt(nx, nz); if (h > 1.0) break; }
-    const h = heightAt(nx, nz);
-    if (d >= 30 || h > 2.1 || slopeAt(nx, nz) > 0.22 || rockiness(nx, nz) > 0.25) return null;
+    for (let k = 1; k <= 5; k++) if (steep(at(r - k * 2.5))) return null;
+    let d = 5;
+    for (; d < 30; d += 0.5) if (H(r - d) > 1.0) break;
+    const n = at(r - d);
+    if (d >= 30 || heightAt(n.x, n.z) > 2.1 || steep(n)) return null;
     let o = 10;
-    while (o < 60 && heightAt(dx * (r + o), dz * (r + o)) > -1.0) o += 2;
-    return { nx, nz, ex: dx * r, ez: dz * r, sx: dx * (r + o), sz: dz * (r + o) };
+    while (o < 60 && H(r + o) > -1.0) o += 2;
+    const e = at(r), s = at(r + o);
+    return { nx: n.x, nz: n.z, ex: e.x, ez: e.z, sx: s.x, sz: s.z };
   }
 
   private arrive(players: { x: number; z: number }[]) {
@@ -102,7 +105,7 @@ export class Turtles {
     for (let attempt = 0; attempt < 60; attempt++) {
       // usually somewhere a player might see them, otherwise anywhere round the island
       const p = near.length && attempt < 40 ? near[Math.floor(Math.random() * near.length)] : null;
-      const base = p ? Math.atan2(p.z, p.x) + (Math.random() - 0.5) * 0.9 : Math.random() * Math.PI * 2;
+      const base = p ? Math.atan2(p.z, p.x) + (PLANET.on ? Math.PI : 0) + (Math.random() - 0.5) * 0.9 : Math.random() * Math.PI * 2;
       const first = this.beach(base);
       if (!first) continue;
       const n = 3 + Math.floor(Math.random() * 3), R = Math.hypot(first.ex, first.ez);

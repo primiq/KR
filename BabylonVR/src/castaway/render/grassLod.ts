@@ -1,3 +1,4 @@
+import { PLANET } from "../world/planet";
 import { type Material, MaterialPluginBase, type MaterialDefines, ShaderLanguage, type UniformBuffer } from "@babylonjs/core";
 import { VELOCITY_FIX } from "./velocity";
 
@@ -61,7 +62,7 @@ export class GrassLodPlugin extends MaterialPluginBase {
 #ifdef GRASSLOD
 {
     vec3 gO = finalWorld[3].xyz;
-    float gD = distance(gO.xz, vEyePosition.xz);
+${PLANET.on ? "    gO.xz = pbNear(gO.xz, gO.xz);\n" : ""}    float gD = distance(gO.xz, vEyePosition.xz);
     float r0 = grassRing.x, r1 = grassRing.y, rf = grassRing.z, mode = grassRing.w;
     // the cross-fade bands: the last fifth before a ring's inner line (it fades in) and its outer line (its keepers fade
     // out). Both sides of a line work it out from the same tuft and the same distance, so they always add up to one.

@@ -1,16 +1,19 @@
 import { heightAt } from '../world/island';
 import { featuresNear, SEA_END, SEA_START, type SeaFeature } from '../world/seafeatures';
 import { BERG_R0, GATE, ICE_R0, iceNear, landShore, OUTER, wallR } from '../world/arctic';
+import { PLANET, PLANET_P, wrap } from '../world/planet';
 import { getPref, setPref } from '../core/prefs';
 
-const R = 335;          // the map covers [-R, R] metres on both axes (north = -Z, east = +X)
-const RES = 336;        // terrain texture size (2 m per pixel)
+let R = 335;          // the map covers [-R, R] metres on both axes (north = -Z, east = +X)
+let RES = 336;        // terrain texture size (2 m per pixel)
 const CELL = 12;        // metres per "seen" cell
-const NC = Math.ceil((2 * R) / CELL);
+let NC = Math.ceil((2 * R) / CELL);
 const REVEAL = 62;      // how far around you the map is uncovered
 /** how far out the map zooms (the whole sea to its edge), and where the island map becomes a sea chart */
-const ZMIN = (2 * R) / (2.1 * OUTER);
-export const MAP_ZMIN = ZMIN;
+let ZMIN = (2 * R) / (2.1 * OUTER);
+export let MAP_ZMIN = ZMIN;
+/** the planet's map: the whole of it on one sheet, joined up with itself all round (world/planet.ts) */
+function planetMap() { R = PLANET_P / 2; RES = 420; NC = Math.ceil((2 * R) / CELL); ZMIN = MAP_ZMIN = 1; }
 const CHART = 0.75;
 
 export interface MapMarkers {
@@ -29,7 +32,7 @@ const css = (v: string, fb: string) => getComputedStyle(document.documentElement
 
 /** Compass strip + a fog-of-war map. The terrain image is drawn once in the background, in slices. */
 export class MapView {
-  private terrain = document.createElement('canvas');
+  private terrain = (PLANET.on && planetMap(), document.createElement('canvas'));
   private fog = document.createElement('canvas');
   private tctx = this.terrain.getContext('2d')!;
   private fctx = this.fog.getContext('2d')!;
@@ -128,7 +131,12 @@ export class MapView {
     this.heights = null;
   }
 
+  /** (near the edge of the planet's map, the far edge comes clear too) */
   private reveal(x: number, z: number) {
+    if (!PLANET.on) { this.clear(x, z); return; }
+    for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) { const a = x + i * PLANET_P, b = z + j * PLANET_P; if (Math.abs(a) < R + REVEAL && Math.abs(b) < R + REVEAL) this.clear(a, b); }
+  }
+  private clear(x: number, z: number) {
     const k = RES / (2 * R);
     const px = (x + R) * k, py = (z + R) * k, rr = REVEAL * k;
     const g = this.fctx.createRadialGradient(px, py, rr * 0.55, px, py, rr);
@@ -154,7 +162,7 @@ export class MapView {
     this.open = o;
     this.root.classList.toggle('hidden', !o);
     // (out at sea, off the island map: a chart a few kilometres across round you)
-    if (o) { this.follow = true; this.zoom = Math.hypot(this.last.x, this.last.z) > R ? (2 * R) / 3200 : 1.6; this.size(); this.draw(); }
+    if (o) { this.follow = true; this.zoom = !PLANET.on && Math.hypot(this.last.x, this.last.z) > R ? (2 * R) / 3200 : 1.6; this.size(); this.draw(); }
   }
 
   private size() {
@@ -262,8 +270,8 @@ export class MapView {
   get zoomLevel() { return this.zoom; }
   /** map position (metres) under a point of the square map, u/v in 0..1 */
   toWorld(u: number, v: number) {
-    const view = (2 * R) / this.zoom;
-    return { x: this.cx - view / 2 + u * view, z: this.cz - view / 2 + v * view };
+    const view = (2 * R) / this.zoom, x = this.cx - view / 2 + u * view, z = this.cz - view / 2 + v * view;
+    return PLANET.on ? { x: wrap(x), z: wrap(z) } : { x, z };
   }
 
   /** the sea chart: rings of sea round the island out to the end of the sea, drawn as the player would describe them */
@@ -333,18 +341,23 @@ export class MapView {
     const x0 = this.cx - view / 2, z0 = this.cz - view / 2;
     const sc = S / view;                              // px per metre
     c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
-    const X = (x: number) => (x - x0) * sc, Z = (z: number) => (z - z0) * sc;
+    // (on the planet everything shows at its copy nearest the middle of the sheet)
+    const X = (x: number) => (PLANET.on ? wrap(x - this.cx) + view / 2 : x - x0) * sc, Z = (z: number) => (PLANET.on ? wrap(z - this.cz) + view / 2 : z - z0) * sc;
     const u = S / 560;
     // the sea chart round the island (zoomed out): the islets, the ice, the Arctic and its wall
     if (this.zoom < 1) this.chart(c, S, X, Z, sc, u);
-    c.drawImage(this.terrain, X(-R), Z(-R), 2 * R * sc, 2 * R * sc);
-    c.drawImage(this.fog, X(-R), Z(-R), 2 * R * sc, 2 * R * sc);
+    const reps = PLANET.on ? [-1, 0, 1] : [0], W = 2 * R * sc;
+    for (const i of reps) for (const j of reps) {
+      const px = (i * 2 * R - R - x0) * sc, py = (j * 2 * R - R - z0) * sc;
+      if (px > S || py > S || px + W < 0 || py + W < 0) continue;
+      c.drawImage(this.terrain, px, py, W, W); c.drawImage(this.fog, px, py, W, W);
+    }
 
     // the grid: lines every 100 m, or 1 km, 5 km... as you zoom out
     const step = [100, 500, 1000, 2000, 5000].find((g) => g * sc >= 46) ?? 5000;
     c.strokeStyle = 'rgba(255,255,255,.12)'; c.lineWidth = 1;
-    for (let g = Math.ceil((x0) / step) * step; g < x0 + view; g += step) { c.beginPath(); c.moveTo(X(g), 0); c.lineTo(X(g), S); c.stroke(); }
-    for (let g = Math.ceil((z0) / step) * step; g < z0 + view; g += step) { c.beginPath(); c.moveTo(0, Z(g)); c.lineTo(S, Z(g)); c.stroke(); }
+    for (let g = Math.ceil((x0) / step) * step; g < x0 + view; g += step) { const q = (g - x0) * sc; c.beginPath(); c.moveTo(q, 0); c.lineTo(q, S); c.stroke(); }
+    for (let g = Math.ceil((z0) / step) * step; g < z0 + view; g += step) { const q = (g - z0) * sc; c.beginPath(); c.moveTo(0, q); c.lineTo(S, q); c.stroke(); }
 
     const icon = (x: number, z: number, col: string, r: number, ring = '#102024') => {
       const px = X(x), py = Z(z);

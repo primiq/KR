@@ -1,6 +1,7 @@
 // Transports for the multiplayer session. A Link is one reliable, ordered, JSON message pipe between two peers.
 //  - 'peer':  WebRTC data channels via PeerJS (needs the page to be hosted somewhere that allows it)
 //  - 'local': BroadcastChannel between tabs of the same browser (for testing without any network)
+import { PLANET } from '../world/planet';
 import type { DataConnection } from 'peerjs';
 
 /** PeerJS itself, fetched when a room is opened or joined (a tenth of the game's own code, and most play alone) */
@@ -24,7 +25,12 @@ export interface Room {
 export type TransportKind = 'peer' | 'local';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const newCode = () => Array.from({ length: 5 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
+/** a room's code. A planet's begin with a P and an island's never do, so whoever joins builds the right world */
+export const newCode = (): string => {
+  const c = Array.from({ length: 5 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
+  return PLANET.on ? 'P' + c.slice(1) : isPlanetCode(c) ? newCode() : c;
+};
+export const isPlanetCode = (c: string) => c.startsWith('P');
 export const cleanCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 
 /** Turn PeerJS error objects into something a player can act on. */

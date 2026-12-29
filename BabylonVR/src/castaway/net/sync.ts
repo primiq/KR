@@ -1,5 +1,6 @@
 // Glue between the game and a Session: turns local world changes into events, applies other players' events,
 // builds / applies the join snapshot and drives the remote avatars. Ported from Castaway (same event keys).
+import { onPlanet, wrap } from "../world/planet";
 import { type Scene, Vector3 } from "@babylonjs/core";
 import type { Game } from "../game/game";
 import type { FaunaTarget } from "../game/fauna";
@@ -155,7 +156,7 @@ export class WorldSync {
             fauna.onBlood = (x, y, z, n) => { blood?.(x, y, z, n); session.sendEvent({ k: "ab", x: +x.toFixed(1), y: +y.toFixed(1), z: +z.toFixed(1), n }); };
             fauna.onKill = (a) => session.sendEvent({ k: "ak", i: fauna.indexOf(a), by: this.lastHitter, nm: a.def.name });
             session.onFast = () => {
-                const near = (x: number, z: number) => this.targets().some((t) => Math.hypot(t.x - x, t.z - z) < 135);
+                const near = (x: number, z: number) => this.targets().some((t) => (onPlanet(t.x, t.z) ? Math.hypot(wrap(t.x - x), wrap(t.z - z)) : Math.hypot(t.x - x, t.z - z)) < 135);
                 session.sendEvent({ k: "an", r: fauna.exportState(near) });
                 session.sendEvent({ k: "sk", r: game.stalkers.exportState() });
                 if (game.under.air) session.sendEvent({ k: "bl", r: game.under.air.balloons.exportState() });
@@ -179,9 +180,9 @@ export class WorldSync {
         const versions = (p: PlayerInfo) => {
             const mine = buildNo(__CASTAWAY_VERSION__), theirs = buildNo(p.bv);
             if (!mine || !theirs || mine === theirs) return;
-            game.hud.message(theirs > mine ? `${p.name} has a newer version of the game: reload the page to update (your island is saved).` : `${p.name} is on an older version of the game: they should reload the page.`);
+            game.hud.message(theirs > mine ? `${p.name} has a newer version of the game: reload the page to update (your game is saved).` : `${p.name} is on an older version of the game: they should reload the page.`);
         };
-        session.onJoin = (p) => { game.hud.message(`${p.name} joined the island`); versions(p); };
+        session.onJoin = (p) => { game.hud.message(`${p.name} joined you`); versions(p); };
         for (const p of session.players.values()) if (p.id !== session.myId) versions(p);
         session.onLeave = (p) => {
             game.hud.message(`${p.name} left`);

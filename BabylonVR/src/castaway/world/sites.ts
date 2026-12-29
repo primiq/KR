@@ -1,9 +1,10 @@
 // Surface points of interest: ruined huts dotted around the island and a couple of shipwrecks on the beaches, each with a chest.
 // Placement is a pure function of the terrain (so every player gets the same sites); the vegetation keeps clear of them.
 // Babylon port: drawn by render/mirror.ts (the image-based sky light gives the fill Castaway faked with emissive).
+import { PLANET, planetSpot } from './planet';
 import * as THREE from 'three';
 import { mulberry32 } from '../core/noise';
-import { heightAt, slopeAt } from './island';
+import { coast, heightAt, slopeAt } from './island';
 import { Mesher } from '../net/playerModel';
 import { caveEntranceXZ } from './cave';
 import type { Zone, ColliderGrid } from './vegetation';
@@ -22,8 +23,8 @@ export function planSites(spawn: { x: number; z: number }, avoid: Zone[]): SiteP
     caves.every((c) => Math.hypot(x - c.x, z - c.z) > 16) && out.every((s) => Math.hypot(x - s.x, z - s.z) > minSite);
 
   // ruined huts: flat, dry, inland ground
-  for (let tries = 0; tries < 9000 && out.filter((s) => s.kind === 'hut').length < HUTS; tries++) {
-    const a = rnd() * Math.PI * 2, r = 35 + rnd() * 150, x = Math.cos(a) * r, z = Math.sin(a) * r;
+  for (let tries = 0; tries < 9000 && out.filter((s) => s.kind === 'hut').length < (PLANET.on ? HUTS * 2 : HUTS); tries++) {
+    const a = rnd() * Math.PI * 2, r = 35 + rnd() * 150, [x, z] = PLANET.on ? planetSpot(rnd, 16) : [Math.cos(a) * r, Math.sin(a) * r];
     const h = heightAt(x, z);
     if (h < 2.2 || h > 14) continue;
     if (!clear(x, z, 55)) continue;
@@ -37,13 +38,13 @@ export function planSites(spawn: { x: number; z: number }, avoid: Zone[]): SiteP
   }
   // shipwrecks: where the beach meets shallow water
   for (let tries = 0; tries < 400 && out.filter((s) => s.kind === 'wreck').length < WRECKS; tries++) {
-    const a = rnd() * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+    const a = rnd() * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a), H = (r: number) => { const p = coast(dx, dz, r); return heightAt(p.x, p.z); };
     let r0 = -1;
-    for (let r = 335; r > 30; r -= 1) if (heightAt(dx * r, dz * r) >= 0.2) { r0 = r; break; }
+    for (let r = 335; r > 30; r -= 1) if (H(r) >= 0.2) { r0 = r; break; }
     if (r0 < 0) continue;
-    const x = dx * (r0 + 3.5), z = dz * (r0 + 3.5), h = heightAt(x, z);
+    const { x, z } = coast(dx, dz, r0 + 3.5), h = heightAt(x, z);
     if (h > 0.1 || h < -1.6) continue;
-    const back = heightAt(dx * (r0 - 4), dz * (r0 - 4));
+    const back = H(r0 - 4);
     if (back < 0.3 || back > 3 || slopeAt(x, z, 3) > 0.3) continue;
     if (!clear(x, z, 80)) continue;
     out.push({ id: `S${out.length}`, kind: 'wreck', x, z, yaw: Math.atan2(-dz, dx) + Math.PI / 2 + (rnd() - 0.5) * 0.7, r: 9 });

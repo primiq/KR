@@ -6,7 +6,8 @@ import { clamp, mulberry32 } from "../core/noise";
 import { shakeFoliage } from "../render/foliage";
 import { Inst, LodField, shadowCasters } from "../render/inst";
 import { rockMaterial, solid } from "../render/materials";
-import { heightAt, RIVER_SPRING, slopeAt } from "../world/island";
+import { onPlanet, PLANET, planetSpot, wrap } from "../world/planet";
+import { findSpawn, heightAt, RIVER_SPRING, slopeAt } from "../world/island";
 import type { Vegetation, Zone } from "../world/vegetation";
 import { type ItemId } from "./items";
 import type { ResNode } from "./nodes";
@@ -333,7 +334,7 @@ export class PickupField {
     private free = new Map<string, number[]>();
     private used = new Map<string, Uint8Array>();
     private dummy = new THREE.Object3D();
-    private readonly CAP = 140;
+    private readonly CAP = PLANET.on ? 260 : 140;
     /** how far away things on the ground are still drawn (m) */
     static reach = 80;
     readonly byId = new Map<string, Pickup>();
@@ -372,6 +373,8 @@ export class PickupField {
     }
 
     spawn(id: ItemId, count: number, x: number, y: number, z: number, dur?: number, nid?: string, silent = false, look?: "frozen_log"): Pickup | null {
+        // (thrown over the line where the planet's map joins up: it lands on this side of it)
+        if (onPlanet(x, z)) { x = wrap(x); z = wrap(z); }
         const key = look ?? id, m = this.meshFor(key), f = this.free.get(key)!;
         const index = f.pop();
         if (index === undefined) return null;
@@ -438,12 +441,12 @@ export class PickupField {
 export interface Spring { x: number; y: number; z: number }
 
 /** Picks flat spots in the hills for freshwater springs. Pure function so vegetation can keep clear of them. */
-export function planSprings(spawn: { x: number; z: number }, want = 4): Zone[] {
+export function planSprings(spawn: { x: number; z: number }, want = PLANET.on ? 11 : 4): Zone[] {
     const rnd = mulberry32(555);
     const out: Zone[] = [];
     for (let tries = 0; tries < 6000 && out.length < want; tries++) {
         const a = rnd() * Math.PI * 2, r = 25 + rnd() * 165;
-        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const [x, z] = PLANET.on ? planetSpot(rnd, 14) : [Math.cos(a) * r, Math.sin(a) * r];
         const h = heightAt(x, z);
         if (h < 4 || h > 24) continue;
         if (Math.hypot(x - spawn.x, z - spawn.z) < 70) continue;
@@ -457,7 +460,7 @@ export function planSprings(spawn: { x: number; z: number }, want = 4): Zone[] {
         }
         if (flat) out.push({ x, z, r: 4.5 });
     }
-    if (RIVER_SPRING) out.push({ x: RIVER_SPRING.x, z: RIVER_SPRING.z, r: 4.5 });
+    if (RIVER_SPRING && !PLANET.on) out.push({ x: RIVER_SPRING.x, z: RIVER_SPRING.z, r: 4.5 });
     return out;
 }
 
@@ -553,7 +556,7 @@ export class Resources {
         const rnd = mulberry32(4242);
         let coconuts = 0;
         for (const p of this.veg.palmPlacements) {
-            if (coconuts >= 130) break;
+            if (coconuts >= (PLANET.on ? 300 : 130)) break;
             if (rnd() > 0.45) continue;
             for (let k = 0; k < 1 + (rnd() < 0.4 ? 1 : 0); k++) {
                 const a = rnd() * Math.PI * 2, r = 0.8 + rnd() * 2.2;
@@ -563,14 +566,16 @@ export class Resources {
             }
         }
         let stones = 0, sticks = 0, fibers = 0;
-        for (let i = 0; i < 6000 && (stones < 50 || sticks < 50 || fibers < 60); i++) {
+        // (the planet has four times the ground; its first few of each lie within a short walk of where you wake)
+        const most = PLANET.on ? 110 : 50, mostF = PLANET.on ? 115 : 60, sp = findSpawn();
+        for (let i = 0; i < 6000 && (stones < most || sticks < most || fibers < mostF); i++) {
             const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 215;
-            const x = Math.cos(a) * r, z = Math.sin(a) * r, h = heightAt(x, z);
+            const [x, z] = !PLANET.on ? [Math.cos(a) * r, Math.sin(a) * r] : i % 4 ? planetSpot(rnd) : [sp.x + Math.cos(a) * r * 0.35, sp.z + Math.sin(a) * r * 0.35], h = heightAt(x, z);
             if (h < 1.2 || h > 22 || slopeAt(x, z) > 0.45) continue;
             const k = rnd();
-            if (k < 0.3) { if (stones < 50 && this.pickups.spawn("stone", 2, x, h, z)) stones++; }
-            else if (k < 0.6) { if (sticks < 50 && this.pickups.spawn("wood", 3, x, h, z)) sticks++; }
-            else if (fibers < 60 && this.pickups.spawn("fiber", 3, x, h, z)) fibers++;
+            if (k < 0.3) { if (stones < most && this.pickups.spawn("stone", 2, x, h, z)) stones++; }
+            else if (k < 0.6) { if (sticks < most && this.pickups.spawn("wood", 3, x, h, z)) sticks++; }
+            else if (fibers < mostF && this.pickups.spawn("fiber", 3, x, h, z)) fibers++;
         }
         // coconuts under the open sea islets' palms (after everything else, so the island's pickups keep their numbers)
         for (const p of this.veg.isletPalms) {

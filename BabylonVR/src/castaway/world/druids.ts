@@ -15,6 +15,7 @@
 // wrench, and swung procedurally (run, hop, flinch, look about, death). (He replaced a borrowed character in 2026-11.)
 // Babylon port: Castaway's code, drawn by render/mirror.ts. The stones are named 'druidRock' (the Babylon rock material),
 // the carvings 'rune' and the funnel 'vortex' (their glow shaders are in world/druidView.ts).
+import { PLANET } from './planet';
 import * as THREE from 'three';
 import { heightAt, slopeAt } from './island';
 import type { ColliderGrid, Collider } from './vegetation';
@@ -185,9 +186,9 @@ export class Druids {
   /** the flattest clear spot on the hilltop nearest the middle of the island (the same for everybody) */
   private pickSite() {
     let best = { x: 0, z: 0, s: 1e9 };
-    const tmp: Collider[] = [];
+    const tmp: Collider[] = [], ox = PLANET.on ? -205 : 0, oz = PLANET.on ? -175 : 0;
     for (let r = 0; r <= 40; r += 2) for (let a = 0; a < Math.PI * 2; a += r ? 2 / r : 7) {
-      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const x = ox + Math.cos(a) * r, z = oz + Math.sin(a) * r;
       let lo = 1e9, hi = -1e9;
       for (let k = 0; k < 12; k++) { const b = (k / 12) * Math.PI * 2; for (const d of [3, 6, R + 1]) { const h = heightAt(x + Math.cos(b) * d, z + Math.sin(b) * d); lo = Math.min(lo, h); hi = Math.max(hi, h); } }
       tmp.length = 0; this.colliders.near(x, z, R + 2.5, tmp);

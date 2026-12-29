@@ -335,6 +335,15 @@ body.inwarp #bottom, body.inwarp #compass, body.inwarp #prompt, body.inwarp #cro
         settings, the version at the foot */
 #menu .menu-inner { width: min(420px, 92vw); padding: 28px 0 18px; }
 #menu .menu-main { display: flex; flex-direction: column; align-items: stretch; gap: 12px; margin-top: 26px; }
+/* which world: the island or the small planet (index.html, main.ts) */
+#menu .world-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#menu .world-pick.hidden { display: none; }
+#menu .world-pick button { display: flex; flex-direction: column; align-items: center; gap: 3px; margin: 0; padding: 10px 8px 11px; border-radius: 16px; border: 2px solid rgba(255,255,255,.16); background: rgba(8,28,36,.34); color: #fff; font: 13px system-ui, sans-serif; cursor: pointer; transition: border-color .15s, background .15s; }
+#menu .world-pick button:hover { border-color: rgba(255,255,255,.4); }
+#menu .world-pick button.on { border-color: var(--accent); background: rgba(47,213,196,.2); }
+#menu .world-pick svg { width: 54px; height: 36px; }
+#menu .world-pick b { font-size: 17px; }
+#menu .world-pick small { font-size: 12px; line-height: 1.25; opacity: .82; }
 #menu .mbtn { width: 100%; margin: 0; padding: 16px 20px; border-radius: 16px; border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.1); color: #fff; font: 700 19px system-ui, sans-serif; letter-spacing: .02em; cursor: pointer; box-shadow: none; transition: transform .12s, background .12s; }
 #menu .mbtn:hover { background: rgba(255,255,255,.18); transform: translateY(-1px); }
 #menu .mbtn.primary { background: var(--accent); color: #032; border-color: transparent; box-shadow: 0 10px 30px rgba(47,213,196,.32); }

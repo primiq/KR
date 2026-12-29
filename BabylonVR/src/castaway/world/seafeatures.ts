@@ -1,3 +1,4 @@
+import { PLANET } from './planet';
 // The open sea's layout: past the reef, out to SEA_R, the sea is cut into cells and some cells hold something: a little
 // islet (sand, palms, boulders, maybe ore, maybe a chest: see vegetation.ts planIslets) or the reef a ship was wrecked on. Everything follows from the
 // cell's number (no randomness at run time), so every player has the same sea without anything being sent.
@@ -37,6 +38,7 @@ export function featureIn(i: number, j: number): SeaFeature | null {
   if (c !== undefined) return c;
   let f: SeaFeature | null = null;
   // (somewhere in the middle part of the cell, well clear of its neighbours)
+  if (PLANET.on) return null;
   const x = (i + 0.3 + 0.4 * rand(i, j, 1)) * SEA_CELL, z = (j + 0.3 + 0.4 * rand(i, j, 2)) * SEA_CELL, d = Math.hypot(x, z);
   const roll = rand(i, j, 3);
   if (d > SEA_START && d < SEA_END && roll < 0.3) {

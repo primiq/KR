@@ -10,6 +10,7 @@
 // the same at a distance). A plugin on a PBR material turns the square to face the camera, picks the four views nearest
 // to the direction you see the tree from and blends them, and hands the colour, the cut-out and the surface direction to
 // the PBR lighting: the same sun, moon, sky light, fog and tone mapping as the real trees, so they match at any hour.
+import { PLANET } from "../world/planet";
 import {
     type BaseTexture, Color4, Constants, type Material, MaterialPluginBase, type MaterialDefines, Mesh, PBRMaterial, RenderTargetTexture,
     type Scene, ShaderLanguage, ShaderMaterial, type SubMesh, type UniformBuffer, VertexBuffer, VertexData, type AbstractEngine,
@@ -205,7 +206,7 @@ ${FOL_TINT}
     vec3 cX = finalWorld[0].xyz, cY = finalWorld[1].xyz, cZ = finalWorld[2].xyz;
     float sx = length(cX), sy = length(cY), sz = length(cZ);
     vec3 centre = (finalWorld * vec4(impSphere.xyz, 1.0)).xyz;
-    float rad = impSphere.w * max(sx, max(sy, sz));
+${PLANET.on ? "    centre.xz = pbNear(centre.xz, finalWorld[3].xz);\n" : ""}    float rad = impSphere.w * max(sx, max(sy, sz));
     vec3 toCam = vEyePosition.xyz - centre;
     vec3 dW = normalize(toCam);
     vec3 right = vec3(dW.z, 0.0, -dW.x);

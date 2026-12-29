@@ -59,8 +59,8 @@ export class WindPlugin extends MaterialPluginBase {
     vec3 windBase = finalWorld[3].xyz;
     float windH = clamp((worldPos.y - windBase.y) / windParams.z, 0.0, 1.0);
     float windPhase = dot(windBase.xz, vec2(0.37, 0.21)) + windParams.x;
-    float sway = sin(windPhase * 1.3) * 0.6 + sin(windPhase * 2.9 + worldPos.x * 0.5) * 0.3
-               + sin(windParams.x * 7.0 + worldPos.x * 3.1 + worldPos.z * 2.7) * 0.1;
+    float sway = sin(windPhase * 1.3) * 0.6 + sin(windPhase * 2.9 + worldPos.x * 0.50116) * 0.3
+               + sin(windParams.x * 7.0 + worldPos.x * 3.096721 + worldPos.z * 2.700285) * 0.1;
     worldPos.xz += vec2(sway, sway * 0.6) * windParams.y * windH * windH;
     vPositionW = worldPos.xyz;
 }

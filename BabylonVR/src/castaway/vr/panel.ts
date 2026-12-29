@@ -1,3 +1,4 @@
+import { PLANET } from "../world/planet";
 import "./guiFast";
 import { ImageProcessingConfiguration, Matrix, Mesh, MeshBuilder, Quaternion, type Scene, type StandardMaterial, Vector3, type WebXRInputSource } from "@babylonjs/core";
 import { AA_NAMES, type Antialias, type GfxCustom, type Quality } from "../core/quality";
@@ -703,7 +704,7 @@ export class VRPanel {
         const ap = btn(r4, 600, () => "Apply", () => this.menuActions?.applyGfx(g().pref, g().custom));
         ap.background = SEL;
         ap.color = INK;
-        text("Most changes apply straight away. A new preset or grass range rebuilds the island (saved first): you come straight back to it.", 110, 30);
+        text("Most changes apply straight away. A new preset or grass range rebuilds the world (saved first): you come straight back to it.", 110, 30);
         const devT = text("Developer", 70, 34);
         const r5 = row();
         // (only in developer mode: main gives no dev actions otherwise)
@@ -720,7 +721,7 @@ export class VRPanel {
         this.game.map.boost = t === "map";
         // (out at sea, off the island map: open on a chart a few kilometres round you)
         const p = this.game.player.pos;
-        if (t === "map") this.mapZoom = Math.hypot(p.x, p.z) > 335 ? 670 / 3200 : Math.max(1, this.mapZoom);
+        if (t === "map") this.mapZoom = !PLANET.on && Math.hypot(p.x, p.z) > 335 ? 670 / 3200 : Math.max(1, this.mapZoom);
     }
 
     /** the map: Castaway's map drawn into a canvas of its own; point at it and pull the trigger to ping a spot */

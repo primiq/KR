@@ -1,6 +1,7 @@
 // The island height field. Pure functions so terrain mesh, vegetation placement,
 // player physics and the water shader's depth texture all agree on the same ground.
 import { Noise2D, clamp, smoothstep } from '../core/noise';
+import { onPlanet, PLANET, PLANET_P, planetHeight, planetRock, wrap } from './planet';
 
 /**
  * TEST SWITCH: the "classic" landscape is the island as it was before the sea cliffs, rocky coves, the peak and the waterfall.
@@ -13,7 +14,15 @@ export const CLASSIC = !(typeof location !== 'undefined' && /(^|[?&#])new\b/.tes
 export const SPAWN_THETA = -2.25;
 
 export const SEA_LEVEL = 0;
-export const TERRAIN_SIZE = 760; // metres, centred on the origin
+export let TERRAIN_SIZE = 760; // metres, centred on the origin
+/** chosen in the menu, before the world is built: the island, or the small planet (world/planet.ts) */
+export function setPlanet(on: boolean) { PLANET.on = on; TERRAIN_SIZE = on ? PLANET_P : 760; }
+/**
+ * A point `r` metres out along a bearing, for whatever looks for the coast from the sea inwards (r falling from about 335).
+ * On the planet the sea is in the middle and the land all round it: there the same walk starts in mid sea and goes out, and
+ * the bearing still points from the land to the open water.
+ */
+export function coast(dx: number, dz: number, r: number): { x: number; z: number } { return PLANET.on ? { x: -dx * (340 - r), z: -dz * (340 - r) } : { x: dx * r, z: dz * r }; }
 /** how far the open sea round the island goes (m from the middle): islets and wrecks out to here, then the current turns you
  *  back. (The levels and rooms lie 3 km and more away, out of reach of any boat) */
 export const SEA_R = 2200;
@@ -198,6 +207,7 @@ const RB = (() => {
 })();
 /** Distance to the stream's centre line (large when far). */
 export function riverDist(x: number, z: number): number {
+  if (PLANET.on) return 1e9;
   if (x < RB.x0 || x > RB.x1 || z < RB.z0 || z > RB.z1) return 1e9;
   let best = 1e9;
   for (let i = 0; i < RIVER.length - 1; i++) {
@@ -211,6 +221,7 @@ export function riverDist(x: number, z: number): number {
 }
 
 export function baseHeightAt(x: number, z: number): number {
+  if (onPlanet(x, z)) return planetHeight(x, z);
   if (z > DESERT_FROM_Z && inDesert(x, z)) return groundAt(x, z);
   let h = terrainH(x, z);
   const rd = riverDist(x, z);
@@ -234,6 +245,7 @@ export function baseHeightAt(x: number, z: number): number {
 
 /** 0..1: bare rock rather than sand or grass (cliff faces, cove shelves, the mountain's crown). Slope-based rock is added by the shader. */
 export function rockiness(x: number, z: number): number {
+  if (onPlanet(x, z)) return planetRock(x, z);
   let r = 0;
   if (!CLASSIC) {
     const { w: wc } = cliffW(x, z);
@@ -266,9 +278,9 @@ export function findSpawn(): { x: number; z: number; yaw: number } {
   const theta = SPAWN_THETA;
   const dx = Math.cos(theta), dz = Math.sin(theta);
   for (let r = 330; r > 0; r -= 1) {
-    const x = dx * r, z = dz * r;
+    const { x, z } = coast(dx, dz, r);
     if (heightAt(x, z) > 1.1) {
-      const px = dx * (r - 3), pz = dz * (r - 3);
+      const { x: px, z: pz } = coast(dx, dz, r - 3);
       return { x: px, z: pz, yaw: Math.atan2(-dx, -dz) };
     }
   }
@@ -305,6 +317,7 @@ export function cutBounds(c: Cut) { const m = CUT_FLAT + CUT_BLEND + 0.1; return
 /** True when (x, z) lies on a building slab (plus `margin`): no grass etc. should grow there. */
 export function inCut(x: number, z: number, margin = 0): boolean {
   if (!cutCount) return false;
+  if (onPlanet(x, z)) { x = wrap(x); z = wrap(z); }
   const l = cutCells.get(ck(Math.floor(x / CUT_HASH), Math.floor(z / CUT_HASH)));
   if (!l) return false;
   for (const c of l) if (x > c.x0 - margin && x < c.x1 + margin && z > c.z0 - margin && z < c.z1 + margin) return true;
@@ -314,6 +327,7 @@ export function inCut(x: number, z: number, margin = 0): boolean {
 export function heightAt(x: number, z: number): number {
   let h = baseHeightAt(x, z);
   if (!cutCount) return h;
+  if (onPlanet(x, z)) { x = wrap(x); z = wrap(z); }
   const l = cutCells.get(ck(Math.floor(x / CUT_HASH), Math.floor(z / CUT_HASH)));
   if (!l) return h;
   for (const c of l) {
