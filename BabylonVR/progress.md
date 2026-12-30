@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-12 (the villagers' village: four houses, gifts, swaps)
+Last updated: 2027-01-13 (the camera lens focuses on what you point at)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-12): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-13): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,13 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The lens focuses on what you point at (2027-01-13).** `render/lens.ts` read its picture from `pp.inputTexture`, which is
+  empty when the prepass hands its own picture straight to the lens (`_forcedOutputTexture`): the meter then never ran, the
+  focus stayed at infinity and the exposure did nothing. Now it reads the lent picture first, and nothing blurs until the
+  meter has read once. The focus is the distance most looks round the middle agree on (it was an average, between a small
+  thing and its background), follows about three times faster than the light, and has some slack so the whole subject is
+  sharp. Checked by reading the meter against known distances: Low with every edge smoothing, Medium with contact shadows,
+  High with and without them. See-through things (the villagers' bubble) still take the blur of what is behind them.
 - **The villagers' village (2027-01-12).** `survey()` now returns `homes` (finished houses, nearest first, at most 4): bed and
   light are asked for in the first only, then a new house until there is one each. Villager `i` lives in house `i % homes.length`.
   `GIFTS` (five, one villager gives them when you talk) and `SWAPS` (one a game day with each, in turn; talk to hear it, talk

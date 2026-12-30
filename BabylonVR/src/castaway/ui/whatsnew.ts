@@ -6,6 +6,12 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-13", title: "The camera lens focuses properly",
+        items: [
+            "With the camera lens wide open, what you point at is sharp and the rest melts away. It locks on to one thing instead of landing between it and the background, and gets there faster.",
+        ],
+    },
+    {
         date: "2027-01-12", title: "Build the villagers a village",
         items: [
             "The little villagers on the planet now want a house each. Build up to four near their shelter and they share them out: a real little village.",

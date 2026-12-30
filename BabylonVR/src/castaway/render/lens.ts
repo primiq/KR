@@ -25,7 +25,7 @@ varying vec2 vUV;
 uniform highp sampler2D scenePic;
 uniform highp sampler2D depthSampler;
 uniform vec3 sunUV;       // where the sun is in the picture, z: 1 in front of you
-uniform vec3 how;         // the picture's shape (width over height), how far to follow this time, 1: there is depth
+uniform vec3 how;         // the picture's shape (width over height), unused, 1: there is depth
 void main(void) {
     // the light: read more in the middle than at the edges
     float sum = 0.0, w = 0.0;
@@ -35,14 +35,28 @@ void main(void) {
         vec3 s = min(texture2D(scenePic, p).rgb, vec3(4.0));
         sum += k * log(max(dot(s, vec3(0.2126, 0.7152, 0.0722)), 0.002)); w += k;
     }
-    // the focus: what stands in the middle (your own hands do not count), nearest things first
-    float inv = 0.0, n = 0.0;
-    if (how.z > 0.5) for (int i = 0; i < 13; i++) {
-        float a = float(i) * 2.39996, r = 0.05 * sqrt(float(i) / 13.0);
-        float z = abs(texture2D(depthSampler, vec2(0.5) + vec2(cos(a) / how.x, sin(a)) * r).r);
-        if (z > 0.0 && z < 0.85) continue;
-        float v = z <= 0.0 ? 0.0 : 1.0 / z, k = 0.3 + v;
-        inv += v * k; n += k;
+    // the focus: one thing, what you point at (your own hands do not count). Looks spread out round the middle, and the
+    // distance most of them agree on wins, those nearest the middle counting most and what is in front a little more than
+    // what is behind it. (An average would focus between a small thing and its background, where nothing is)
+    float inv = 0.0, best = -1.0;
+    if (how.z > 0.5) {
+        float V[25];
+        for (int i = 0; i < 25; i++) {
+            float a = float(i) * 2.39996, r = 0.04 * sqrt(float(i) / 25.0);
+            float z = abs(texture2D(depthSampler, vec2(0.5) + vec2(cos(a) / how.x, sin(a)) * r).r);
+            V[i] = z <= 0.0 ? 0.0 : z < 0.85 ? -1.0 : 1.0 / z;
+        }
+        for (int i = 0; i < 25; i++) {
+            if (V[i] < 0.0) continue;
+            float got = 0.0, v = 0.0;
+            for (int j = 0; j < 25; j++) {
+                if (V[j] < 0.0 || abs(V[j] - V[i]) > 0.02 + 0.12 * V[i]) continue;
+                float k = 1.0 / (1.0 + 0.35 * float(j));
+                got += k; v += V[j] * k;
+            }
+            float score = got * (1.0 + 0.5 * V[i] / (V[i] + 0.3));
+            if (score > best) { best = score; inv = v / got; }
+        }
     }
     // the sun: how much of it shows (it is far brighter than anything it could be behind)
     float seen = 0.0;
@@ -51,7 +65,7 @@ void main(void) {
         vec3 s = texture2D(scenePic, sunUV.xy + vec2(cos(a) / how.x, sin(a)) * r).rgb;
         seen += smoothstep(1.6, 4.0, dot(s, vec3(0.333))) / 12.0;
     }
-    gl_FragColor = vec4(sum / w, n > 0.0 ? inv / n : 0.05, seen, how.y);
+    gl_FragColor = vec4(sum / w, best > 0.0 ? inv : 0.05, seen, 1.0);
 }`;
 
 // Sunbeams: where the bright sky round the sun shows between leaves, its light hangs in the damp air this side of them. From
@@ -101,7 +115,9 @@ uniform float beamK;
 // how blurred something z metres off is (radius in pixels, < 0: nearer than the focus)
 float coc(float z, float focus) {
     if (z <= 0.0) return min(lens.x * focus, lens.y);
-    float c = lens.x * (focus - 1.0 / z);
+    // (a little either side of the focus is as sharp: the whole of what you look at, not one slice of it)
+    float c = lens.x * (focus - 1.0 / z), slack = lens.x * (0.09 * focus + 0.006);
+    c = sign(c) * max(0.0, abs(c) - slack);
     // (your hands and what they hold are always sharp, and the ground at your feet melts away only gently)
     return c >= 0.0 ? min(c, lens.y) : max(c * 0.5, -lens.y * 0.75) * smoothstep(0.85, 1.7, z);
 }
@@ -198,7 +214,7 @@ export class CameraLens {
     private n = 1;
     private drawn = false;
     private pic: InternalTexture | null = null;
-    private met: { depth: Texture | null; rate: number } = { depth: null, rate: 1 };
+    private met: { depth: Texture | null; rate: number; pull: number } = { depth: null, rate: 1, pull: 1 };
 
     set(kind: LensKind): void {
         if (kind === this.kind) return;
@@ -217,7 +233,9 @@ export class CameraLens {
                 e.setTexture("depthSampler", this.met.depth);
                 e.setVector3("sunUV", this.at);
                 e.setFloat3("how", engine.getAspectRatio(this.camera), this.met.rate, this.met.depth ? 1 : 0);
-                engine.setAlphaMode(Constants.ALPHA_COMBINE);      // (blended over what it read before)
+                // (blended over what it read before, the focus quicker than the light)
+                engine.setAlphaConstants(this.met.rate, this.met.pull, this.met.rate, 1);
+                engine.setAlphaMode(Constants.ALPHA_INTERPOLATE);
             });
             scene.onAfterRenderCameraObservable.add((c) => { if (c === this.camera) this.read(); });
         }
@@ -231,11 +249,13 @@ export class CameraLens {
             (pp as unknown as { _prePassEffectConfiguration: unknown })._prePassEffectConfiguration = { enabled: true, name: "lens", texturesRequired: [Constants.PREPASS_DEPTH_TEXTURE_TYPE] };
         }
         pp.onApply = (e) => {
-            this.pic = pp.inputTexture?.texture ?? null;     // (the prepass lends it for the length of the frame)
+            // (the prepass lends its picture when this is first after it, and then `inputTexture` is empty: without this the
+            //  meter never read anything, and the lens stayed focused on the horizon)
+            this.pic = ((pp as unknown as { _forcedOutputTexture: { texture: InternalTexture | null } | null })._forcedOutputTexture ?? pp.inputTexture)?.texture ?? null;
             const w = pp.width, h = pp.height, stop = STOP[this.kind];
             // (thin lens: the blur's width on the sensor is focal² / stop · |1/focus - 1/distance|)
             const k = stop ? ((FOCAL * FOCAL) / stop / 1000 / SENSOR) * h * 0.5 : 0, L = this.light;
-            e.setFloat4("lens", k, Math.min(24, h * 0.0125), this.ready ? L.follow : 0, (this.t = (this.t + 0.0173) % 1));
+            e.setFloat4("lens", this.ready ? k : 0, Math.min(24, h * 0.0125), this.ready ? L.follow : 0, (this.t = (this.t + 0.0173) % 1));
             e.setFloat4("sunUV", this.at.x, this.at.y, this.at.z, this.ready ? L.flare : 0);
             e.setFloat3("sunCol", L.r, L.g, L.b);
             e.setFloat2("texel", 1 / w, 1 / h);
@@ -278,7 +298,7 @@ export class CameraLens {
         const pp = this.pp, m = this.meter, w = this.wrap, d = this.draw;
         if (!pp || !this.pic || !m || !w || !d || !w.effect.isReady() || !m.renderTarget) return;
         const engine = this.scene.getEngine(), dt = Math.min(0.1, engine.getDeltaTime() / 1000), depth = STOP[this.kind] ? this.depth() : null;
-        this.met = { depth, rate: this.first ? 1 : 1 - Math.exp(-dt * 3.2) };
+        this.met = { depth, rate: this.first ? 1 : 1 - Math.exp(-dt * 3.2), pull: this.first ? 1 : 1 - Math.exp(-dt * 9) };
         this.first = false; this.ready = true;
         d.render(w, m);
         engine.setAlphaMode(Constants.ALPHA_DISABLE);
