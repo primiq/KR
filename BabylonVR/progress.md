@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-11 (the planet's little villagers: characters, shelter, building requests)
+Last updated: 2027-01-12 (the villagers' village: four houses, gifts, swaps)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-11): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-12): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,12 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The villagers' village (2027-01-12).** `survey()` now returns `homes` (finished houses, nearest first, at most 4): bed and
+  light are asked for in the first only, then a new house until there is one each. Villager `i` lives in house `i % homes.length`.
+  `GIFTS` (five, one villager gives them when you talk) and `SWAPS` (one a game day with each, in turn; talk to hear it, talk
+  again within 30 s to swap) in `world/villagers.ts`, through `Villagers.bag`. What a player got is that player's own: `pack()` /
+  `unpack()` in the character's save as `vil` (`net/world.ts`); saves without it start at none. Not sent to other players.
+  Any finished house within 45 m of the shelter counts, a player's own too.
 - **The little villagers (2027-01-11, planet only).** Made from the owner's two pictures. `world/villagerModel.ts`: `Clay` sculpts
   soft bodies (blobs melted together, meshed with surface nets) and stands thousands of small solid tufts on them (`fur`), all
   vertex colours on `bodyMaterial()`, no pictures and no special shader. `buildMossling(look, lod)` (three looks), `buildBarkbeard(lod)`.
@@ -756,8 +762,8 @@ Plan and state:
    puppet's VR arms reach the controllers and Bora follows; his fingers close when the puppet's hand is a fist.
 
 ## Next: more for the little villagers (planned with the owner)
-- Done: four villagers, the shelter, building requests for one house, moving in (see Recent work).
-- Next ideas: a house each (a village), trades, thanks and gifts (these need saving), more kinds of creature. No real AI chat
+- Done: four villagers, the shelter, a house each, gifts, daily swaps (see Recent work).
+- Next ideas: more kinds of creature, furniture wishes per house, a lit fire in their ring at night. No real AI chat
   (cost, delay, safety): routines and short lines.
 
 ## Known issues and open ideas

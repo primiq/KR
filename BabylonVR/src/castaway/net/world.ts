@@ -93,6 +93,7 @@ export function captureChar(g: Game) {
         inv: packInv(g.inv),
         worn: packInv(g.worn),
         bed: g.bedNid,
+        ...(g.villagers ? { vil: g.villagers.pack() } : {}),
     };
 }
 
@@ -105,4 +106,5 @@ export function applyChar(g: Game, c: any) {
     if (c.worn) unpackInv(g.worn, c.worn);
     g.player.respawn(c.pos[0], c.pos[1], c.pos[2]);
     g.setBedByNid(c.bed);
+    g.villagers?.unpack(c.vil);
 }

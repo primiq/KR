@@ -1593,7 +1593,7 @@ async function main() {
     setInterval(doSave, 30000);
     window.addEventListener("pagehide", doSave);
     document.addEventListener("visibilitychange", () => { if (document.hidden) doSave(); });
-    const freshChar = () => { game.stats.reset(); game.inv.clear(); game.worn.clear(); game.inv.add("rock", 1); game.setBedByNid(null); game.hud.select(0); };
+    const freshChar = () => { game.stats.reset(); game.inv.clear(); game.worn.clear(); game.inv.add("rock", 1); game.setBedByNid(null); game.villagers?.unpack(null); game.hud.select(0); };
     const loadSaved = (): boolean => {
         if (!saved) return false;
         try {

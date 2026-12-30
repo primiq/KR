@@ -352,6 +352,8 @@ export class Game {
             vl.voice = (x, y, z, high, glad) => this.sfx.at(x, y, z, () => this.sfx.mumble(high, glad));
             vl.pieces = () => { const out: Seen[] = []; for (const p of this.building.pieces) { const g = p.group.position; out.push({ kind: p.kind, x: g.x, z: g.z, H: p.H, L: p.L, axis: p.axis }); } return out; };
             vl.things = () => this.structures.list;
+            vl.bag = { count: (id) => this.inv.count(id), take: (id, n) => { this.inv.remove(id, n); }, give: (id, n) => this.give(id, n), name: (id, n) => { const w = ITEMS[id].name.toLowerCase(); return n > 1 && /(sapling|orchid|pot|coconut|diamond|torch)$/.test(w) ? w + (w.endsWith("ch") ? "es" : "s") : w; } };
+            vl.onGive = () => { this.sfx.craft(); this.vr.haptic?.(0.6); };
             this.building.keepOut = { x: vl.place.x, z: vl.place.z, r: 4.2, why: "This is the villagers' shelter: build a little further away" };
         }
         this.warp = new Warp(this.natureRoot, o.vegetation.colliders, !!o.shadows);
@@ -1291,7 +1293,7 @@ export class Game {
                 this.runHold(dt, b, () => { if (!busy) this.takeHelm(b); }, () => {});
             }
         } else if (useVill && vt) {
-            hud.setPrompt(vt.name, `${this.keyLabel("E")} ${vt.asleep ? "listen" : "talk"}`, true);
+            hud.setPrompt(vt.name, `${this.keyLabel("E")} ${this.villagers!.hint(vt.i)}`, true);
             this.runHold(dt, null, () => {}, () => {});
             if (input.interactQueued) { input.interactQueued = false; this.villagers!.talkTo(vt.i); this.vr.haptic?.(0.4); }
         } else if (useStone && dz) {

@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-12", title: "Build the villagers a village",
+        items: [
+            "The little villagers on the planet now want a house each. Build up to four near their shelter and they share them out: a real little village.",
+            "They thank you. When a present shows over their heads, talk to one of them to take the gift. There are five to earn, and friends playing with you get their own.",
+            "Swap things with them, once a day with each: talk to hear what they would like, and talk again to swap. Barkbeard sometimes parts with a diamond.",
+        ],
+    },
+    {
         date: "2027-01-11", title: "Meet the little villagers",
         items: [
             "On the planet, four small creatures live under a shelter of sticks and leaves, a short walk from where you wake up: three Mosslings with moss and flowers on their heads, and Barkbeard, their old one with driftwood antlers and a braided beard.",
