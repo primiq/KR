@@ -1,5 +1,10 @@
 import { type Material, MaterialPluginBase, type MaterialDefines, type Scene, ShaderLanguage, type UniformBuffer, Vector4 } from "@babylonjs/core";
+import { barkTexture, leavesAreSmall } from "./leaves";
 import { VELOCITY_FIX } from "./velocity";
+
+/** where the bark's coordinates sit in a plant's texture coordinates: past the right edge of the leaf picture (which gives its
+ *  solid white corner there), scaled down so the leaf picture's mip levels never notice */
+export const BARK_UV = 1.5, BARK_SCALE = 0.02;
 
 /** Shared clock and inputs for every foliage material. */
 export const Wind = {
@@ -38,6 +43,18 @@ vec3 folTint(vec2 p, float k) {
 `;
 
 /**
+ * Sunlight that comes through a leaf: gold-green, brightest looking towards the sun, and a soft glow on the whole side of a plant that
+ * faces away from it (leaves are thin: the far side of a crown is never as dark as a wall). N: the way it faces, V: to the eye.
+ */
+export const FOL_GLOW = `
+vec3 folGlow(vec3 N, vec3 V, vec3 S) {
+    float b = pow(max(dot(-V, S), 0.0), 4.0) * (0.35 + 0.65 * (1.0 - abs(dot(N, S))));
+    float w = 0.17 * smoothstep(-0.35, 0.8, -dot(N, S)) * clamp(S.y * 4.0, 0.0, 1.0);
+    return vec3(1.12, 1.1, 0.62) * (b + w);
+}
+`;
+
+/**
  * Castaway's foliage wind as a Babylon material plugin: per-vertex `sway` (how far that part bends) and `flutter`
  * (both packed into the vertex colour's alpha by meshFromThree)
  * (leaf flicker) weights from the plant generators, gusts travelling across the island, leaves shivering on a tree
@@ -54,7 +71,7 @@ export class FoliagePlugin extends MaterialPluginBase {
         private readonly jungle = false,
         private readonly tint = 0,
     ) {
-        super(material, "Foliage", 200, { FOLIAGE: false, FOLIAGE_PUSH: false, FOLIAGE_BARK: false, FOLIAGE_JUNGLE: false });
+        super(material, "Foliage", 200, { FOLIAGE: false, FOLIAGE_PUSH: false, FOLIAGE_BARK: false, FOLIAGE_LEAN: false, FOLIAGE_JUNGLE: false });
         this._enable(true);
         driveWind(material.getScene());
     }
@@ -64,6 +81,7 @@ export class FoliagePlugin extends MaterialPluginBase {
         defines["FOLIAGE_PUSH"] = this.push;
         defines["FOLIAGE_BARK"] = this.bark;
         defines["FOLIAGE_JUNGLE"] = this.jungle;
+        defines["FOLIAGE_LEAN"] = this.bark && leavesAreSmall();
     }
 
     override getClassName(): string {
@@ -73,6 +91,8 @@ export class FoliagePlugin extends MaterialPluginBase {
     override isCompatible(shaderLanguage: ShaderLanguage): boolean {
         return shaderLanguage === ShaderLanguage.GLSL;
     }
+
+    override getSamplers(samplers: string[]): void { samplers.push("folBark"); }
 
     override getUniforms() {
         return {
@@ -103,14 +123,15 @@ export class FoliagePlugin extends MaterialPluginBase {
         const sd = Wind.sunDir, sc = Wind.sunCol;
         ub.updateFloat4("folSun", sd.x, sd.y, sd.z, 0);
         ub.updateFloat4("folSunC", sc.x, sc.y, sc.z, 0);
+        if (this.bark) ub.setTexture("folBark", barkTexture(this._material.getScene(), this.jungle));
     }
 
     override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
         if (shaderType === "fragment") {
             // (always the same code, switched by defines: the injection points are read once, before this plugin's fields are set)
-            // bark on the trunks (the brown parts: vertex colours redder than green), in the tree's own coordinates so it
-            // stays put on a felled trunk: a palm's ring scars round it, fissures running up a jungle tree's, darker and
-            // weathered at the foot where it meets the ground
+            // bark on trunks, limbs and roots (their texture coordinates say so, see BARK_UV): cracks and plates from a picture
+            // (render/leaves.ts barkTexture) that lean the surface, so the light picks them out, and stay with the trunk when it
+            // is felled. Over it, slowly varying, pale lichen, damp and moss at the foot
             return {
                 CUSTOM_FRAGMENT_DEFINITIONS: `
 #ifdef FOLIAGE_BARK
@@ -119,30 +140,47 @@ export class FoliagePlugin extends MaterialPluginBase {
 #else
 #define FOL_JK 0.0
 #endif
-varying vec3 vFolLoc;
-float folH(vec2 p) { p = fract(p * vec2(0.1031, 0.103)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
-float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(folH(i), folH(i + vec2(1.0, 0.0)), f.x), mix(folH(i + vec2(0.0, 1.0)), folH(i + vec2(1.0, 1.0)), f.x), f.y); }
+// (x, y: where on the bark, z: how high up the trunk, w: 1 on bark, 0 on leaves)
+varying vec4 vFolLoc;
+uniform sampler2D folBark;
+#endif
+#ifdef FOLIAGE
+${FOL_GLOW}
 #endif
 `,
-                CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
-#if defined(FOLIAGE_BARK) && defined(VERTEXCOLOR)
+                CUSTOM_FRAGMENT_UPDATE_ALPHA: `
+#ifdef FOLIAGE_BARK
 {
-    float barkK = smoothstep(0.0, 0.05, vColor.r - vColor.g);
-    if (barkK > 0.0) {
-        vec3 lp = vFolLoc;
-        float ang = atan(lp.z, lp.x) * 1.59;
-        // palm scars: rings every ~16 cm, wavy, a little uneven; jungle fissures: dark grooves running up
-        float rings = fract(lp.y * 6.2 + folN(vec2(ang * 2.0, lp.y * 3.0)) * 0.6);
-        float scar = smoothstep(0.0, 0.18, rings) * smoothstep(1.0, 0.7, rings);
-        float fis = folN(vec2(ang * 9.0, lp.y * 1.4));
-        float groove = smoothstep(0.35, 0.15, abs(fis - 0.5));
-        float fine = folN(vec2(ang * 30.0, lp.y * 22.0));
-        float bk = mix(0.62 + 0.38 * scar, 1.0 - 0.45 * groove, FOL_JK) * (0.86 + 0.24 * fine);
-        // the foot of the trunk: darker, damp, a little greener (moss) where it meets the ground
-        float foot = 1.0 - smoothstep(0.0, 0.75, lp.y);
-        vec3 bc = surfaceAlbedo * bk;
-        bc = mix(bc, bc * vec3(0.55, 0.6, 0.45), foot * 0.85);
-        surfaceAlbedo = mix(surfaceAlbedo, bc, barkK);
+    vec2 bU = vFolLoc.xy * vec2(1.0, mix(0.8, 0.625, FOL_JK));
+    vec2 bX = dFdx(bU), bY = dFdy(bU);
+    vec3 bP = dFdx(vPositionW), bQ = dFdy(vPositionW);
+    if (vFolLoc.w > 0.5) {
+        vec4 bt = textureGrad(folBark, bU, bX, bY);
+#ifdef FOLIAGE_LEAN
+        // (small GPUs: one look at the picture, the broad blotches from a pair of waves)
+        float blot = 0.5 + 0.2 * sin(vFolLoc.z * 1.7 + 3.0 * sin(vFolLoc.x * 3.1416));
+#else
+        // (the same picture again, stretched long: its blotches, for what grows on the bark)
+        vec2 bS = vec2(1.0, 0.31);
+        float blot = textureGrad(folBark, bU * bS + vec2(0.37, 0.61), bX * bS, bY * bS).a;
+#endif
+        vec2 slope = (bt.rg - 0.502) * 4.0;
+        vec3 q1 = cross(bQ, normalW), q2 = cross(normalW, bP);
+        vec3 bT = q1 * bX.x + q2 * bY.x, bB = q1 * bX.y + q2 * bY.y;
+        float bM = inversesqrt(max(max(dot(bT, bT), dot(bB, bB)), 1e-20));
+        normalW = normalize(normalW - (bT * slope.x + bB * slope.y) * bM);
+        float h = bt.b;
+        vec3 bc = surfaceAlbedo * mix(0.36, 1.2, smoothstep(0.08, 0.8, h));
+        // older wood: some stretches redder and darker, some bleached
+        bc *= mix(vec3(0.8, 0.74, 0.68), vec3(1.16, 1.15, 1.13), smoothstep(0.3, 0.7, blot * 0.6 + bt.a * 0.4));
+        // lichen: pale grey-green crusts on what stands out
+        float li = smoothstep(0.54, 0.64, blot * 0.55 + bt.a * 0.45) * smoothstep(0.35, 0.7, h);
+        bc = mix(bc, vec3(0.3, 0.315, 0.25) * (0.6 + 0.6 * h), li * mix(0.35, 0.6, FOL_JK));
+        // moss and damp at the foot, more where the blotches say so
+        float foot = 1.0 - smoothstep(0.25, mix(0.9, 2.3, FOL_JK), vFolLoc.z + (blot - 0.5) * 2.2);
+        bc *= mix(1.0, 0.72, foot);
+        bc = mix(bc, vec3(0.05, 0.078, 0.02) * (0.55 + 0.9 * h), foot * smoothstep(0.38, 0.6, bt.a * 0.5 + blot * 0.5) * mix(0.35, 0.75, FOL_JK));
+        surfaceAlbedo = bc;
     }
 }
 #endif
@@ -153,13 +191,10 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
 #ifdef FOLIAGE
 {
     float leafK = 1.0;
-#if defined(FOLIAGE_BARK) && defined(VERTEXCOLOR)
-    leafK = 1.0 - smoothstep(0.0, 0.05, vColor.r - vColor.g);
+#ifdef FOLIAGE_BARK
+    leafK = 1.0 - step(0.5, vFolLoc.w);
 #endif
-    vec3 folV = normalize(vEyePosition.xyz - vPositionW);
-    float folBack = pow(max(dot(-folV, folSun.xyz), 0.0), 4.0);
-    float folWrap = 0.35 + 0.65 * (1.0 - abs(dot(normalize(vNormalW), folSun.xyz)));
-    finalColor.rgb += surfaceAlbedo * folSunC.rgb * (folBack * folWrap * leafK);
+    finalColor.rgb += surfaceAlbedo * folSunC.rgb * folGlow(normalize(vNormalW), normalize(vEyePosition.xyz - vPositionW), folSun.xyz) * leafK;
 }
 #endif
 `,
@@ -183,8 +218,8 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
 #ifdef FOLIAGE
 {
     float folRough = 0.62;
-#if defined(FOLIAGE_BARK) && defined(VERTEXCOLOR)
-    folRough = mix(0.62, 0.93, smoothstep(0.0, 0.05, vColor.r - vColor.g));
+#ifdef FOLIAGE_BARK
+    folRough = mix(0.62, 0.93, step(0.5, vFolLoc.w));
 #endif
     metallicRoughness.g = folRough;
 }
@@ -196,7 +231,18 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
         return {
             CUSTOM_VERTEX_MAIN_END: `
 #ifdef FOLIAGE_BARK
-    vFolLoc = position;
+#ifdef UV1
+    vFolLoc = vec4((uv - vec2(${BARK_UV.toFixed(1)})) * ${(1 / BARK_SCALE).toFixed(1)}, position.y, step(1.2, uv.x));
+#else
+    vFolLoc = vec4(0.0);
+#endif
+#ifdef VERTEXCOLOR
+    // (each tree's bark a little lighter or darker, greyer or browner than the next)
+    {
+        float bV = fract(sin(dot(floor(finalWorld[3].xz * 4.0), vec2(12.9898, 78.233))) * 43758.5453);
+        vColor.rgb *= mix(vec3(1.0), mix(vec3(0.82, 0.76, 0.7), vec3(1.14, 1.16, 1.18), bV), vFolLoc.w);
+    }
+#endif
 #endif
 #if defined(FOLIAGE) && defined(VERTEXCOLOR)
     // (the leaves only: bark, flowers and berries are redder than green)
@@ -205,7 +251,7 @@ float folN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f
 `,
             CUSTOM_VERTEX_DEFINITIONS: `
 #ifdef FOLIAGE_BARK
-varying vec3 vFolLoc;
+varying vec4 vFolLoc;
 #endif
 #ifdef FOLIAGE
 ${FOL_TINT}

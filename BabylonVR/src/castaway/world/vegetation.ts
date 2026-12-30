@@ -11,14 +11,15 @@ import { foliageMaterial, rockMaterial } from "../render/materials";
 import { softBlades, GrassLodPlugin, GrassMode } from "../render/grassLod";
 import { bakeImpostor, impostorMaterial, impostorQuad } from "../render/impostor";
 import { crownTexture, bigLeafTexture, frondTexture, grassTexture, LEAF_CUT, leafTexture, smallLeaves } from "../render/leaves";
-import { hash3 } from "./geo";
+import { GeoBuilder, hash3, type Vtx } from "./geo";
 import { DESERT_X, DESERT_Z, OASIS_R } from "./desertField";
 import { overHorizon } from "../render/planetBend";
 import { LodFadePlugin } from "../render/lodFade";
+import { layLitter, litterAt, litterSize } from "../render/litter";
 import { behindLand, drawnGround, ridgeVersion } from "../render/ridge";
 import { loopNoise, PLANET, PLANET_P, planetSpot, SEAM, wrap } from "./planet";
-import { heightAt, inCut, riverDist, rockiness, slopeAt } from "./island";
-import { buildBush, buildBigLeaf, buildDryFrond, buildFern, buildJungleTree, buildPalm, buildStump, buildTurf } from "./plants";
+import { heightAt, inCut, riverDist, rockiness, slopeAt, TERRAIN_SIZE } from "./island";
+import { buildBush, buildBigLeaf, buildDryFrond, buildFern, buildJungleTree, buildPalm, buildTurf } from "./plants";
 import { ICE_R0 } from "./arctic";
 import { featuresNear, SEA_END, shoreR } from "./seafeatures";
 /** (no island grass out on the ice) */
@@ -162,12 +163,19 @@ export function buildRockGeometry(seed: number, detail = 2): THREE.BufferGeometr
     g.deleteAttribute("normal");
     const pos = g.attributes.position as THREE.BufferAttribute;
     const s = seed * 1.37;
+    // (flat faces where pieces have split off: planes cutting into the round, leaving edges between them)
+    const dice = mulberry32(seed * 977 + 5), cuts: [number, number, number, number][] = [];
+    for (let k = 0; k < 9; k++) {
+        const y = 1 - (1.35 * (k + 0.5)) / 9, a = k * 2.39996 + dice() * 0.9 + s, r = Math.sqrt(1 - y * y);
+        cuts.push([Math.cos(a) * r, y, Math.sin(a) * r, 0.74 + dice() * 0.2]);
+    }
     for (let i = 0; i < pos.count; i++) {
         let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
         const l = Math.hypot(x, y, z);
         x /= l; y /= l; z /= l;
         const lobe = 0.2 * Math.sin(3.1 * x + s) * Math.cos(2.9 * y + 0.4 * s) * Math.sin(3.3 * z + 2.1);
-        const r = 1 + lobe + 0.1 * hash3(x * 2 + s, y * 2, z * 2);
+        let r = 1.06 + lobe + 0.1 * hash3(x * 2 + s, y * 2, z * 2);
+        for (const c of cuts) { const f = x * c[0] + y * c[1] + z * c[2]; if (f * r > c[3]) r = c[3] / f; }
         y = y < -0.25 ? y * 0.45 : y;
         pos.setXYZ(i, x * r, y * r, z * r);
     }
@@ -175,6 +183,62 @@ export function buildRockGeometry(seed: number, detail = 2): THREE.BufferGeometr
     merged.computeVertexNormals();
     merged.computeBoundingSphere();
     return merged;
+}
+
+/**
+ * A piece of the bedrock standing out of the slope: thin broken beds lying on one another, each a little smaller than
+ * the one under it, sharp and ragged along the edges. `lite`: fewer beds (phones), `far`: two.
+ */
+function buildLedge(seed: number, far = false, lite = false): THREE.BufferGeometry {
+    const rnd = mulberry32(seed), b = new GeoBuilder(), white = new THREE.Color(1, 1, 1), beds = far ? 2 : lite ? 3 : 5, n = far ? 7 : lite ? 9 : 13;
+    let y = -0.62, cx = 0, cz = 0, R = 1;
+    // (one outline for the whole piece, each bed broken off along it a little differently)
+    const base = Array.from({ length: n }, () => 0.72 + 0.36 * rnd()), long = 1.2 + rnd() * 0.5;
+    for (let l = 0; l < beds; l++) {
+        const thick = (l ? 0.62 / (beds - 0.4) : 0.42) * (0.6 + rnd() * 0.8), ring: [number, number, number][] = [];
+        for (let i = 0; i < n; i++) {
+            const a = ((i + 0.6 * Math.sin(i * 5.3 + seed)) / n) * Math.PI * 2, r = R * base[i] * (0.86 + 0.28 * rnd());
+            ring.push([cx + Math.cos(a) * r * long, cz + Math.sin(a) * r, 0.93 + 0.1 * rnd()]);
+        }
+        const v = (i: number, top: boolean): Vtx => {
+            const [x, z, k0] = ring[((i % n) + n) % n], k = top ? k0 : 0.95, h = top ? thick * (0.94 + 0.12 * k0) : 0;
+            return { p: new THREE.Vector3(cx + (x - cx) * k, y + h, cz + (z - cz) * k), c: white, s: 0, f: 0 };
+        };
+        const mid: Vtx = { p: new THREE.Vector3(cx, y + thick * 1.05, cz), c: white, s: 0, f: 0 };
+        for (let i = 0; i < n; i++) {
+            b.tri(mid, v(i + 1, true), v(i, true));
+            b.quad(v(i, false), v(i, true), v(i + 1, true), v(i + 1, false));
+        }
+        y += thick * 0.97;
+        cx += (rnd() - 0.5) * 0.3; cz += (rnd() - 0.5) * 0.24; R *= far ? 0.7 : 0.8 + rnd() * 0.14;
+    }
+    return b.build();
+}
+
+/** A handful of the forest floor that stands up from it: curled dead leaves lying anyhow, and a few twigs. */
+function buildFallen(seed: number, leaves: number, twigs: number): THREE.BufferGeometry {
+    const rnd = mulberry32(seed), b = new GeoBuilder(), up = new THREE.Vector3(0, 1, 0);
+    const tones = ["#8a6a48", "#6b5038", "#a68a60", "#5c4634", "#b59a6c", "#7a5a3c", "#8c5f3a", "#8f8456"].map((h) => new THREE.Color(h));
+    for (let i = 0; i < leaves; i++) {
+        const a = rnd() * 6.283, d = Math.sqrt(rnd()) * 0.75, L = 0.032 + rnd() * 0.04, w = L * (0.4 + rnd() * 0.2), t = rnd() * 6.283, lift = 0.008 + rnd() * 0.022, curl = 0.006 + rnd() * 0.02, roll = (rnd() - 0.5) * 0.7;
+        const o = new THREE.Vector3(Math.cos(a) * d, lift, Math.sin(a) * d), f = new THREE.Vector3(Math.cos(t), (rnd() - 0.5) * 0.4, Math.sin(t)).normalize(), side = new THREE.Vector3(-f.z, roll, f.x).normalize();
+        const c = tones[Math.floor(rnd() * tones.length)].clone().multiplyScalar(0.75 + rnd() * 0.5), c2 = c.clone().multiplyScalar(0.72);
+        const at = (u: number, v: number, h: number, col: THREE.Color): Vtx => ({ p: o.clone().addScaledVector(f, u * L).addScaledVector(side, v * w).add(new THREE.Vector3(0, h, 0)), n: up.clone().addScaledVector(side, -v * 0.6).addScaledVector(f, u * 0.3).normalize(), c: col, s: 0, f: 0 });
+        // (rounded behind, drawn out to a point in front, folded a little along the rib)
+        const foot = at(-1, 0, curl, c2), tip = at(1.1, 0, curl, c), l = at(-0.5, -0.8, curl * 0.6, c), r = at(-0.5, 0.8, curl * 0.6, c2), l2 = at(0.25, -0.85, curl, c), r2 = at(0.25, 0.85, curl, c2), mid = at(0, 0, 0, c2);
+        b.tri(foot, l, mid); b.tri(l, l2, mid); b.tri(l2, tip, mid); b.tri(tip, r2, mid); b.tri(r2, r, mid); b.tri(r, foot, mid);
+    }
+    for (let i = 0; i < twigs; i++) {
+        const a = rnd() * 6.283, d = rnd() * 0.5, t = rnd() * 6.283, L = 0.16 + rnd() * 0.36, w = 0.004 + rnd() * 0.007, c = new THREE.Color("#6a543f").multiplyScalar(0.7 + rnd() * 0.6);
+        let p = new THREE.Vector3(Math.cos(a) * d, 0.012 + rnd() * 0.02, Math.sin(a) * d), u = t;
+        for (let k = 0; k < 2; k++) {
+            const q = p.clone().add(new THREE.Vector3(Math.cos(u) * L * 0.5, (rnd() - 0.45) * 0.03, Math.sin(u) * L * 0.5)), side = new THREE.Vector3(-Math.sin(u), 0, Math.cos(u)), top = new THREE.Vector3(0, w * 1.2, 0);
+            const v = (o: THREE.Vector3, g: number, k2: number): Vtx => ({ p: o.clone().addScaledVector(side, g * w).addScaledVector(top, g ? 0 : 1), n: up.clone().addScaledVector(side, g * 0.8).normalize(), c: c.clone().multiplyScalar(k2), s: 0, f: 0 });
+            b.quad(v(p, -1, 0.7), v(q, -1, 0.7), v(q, 0, 1.25), v(p, 0, 1.25)); b.quad(v(p, 0, 1.25), v(q, 0, 1.25), v(q, 1, 0.8), v(p, 1, 0.8));
+            p = q; u += (rnd() - 0.5) * 1.2;
+        }
+    }
+    return b.build();
 }
 
 /** one shape's copies all over the island: near and far 3D versions, then pictures (made later, see setImpostors) */
@@ -534,6 +598,80 @@ export class Vegetation {
         return far ? buildTurf(lite ? 2 : 3, spread, 0.62, 1, 9) : buildTurf(lite ? 4 : 6, spread, 0.4, lite ? 1 : 2, 5);
     }
 
+    /**
+     * What lies about on the ground: dead leaves and twigs under the trees, the bedrock's broken edges on bare rock, small stones
+     * where rock gives way to earth. Scenery with its own dice: not nodes, nothing to pick up or bump into, so nothing that saves
+     * and other players count is touched.
+     */
+    private floor(trees: Placement[], palms: Placement[], keepOff: Zone[]) {
+        const { scene, q } = this, k = q.name === "high" ? 0 : q.name === "medium" ? 1 : 2, land = litterSize(TERRAIN_SIZE), dice = mulberry32(9127);
+        const green = (h: number) => sstep(2.8, 4.5, h);
+        layLitter(scene, k === 2 ? 512 : 1024, land, [
+            ...trees.map((t) => ({ x: t.x, z: t.z, r0: 1.2, r1: 5.2 + 2.6 * t.scale, k: 0.94 * green(t.y) })),
+            ...palms.map((t) => ({ x: t.x, z: t.z, r0: 0.4, r1: 3.4, k: 0.55 * green(t.y) })),
+        ]);
+        const M = new THREE.Matrix4(), E = new THREE.Euler(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S3 = new THREE.Vector3();
+        interface Bit { x: number; z: number; m: THREE.Matrix4 }
+        const put = (name: string, geo: THREE.BufferGeometry, mat: Material, list: Bit[], to: number, far?: [THREE.BufferGeometry, number]) => {
+            if (!list.length) return;
+            const mesh = new Inst(name, geo, mat, list.length, scene);
+            mesh.mesh.receiveShadows = q.shadows;
+            list.forEach((o, i) => { mesh.setMatrixAt(i, o.m); this.track(mesh, i, o.m, o.x, o.z, true); });
+            mesh.instanceMatrix.needsUpdate = true;
+            const f = new LodField(mesh, to, 3, 4, 2);
+            if (far) f.addFar(`${name}_far`, far[0], far[1]).mesh.receiveShadows = q.shadows;
+        };
+        // (lying on the ground as drawn, along its slope)
+        const lie = (x: number, z: number, rot: number, s: number, sink: number): Bit | null => {
+            const h = heightAt(x, z), seat = drawnGround(x, z, SEAT), gy = seat ? SEAT[0] : h, gx = seat ? SEAT[1] : 0, gz = seat ? SEAT[2] : 0, c = Math.cos(rot) * s, n = Math.sin(rot) * s;
+            return { x, z, m: new THREE.Matrix4().set(c, 0, n, x, gx * c - gz * n, s, gx * n + gz * c, gy - sink, -n, 0, c, z, 0, 0, 0, 1) };
+        };
+        // ---- leaves and twigs
+        const leafMat = foliageMaterial(scene, "fallen", 0.0001);
+        leafMat.backFaceCulling = false; leafMat.twoSidedLighting = false; leafMat.metallicF0Factor = 0.3;
+        if (!leafMat.pluginManager?.getPlugin("LodFade")) new LodFadePlugin(leafMat);
+        const each = [16, 10, 5][k], heaps: Bit[][] = [[], []];
+        for (const t of trees) for (let i = 0; i < each; i++) {
+            const a = dice() * 6.283, d = 0.7 + 5 * Math.pow(dice(), 0.75), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, r = dice() * 6.283, s = 0.8 + dice() * 0.6;
+            if (heightAt(x, z) < 3.2 || slopeAt(x, z) > 0.8 || rockiness(x, z) > 0.5 || riverDist(x, z) < 2 || keepOff.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) continue;
+            heaps[i & 1].push(lie(x, z, r, s, 0.004)!);
+        }
+        heaps.forEach((l, i) => put(`fallen${i}`, buildFallen(70 + i, [22, 14, 8][k], i ? [4, 3, 2][k] : 1), leafMat, l, [20, 16, 11][k]));
+
+        // ---- the bedrock's edges, and stones round the rock's borders: looked for on a coarse grid first, then a fine one
+        const beds: Bit[][] = [[], [], []], grit: Bit[] = [], big = 12, fine = 2.4, hmax = land / 2 - (PLANET.on ? SEAM : 60), stone = rockMaterial(scene);
+        for (let Z = -hmax; Z < hmax; Z += big) for (let X = -hmax; X < hmax; X += big) {
+            let some = false;
+            for (const [a, b] of [[0.5, 0.5], [0, 0], [1, 0], [0, 1], [1, 1]]) if (rockiness(X + a * big, Z + b * big) > 0.02) { some = true; break; }
+            if (!some) continue;
+            // (its own dice per square, so whatever is left out here changes nothing over there)
+            const rnd = mulberry32((Math.round((X + 2000) / big) * 7919 + Math.round((Z + 2000) / big) * 104729) >>> 0);
+            for (let v = 0; v < big / fine; v++) for (let u = 0; u < big / fine; u++) {
+                const x = X + (u + rnd()) * fine, z = Z + (v + rnd()) * fine, pick = rnd(), rot = rnd(), size = rnd(), kind = Math.floor(rnd() * 3), r = rockiness(x, z), h = heightAt(x, z);
+                if (r < 0.04 || h < 2.2 || Math.abs(x) > hmax || Math.abs(z) > hmax || riverDist(x, z) < 2.5 || keepOff.some((e) => Math.hypot(x - e.x, z - e.z) < e.r + 1.5)) continue;
+                const steep = slopeAt(x, z, 1);
+                if (steep > 1.3) continue;
+                if (r > 0.42 && pick < [0.8, 0.6, 0.34][k] * sstep(0.02, 0.2, steep)) {
+                    // (the beds lie nearly level whatever the slope does, all tilted one way: their edges come out on the downhill side.
+                    //  Turned so a long side faces downhill, and never much above the ground, for you walk straight over them)
+                    const e = 0.5, dx = heightAt(x + e, z) - heightAt(x - e, z), dz = heightAt(x, z + e) - heightAt(x, z - e), s = 0.4 + 0.75 * size * size, down = Math.atan2(dz, dx) + Math.PI / 2 + (rot - 0.5) * 0.7;
+                    const lean = 0.62, on = (X: number, Z: number) => (drawnGround(X, Z, SEAT) ? SEAT[0] : heightAt(X, Z)), y = Math.min(on(x + dx * s, z + dz * s), on(x, z)) - 0.04;
+                    // (tilt with the slope first, then turned about its own axis)
+                    Q.setFromEuler(new THREE.Euler(dz * lean, 0, -dx * lean)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -down));
+                    P.set(x, y, z); S3.set(s, 0.3 + 0.42 * s, s);
+                    beds[kind].push({ x, z, m: M.clone().compose(P, Q, S3) });
+                } else if (r < 0.8 && pick > [0.45, 0.6, 0.8][k]) {
+                    const s = 0.035 + 0.13 * size ** 3;
+                    P.set(x, h - s * 0.15, z); E.set(rot * 0.6, rot * 6.283, 0.3 * size); Q.setFromEuler(E); S3.set(s * 1.25, s * 0.75, s);
+                    const seat = drawnGround(x, z, SEAT); if (seat) P.y = SEAT[0] - s * 0.15;
+                    grit.push({ x, z, m: M.clone().compose(P, Q, S3) });
+                }
+            }
+        }
+        beds.forEach((l, i) => put(`ledge${i}`, buildLedge(31 + i, false, k === 2), stone, l, [34, 28, 30][k], k === 2 ? undefined : [buildLedge(31 + i, true), [95, 65, 0][k]]));
+        put("grit", buildRockGeometry(9, 0), stone, grit, [26, 20, 12][k]);
+    }
+
     /** a plain copy of a tree's geometry (for the felling animation) */
     template(geo: THREE.BufferGeometry): Mesh {
         let m = this.templates.get(geo);
@@ -580,10 +718,9 @@ export class Vegetation {
         // (each card's normal points out of the crown, so it lights as part of one round bush: seen from behind, two-sided
         //  lighting flipped it to point into the bush and half the cards went black)
         bushMat.twoSidedLighting = false;
-        for (const m of [palmMat, treeMat, bushMat]) new LodFadePlugin(m);
+        for (const m of [palmMat, treeMat, bushMat, rockMaterial(scene), rockMaterial(scene, true)]) new LodFadePlugin(m);
         // (their normals lean to the sky: seen from below that is a grazing angle, and the sky's mirror image frosted them white)
         for (const m of [treeMat, bushMat]) m.metallicF0Factor = 0.2;
-        const stumpMat = foliageMaterial(scene, "stump", 0);
 
         /** Instances a list of placements across geometry variants; returns one ref per placement. */
         const instanced = (name: string, geos: THREE.BufferGeometry[], mat: Material, list: Placement[], baseYOffset: number, scaleRange: [number, number], castShadow: boolean, footR = 0, decor = false, farGeos?: THREE.BufferGeometry[], lod = 85): InstRef[] => {
@@ -703,7 +840,7 @@ export class Vegetation {
 
         // ---- jungle trees
         const treeGeos = [5, 17].map((s) => buildJungleTree(s, lite ? 1 : 2));
-        this.impKinds.set("jungle", { geos: treeGeos, mat: treeMat, tiles: [], clear: [0.06, 0.18, 0.04], tex: treeMat.albedoTexture, gain: 1.3, cut: 0.4 });
+        this.impKinds.set("jungle", { geos: treeGeos, mat: treeMat, tiles: [], clear: [0.06, 0.18, 0.04], tex: treeMat.albedoTexture, gain: 0.75, cut: 0.4 });
         reseed(202);
         const trees = scatter(C.trees, rnd, 6.5, 300, (x, z, h, s) => {
             if (h < (PLANET.on ? 4 : 6) || h > 36 || s > 0.62 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
@@ -717,20 +854,6 @@ export class Vegetation {
         const oasis = planOasis();
         const islets = planIslets();
         this.isletPalms = islets.palms;
-        // ---- stumps (one slot per tree, shown when it is felled)
-        const stumpMesh = new Inst("stump", buildStump(), stumpMat, palms.length + trees.length + oasis.palms.length + islets.palms.length, scene, shadows);
-        for (let i = 0; i < stumpMesh.cap; i++) stumpMesh.setMatrixAt(i, ZERO);
-        stumpMesh.instanceMatrix.needsUpdate = true;
-        let stumpIdx = 0;
-        const stumpOn = new Uint8Array(stumpMesh.cap);
-        const stumpCount = () => {
-            let n = stumpOn.length;
-            while (n > 0 && !stumpOn[n - 1]) n--;
-            stumpMesh.count = n;
-        };
-        stumpCount();
-        stumpMesh.mesh.alwaysSelectAsActiveMesh = true;
-
         // ---- a soft dark patch on the ground round every trunk's foot (so a tree stands in the ground, not on it)
         const blobTex = new DynamicTexture("trunkShadowTex", 64, scene, false);
         {
@@ -760,13 +883,6 @@ export class Vegetation {
         blob(p, (kind === "palm" ? 2.2 : 3.4) * p.scale);
             const col: Collider = { x: p.x, z: p.z, r: colR };
             this.colliders.add(col);
-            const sIdx = stumpIdx++;
-            dummy.position.set(p.x, p.y - 0.05, p.z);
-            dummy.rotation.set(0, p.rot, 0);
-            dummy.scale.setScalar(p.scale);
-            dummy.updateMatrix();
-            const stumpBase = dummy.matrix.clone();
-            this.track(stumpMesh, sIdx, stumpBase, p.x, p.z, false);
             const total = (kind === "palm" ? 55 : 95) * (0.8 + 0.2 * p.scale);
             this.nodes.push({
                 kind, name: kind === "palm" ? "Palm Tree" : "Tree", gather: "wood",
@@ -774,10 +890,6 @@ export class Vegetation {
                 total, left: total, depleted: false, respawnAt: 0, respawnTime: kind === "palm" ? 1500 : 2000,
                 setDepleted: (d) => {
                     show(ref, d);
-                    stumpMesh.setMatrixAt(sIdx, d ? stumpBase : ZERO);
-                    stumpMesh.instanceMatrix.needsUpdate = true;
-                    stumpOn[sIdx] = d ? 1 : 0;
-                    stumpCount();
                     if (d) this.colliders.remove(col);
                     else this.colliders.add(col);
                 },
@@ -805,7 +917,7 @@ export class Vegetation {
         // ---- bushes (scenery)
         const bushGeos = [3, 8, 14].map((s) => buildBush(s));
         // (PC impostors for the bushes too: smaller pictures, from 90 m out to 450 m; their leaves cut from the leaf texture)
-        const bushImp = { mat: bushMat, tiles: [], clear: [0.1, 0.22, 0.06] as [number, number, number], tile: 96, from: 90, to: 450, tex: bushMat.albedoTexture, gain: 0.55, cut: 0.28 };
+        const bushImp = { mat: bushMat, tiles: [], clear: [0.1, 0.22, 0.06] as [number, number, number], tile: 96, from: 90, to: 450, tex: bushMat.albedoTexture, gain: 0.65, cut: 0.28 };
         this.impKinds.set("bush", { ...bushImp, geos: bushGeos, tiles: [] });
         this.impKinds.set("berry", { ...bushImp, geos: [buildBush(21, "berry"), buildBush(22, "berry")], tiles: [] });
         this.impKinds.set("berryBare", { ...bushImp, geos: [buildBush(21, "bare"), buildBush(22, "bare")], tiles: [] });
@@ -906,6 +1018,7 @@ export class Vegetation {
                 mesh.instanceMatrix.needsUpdate = true;
                 new LodField(mesh, q.name === "high" ? 55 : q.name === "medium" ? 45 : 30, 4, 3, 1);
             });
+            this.floor(trees, palms, extra);
             // ---- under the big trees: ferns and big-leaved plants in the shade, thickest round the trunks (their own dice, so
             //      nothing you can chop or pick moves: saves and other players count those)
             {
@@ -971,7 +1084,7 @@ export class Vegetation {
         // ---- grass: three nested rings round the player, each thinning into the next (render/grassLod.ts)
         const R = q.grassTier === "high" ? [16, 40, 70] : q.grassTier === "medium" ? [12, 30, 50] : [10, 22, 36];
         // (the planet: lusher, for its horizon is close and hides the rest; and a cell that goes a whole number of times round)
-        const c1 = q.grassTier === "high" ? 0.55 : q.grassTier === "medium" ? 0.7 : 0.85, c0 = PLANET.on ? PLANET_P / (4 * Math.round(PLANET_P / 4 / (c1 * (q.grassTier === "low" ? 0.62 : 0.8)))) : c1;
+        const c1 = q.grassTier === "high" ? 0.55 : q.grassTier === "medium" ? 0.7 : 0.85, c0 = PLANET.on ? PLANET_P / (4 * Math.round(PLANET_P / 4 / (c1 * (q.grassTier === "low" ? 0.62 : 0.8)))) : q.grassTier === "low" ? c1 * 0.82 : c1;
         const spec = [
             { r0: 0, r1: R[0], level: 0, step: 3, far: false },
             { r0: R[0], r1: R[1], level: 1, step: 6, far: false },
@@ -1207,15 +1320,18 @@ export class Vegetation {
                     // so it is the very same tuft as the ring inside draws there
                     let ii = i, jj = j;
                     for (let l = level; l > 0; l--) { const p = subCell(ii, jj, l); ii = 2 * ii + (p & 1); jj = 2 * jj + (p >> 1); }
-                    const ra = Math.min(0.999, (hash3(ii, jj, 1.3) + 1) * 0.5), rb = Math.min(0.999, (hash3(ii, jj, 7.1) + 1) * 0.5);
+                    const ra = 0.12 + 0.38 * (hash3(ii, jj, 1.3) + 1), rb = 0.12 + 0.38 * (hash3(ii, jj, 7.1) + 1);
                     const r3 = (hash3(ii, jj, 3.9) + 1) * 0.5, r4 = (hash3(ii, jj, 11.7) + 1) * 0.5;
+                    // (not right up to the cell's edge: spots anywhere in it fell in twos and threes, with bare gaps between)
                     const x = (ii + ra) * c0, z = (jj + rb) * c0;
                     const h = heightAt(x, z);
-                    if (!(h < 2.2 || x * x + z * z > ICE_GRASS2 || inCut(x, z, 0.6) || rockiness(x, z) > 0.35 || riverDist(x, z) < 1.6)) {
+                    if (!(h < 2.2 || x * x + z * z > ICE_GRASS2 || inCut(x, z, 0.6) || rockiness(x, z) > 0.6 || riverDist(x, z) < 1.6)) {
                         const patch = this.grassNoise.fbm(x * 0.05, z * 0.05, 2) * 0.5 + 0.5;
                         // (none out on the bare sand: a few squashed scraps there only blinked. It thins out where the ground turns green)
-                        const mask = sstep(2.55, 4.2, h) * (round ? 0.82 + 0.18 * patch : 0.55 + 0.45 * patch);
-                        if (!(r4 > mask) && !(slopeAt(x, z, 0.5) > 0.7)) {
+                        const mask = sstep(2.75, 4.2, h) * (round ? 0.82 + 0.18 * patch : 0.55 + 0.45 * patch);
+                        // (dying out over the first of the rock, a tuft in a hollow here and there; and thin on the forest floor)
+                        const bare = Math.max(sstep(0.1, 0.55, rockiness(x, z)), 0.8 * sstep(0.35, 0.95, litterAt(x, z)));
+                        if (!(r4 > mask * (1 - bare)) && !(slopeAt(x, z, 0.5) > 0.7)) {
                             if ((memo.n + 1) * 8 > memo.data.length) { const g = new Float64Array(memo.data.length * 2); g.set(memo.data); memo.data = g; }
                             at = memo.n++;
                             // is it also the next ring's tuft? (then it is a keeper: it carries on out there instead of thinning out)
@@ -1230,6 +1346,7 @@ export class Vegetation {
                             // (the planet's meadows are nobody's lawn: knee-high drifts gone to straw at the tips, short lush turf
                             //  between them. grassLod.ts colours each tuft by how tall it stands)
                             D[b + 7] = round ? 0.72 + 1.15 * sstep(-0.05, 0.5, loopNoise(this.grassNoise, x + 31, z - 17, 0.034, 3)) * sstep(2.6, 6, h) + 0.25 * (r4 - 0.4) : 0.7 + 0.3 * sstep(2.6, 4.6, h);
+                            D[b + 7] *= 1 - 0.45 * bare;
                         }
                     }
                     memo.idx.set(key, at);

@@ -327,7 +327,7 @@ ${VELOCITY_FIX}`,
 {
     vec3 wp = vPositionW, nW = normalize(vNormalW);
     ${surface[this.look]}
-    surfaceAlbedo *= exp(-mix(vec3(0.5, 0.1, 0.07), vec3(0.19, 0.065, 0.045), sbUnder) * max(-wp.y, 0.0));
+    surfaceAlbedo *= exp(-mix(vec3(0.5, 0.075, 0.05), vec3(0.3, 0.08, 0.055), sbUnder) * max(-wp.y, 0.0));
 }
 #endif
 `,
@@ -351,6 +351,16 @@ if (vPositionW.y < 0.05 && vPositionW.y > -12.0) {
     float soft = min(d * 0.35, 2.5);
     ${this.lean ? "float web = texture2D(sbCaustic, q * 0.26 + vec2(sbTime * 0.012, -sbTime * 0.009), soft).g;" : `float w1 = texture2D(sbCaustic, q * 0.29 + vec2(sbTime * 0.021, sbTime * 0.013), soft).r;
     float web = min(w1, texture2D(sbCaustic, vec2(q.x * 0.6 - q.y * 0.8, q.x * 0.8 + q.y * 0.6) * 0.23 - vec2(sbTime * 0.017, -sbTime * 0.019), soft).r);`}
+    if (sbUnder < 0.99) {
+        // (seen from above, through all the water between it and the surface along the look: paler and bluer the deeper it stands
+        //  and the further off it is, so nothing on the bottom reads as a dark cut-out)
+        float up2 = max(vEyePosition.y - vPositionW.y, 0.3), way = min(d * distance(vEyePosition.xyz, vPositionW) / up2, d * 5.0);
+        vec3 pale = vec3(0.1, 0.27, 0.27) * (sbSun.rgb * 0.22 + 0.05);
+        #ifndef IMAGEPROCESSINGPOSTPROCESS
+        pale = pow(pale, vec3(0.4545));   // (a headset: the colour has been through the film curve by now)
+        #endif
+        finalColor.rgb = mix(finalColor.rgb, pale, (1.0 - exp(-way * 0.13)) * (1.0 - sbUnder));
+    }
     finalColor.rgb *= max(0.2, 1.0 + (web * 5.0 - 0.72) * 1.25 * up * max(sbSunDir.y, 0.0) * step(0.001, sbSun.r) * exp(-d * 0.13) * smoothstep(0.0, 0.35, d));
 }
 #endif
@@ -475,7 +485,7 @@ export class Seabed {
         const geos: Record<Kind, THREE.BufferGeometry> = {
             rock: rockGeometry(0.5, 4, low ? 2 : 4, 0.68), boulder: rockGeometry(1.0, 12, low ? 4 : 8, 0.8),
             kelp: kelpGeometry(2.3, 31, low), kelpTall: kelpGeometry(4.4, 57, low),
-            grass: tuft(SEA_UV.grass, 3, 0.62, 0.5, low ? 1 : 3, 0.35, (t) => [0.1 + t * 0.1, 0.17 + t * 0.13, 0.035 + t * 0.025], 0.7),
+            grass: tuft(SEA_UV.grass, 3, 0.62, 0.5, low ? 1 : 3, 0.35, (t) => [0.17 + t * 0.15, 0.185 + t * 0.15, 0.06 + t * 0.05], 0.7),
             weed: tuft(SEA_UV.weed, 3, 0.36, 0.34, low ? 1 : 2, 0.3, (t) => [0.6 + t * 0.4, 0.6 + t * 0.4, 0.6 + t * 0.4], 0.35),
             coral: coralGeometry(low), knobs: knobGeometry(low ? 5 : 9), fan: fanGeometry(low), brain: brainGeometry(low ? 3 : 6),
             urchin: urchinGeometry(low), star: starGeometry(low), shell: shellGeometry(low),

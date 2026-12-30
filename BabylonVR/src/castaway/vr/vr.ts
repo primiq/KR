@@ -15,6 +15,7 @@ import { VRHand, VR_TOOL_AT } from "../game/hands";
 import { DRUM_R, DRUM_TOP } from "../game/structures";
 import * as THREE from "three";
 import { heldModel, ITEM_COLOR } from "../game/viewmodel";
+import { grained } from "../render/grain";
 import { bakeGroup, disposeBaked } from "../render/bake";
 import { glow, solid } from "../render/materials";
 import { ThreeMirror } from "../render/mirror";
@@ -682,11 +683,12 @@ export class CastawayVR {
         const b = bakeGroup(`vrHeld_${id}`, heldModel(id), this.scene, (k) => {
             if (k === "flame") return glow(this.scene, "#ffb14a");
             const map: Record<string, [string, number, number]> = {
-                handle: ["#8b5e34", 0.85, 0], steel: ["#aeb6bd", 0.3, 0.9], stoneTool: ["#8e8a82", 0.9, 0], diamond: ["#7ff4ff", 0.08, 0.2],
+                handle: ["#816747", 0.82, 0], steel: ["#aeb6bd", 0.3, 0.9], stoneTool: ["#8b8880", 0.88, 0], diamond: ["#7ff4ff", 0.08, 0.2],
                 rope: ["#b8a470", 1, 0], paper: ["#3b73a8", 0.8, 0], soot: ["#0d0b0a", 1, 0],
                 bark: ["#5e4128", 1, 0], woodEnd: ["#c9a06a", 0.9, 0], leaf: ["#3f7d2a", 0.8, 0], straw: ["#b9b46a", 0.9, 0], white: ["#efe9dc", 0.6, 0], orange: ["#c0662c", 0.7, 0.2], red: ["#b5142b", 0.5, 0],
             };
-            const m = map[k] ?? [color, 0.85, 0];
+            const m = map[k] ?? [color, 0.85, 0], grain = ({ handle: "wood", stoneTool: "stone", rope: "cord" } as const)[k as "handle"];
+            if (grain && id !== "flute") return grained(this.scene, m[0], m[1], grain);
             return solid(this.scene, m[0], m[1], m[2]);
         }, false);
         this.held = b.node;

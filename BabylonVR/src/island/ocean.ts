@@ -62,6 +62,8 @@ export interface OceanOptions {
     seabedAt(x: number, z: number): number;
     /** the sea wraps round a small planet with this radius to its curve (castaway/render/planetBend.ts bends it); none: a flat sea */
     ball?: () => number;
+    /** the bottom as it is drawn (its triangles), for the water's colour and edge; none: `seabedAt` */
+    drawnBed?(x: number, z: number): number;
     /** Square of the world covered by the seabed texture. */
     seabed: { minX: number; minZ: number; size: number };
     sunDirection: Vector3;
@@ -135,6 +137,9 @@ void main(void) {
     }
     vec2 ruv = (xz - rippleRect.xy) / rippleRect.z;
     if (ruv.x > 0.0 && ruv.y > 0.0 && ruv.x < 1.0 && ruv.y < 1.0) p.y += texture2D(ripples, ruv).r * rippleRect.w;
+    // (the last hand's breadth of water breathes up and down the beach, each stretch in its own time. Only drawn: far too little
+    //  to matter to anything that wades or floats)
+    p.y += 0.045 * (1.0 - smoothstep(0.15, 0.9, depth)) * sin(time * 0.62 + sin(xz.x * 0.11) * 2.0 + sin(xz.y * 0.13) * 2.0);
     vPos = p;
     vNormal = n;
     vSeabed = sb;
@@ -192,6 +197,25 @@ varying float vBallR;    // the radius of the curve
 uniform sampler2D detail;
 uniform mat4 reflVP;
 
+// how fast water takes each colour out of the light on its way down to the bottom and back up, per metre of depth
+// (world/terrain.ts and world/seabed.ts do the same to what they draw)
+#ifdef LAKE
+const float SCATTER = 0.24;    // (a pond or a pool is cloudier than the sea)
+#else
+const float SCATTER = 0.1;
+#endif
+const vec3 SOAK = vec3(0.5, 0.075, 0.05);
+#ifndef LAKE
+uniform sampler2D seabed;
+uniform vec4 seabedRect;
+float bedAt(vec2 xz) {
+    vec2 uv = (xz - seabedRect.xy) / seabedRect.z;
+    #ifndef BALL
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -40.0;
+    #endif
+    return texture2D(seabed, uv).r;
+}
+#endif
 #ifdef LAKE
 uniform sampler2D lakeMask;
 uniform vec4 lakeRect;
@@ -222,6 +246,12 @@ void main(void) {
     // (a lake: only where the water has got to)
     if (texture2D(lakeMask, (vPos.xz - lakeRect.xy) / lakeRect.z).r < 0.5) discard;
 #endif
+#ifdef LAKE
+    float bedY = vSeabed;
+#else
+    // (per pixel, from the ground as it is drawn: the water's edge and its colour follow the real sand)
+    float bedY = bedAt(vPos.xz);
+#endif
     vec3 N = normalize(vNormal);
     // Interactive ripples: normal from the simulated height gradient.
     vec2 ruv = vRippleUV;
@@ -250,10 +280,12 @@ void main(void) {
     float nearK = 1.0 - smoothstep(6.0, 45.0, dist);
 #ifdef FINE
     if (nearK > 0.0) {
-        vec4 d3 = texture2D(detail, vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 0.231 + vec2(time * 0.031, -time * 0.023));
-        slope += (d3.rg - 0.5) * 0.3 * nearK;
-    }
+#else
+    if (nearK > 0.0 && under) {       // (from below there is little else to work out, and the window of sky needs a torn edge)
 #endif
+        vec4 d3 = texture2D(detail, vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 0.231 + vec2(time * 0.031, -time * 0.023));
+        slope += (d3.rg - 0.5) * 0.42 * nearK;
+    }
     // (patches of ruffled and of smoother water, as gusts leave them)
     slope *= 0.5 + 1.0 * d2.a;
     N = normalize(N + vec3(slope.x, 0.0, slope.y));
@@ -285,6 +317,9 @@ void main(void) {
     if (hzSunXZ.z > 0.5) {
         float low = 1.0 - smoothstep(0.0, 0.16, R.y);
         refl = mix(refl, mix(hzAway, hzSun, pow(max(dot(normalize(R.xz + vec2(1e-5)), hzSunXZ.xy), 0.0), 2.0)), max(low * 0.85, 0.93 * (hzSunXZ.z - 1.0)));
+        // (with no mirror picture, in a headset, that haze alone would lie on the water like milk: the faces of real waves show
+        //  you the darker sky higher up)
+        if (useRefl < 0.5) refl *= mix(0.62, 1.0, max(farK, hzSunXZ.z - 1.0));
     }
     // the planar reflection (the island, the trees, the clouds, the moon and stars), when it is on: sampled where this point
     // is on screen, nudged by the waves (less far away, where the ripples are smaller than a pixel)
@@ -315,11 +350,11 @@ void main(void) {
 #endif
         refl = mix(refl, pr, edge.x * edge.y);
         // (a touch more mirror-like than bare Fresnel, so you can still make yourself and the palms out in calm water)
-        fresnel = max(fresnel, 0.05 * smoothstep(0.05, 0.7, max(vPos.y - vSeabed, 0.0)) * edge.x * edge.y);
+        fresnel = max(fresnel, 0.05 * smoothstep(0.05, 0.7, max(vPos.y - bedY, 0.0)) * edge.x * edge.y);
     }
 
     vec3 L = -sunDir, col;
-    float alpha;
+    float alpha, lip = 1.0;
     if (under) {
         // looking up at the surface from below: straight overhead the sky comes in, squeezed into a round bright window;
         // further out the surface is a perfect mirror, and what it mirrors is the blue water
@@ -327,9 +362,14 @@ void main(void) {
         vec3 T = -V * 1.33 - N * (sqrt(max(cosT2, 0.0)) - 1.33 * NdV);
         T.y = max(T.y, 0.04);
         T = normalize(T);
-        float open = smoothstep(0.0, 0.22, cosT2);
+        float open = smoothstep(0.0, 0.3, cosT2);
         vec3 sky = textureCube(envMap, T).rgb * vec3(0.62, 0.92, 1.0) + sunColor * (pow(max(dot(T, L), 0.0), 260.0) * 2.2 + pow(max(dot(T, L), 0.0), 22.0) * 0.12);
-        vec3 deepBlue = uwFog.rgb * (0.82 + 0.5 * slope.x + 0.5 * slope.y + 0.5 * max(dot(N, L), 0.0));
+        // (further off the ripples melt into each other)
+        slope *= 1.0 / (1.0 + dist * 0.12);
+        vec3 deepBlue = uwFog.rgb * (0.92 + 0.6 * slope.x + 0.6 * slope.y + 0.5 * max(dot(N, L), 0.0));
+        // (over the shallows it mirrors the sunlit sand, wavering, paler where the ripples lean that way)
+        float bedD = max(-bedY, 0.0);
+        deepBlue = mix(deepBlue, vec3(0.38, 0.37, 0.34) * (vec3(0.45 * daylight) + sunColor * 0.15) * exp(-vec3(0.36, 0.08, 0.055) * (2.0 * bedD + 0.5)), exp(-bedD * 0.16) * (0.55 + 1.6 * (slope.x + slope.y)));
         col = mix(deepBlue, sky, open * 0.85) + vec3(0.55, 0.62, 0.78) * flash * 0.12;
         alpha = 0.97;
     }
@@ -338,27 +378,60 @@ void main(void) {
     // Sun glitter: a sharp core plus a broad sheen.
     vec3 H = normalize(L + V);
     float NdH = max(dot(N, H), 0.0);
+#ifndef FINE
+    // (the fine ripples are looked up only where there is a glint for them to break up: without them the moon lay on the water in blobs)
+    if (NdH > 0.955 && nearK > 0.0) {
+        vec4 d3 = texture2D(detail, vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 0.231 + vec2(time * 0.031, -time * 0.023));
+        NdH = max(dot(normalize(N + vec3(d3.r - 0.5, 0.0, d3.g - 0.5) * 0.42 * nearK), H), 0.0);
+    }
+#endif
     // (needle-sharp glints on single ripples near you; in the distance a broad sheen carries the sun's path)
     float coreK = 1.0 / (1.0 + dist * dist * 0.00012);
-    vec3 spec = sunColor * (pow(NdH, 1400.0) * 55.0 * coreK + pow(NdH, 180.0) * (0.7 + 1.2 * (1.0 - coreK)));
+#ifdef FINE
+    float needle = 22.0;
+#else
+    float needle = 7.0;     // (coarser ripples: at full strength the noon sun lay at your feet in white blobs)
+#endif
+    vec3 spec = sunColor * (pow(NdH, 1600.0) * needle * coreK + pow(NdH, 180.0) * (0.45 + 1.0 * (1.0 - coreK)));
 
     // Water body: absorption by depth, plus light scattered through wave crests.
-    float depth = max(vPos.y - vSeabed, 0.0);
+    float depth = max(vPos.y - bedY, 0.0);
     // (how far the look goes through the water: straight down it is the depth, at a slant up to half as far again)
-    float path = depth / max(0.66, sqrt(1.0 - (1.0 - V.y * V.y) * 0.565));
-    // the water's own light: a pale turquoise haze over the shallows' bright sand, a clean dark blue over the deep
-    vec3 body = mix(shallowColor, vec3(0.006, 0.22, 0.33), 1.0 - exp(-depth * 0.35));
-    body = mix(body, deepColor, 1.0 - exp(-depth * 0.085));
+    float flat2 = 1.0 - V.y * V.y, down = max(0.66, sqrt(1.0 - flat2 * 0.565));
+    float path = depth / down;
+    // the water's own light: next to nothing in the shallows, a little green further out, a clean dark blue over the deep.
+    // (the turquoise of a lagoon is not its water's: it is pale sand seen through water that has kept back the red)
+    vec3 body = mix(shallowColor, deepColor, 1.0 - exp(-depth * 0.16));
     float sss = pow(max(dot(V, normalize(vec3(-L.x, 0.25, -L.z))), 0.0), 3.0) * clamp(vCrest * 2.5 + 0.2, 0.0, 1.0);
-    body += shallowColor * sss * 0.6 * length(sunColor) * 0.2;
+    body += shallowColor * sss * 0.12 * length(sunColor);
     body *= 0.4 * daylight + 0.6 * max(dot(N, L), 0.0) * length(sunColor) * 0.18;
 
-    // clear tropical water: the sand shows through several metres of it (what the water does to the bottom's own colour is
-    // done where the bottom is drawn). clear: the share of the bottom's light that gets through; the rest is the body's
-    float clear = exp(-path * 0.24);
-    alpha = 1.0 - (1.0 - fresnel) * clear;
+    // clear: the share of the bottom's light that gets through the haze of the water, the rest is the body's
+    float clear = exp(-path * SCATTER);
+    // What stands behind the surface is drawn as if the light came up through it in a straight line. Close by and in the
+    // shallows that is near enough. Seen at a slant it is not: real water bends your look down to the bottom right below, and
+    // you never see the far edge of a shelf, or a weed standing against the deep. So the further the straight look would have
+    // strayed from the bent one, the more the water shows the bottom that lies below it, worked out here
+    float side = sqrt(flat2);
+    float stray = depth * (side / max(V.y, 0.03) - side * 0.75 / down);
+    float own = smoothstep(1.0, 5.0, stray);
+#ifdef LAKE
+    own = 0.0;     // (a pool's tiles, a pond's mud: drawn as they are)
+#endif
+    vec3 lightB = vec3(0.45 * daylight) + sunColor * 0.2;
+    vec3 sand = vec3(0.56, 0.54, 0.47);
+#ifndef LAKE
+    // (weed and reef on it, dark and uneven)
+    float reef = smoothstep(0.52, 0.72, d2.a * 0.6 + d1.a * 0.4) * smoothstep(1.0, 2.2, depth) * 0.36;
+    sand = mix(sand, vec3(0.1, 0.105, 0.06), reef);
+#endif
+    vec3 bottom = sand * lightB * exp(-SOAK * depth);
+    // (a headset draws no mirror picture, and its film curve bleaches light colours: a little deeper there comes out the same)
+    if (useRefl < 0.5) bottom *= vec3(0.5, 0.78, 0.88);
+    float through = (1.0 - fresnel) * clear;
+    alpha = 1.0 - through * (1.0 - own);
     // (divided by how solid the water is, as it is blended by that: the mirrored light and the glints keep their full strength)
-    col = (refl * fresnel + body * (1.0 - fresnel) * (1.0 - clear) + spec) / max(alpha, 0.02);
+    col = (refl * fresnel + body * (1.0 - fresnel) * (1.0 - clear) + bottom * through * own + spec) / max(alpha, 0.02);
     // a storm: under a grey sky the sea reflects one flat grey and the swell vanishes into it. Shade it by its own shape
     // instead (the tops lighter, the steep sides dark, the crests lighter still), so you can see how big the waves are
     float storm = clamp((rough - 0.3) / 1.1, 0.0, 1.0);
@@ -377,19 +450,24 @@ void main(void) {
 #ifdef FINE
     float froth = texture2D(detail, vec2(q.y, -q.x) * 0.67 + N.xz * 0.1 - vec2(time * 0.011, 0.0)).b;
 #else
-    float froth = 0.3 + 0.5 * d1.a * fm.b;
+    // (the small bubbles only by the shore, where you stand next to them)
+    float froth = bedY > -1.2 && dist < 30.0 ? texture2D(detail, vec2(q.y, -q.x) * 0.67 + N.xz * 0.1 - vec2(time * 0.011, 0.0)).b : 0.3 + 0.5 * d1.a * fm.b;
 #endif
     float lace = smoothstep(0.32, 0.85, fm.b * 0.62 + froth * 0.5 + (fm.a - 0.5) * 0.7);
-    float still = -vSeabed;                         // depth of the still water: the lines follow the shape of the shore
-    float wob = (d2.a - 0.5) * 2.6 + (fm.a - 0.5) * 0.7;
-    float ph = fract(still * 0.85 + time * 0.085 + wob);
-    float wash = smoothstep(0.0, 0.06, ph) * (1.0 - smoothstep(0.06, 0.62, ph));
-    float zone = (1.0 - smoothstep(0.25, 1.4, still)) * smoothstep(-0.5, 0.1, still);
+    float still = -bedY;                            // depth of the still water: the lines follow the shape of the shore
+    float wob = (d2.a - 0.5) * 2.6 + (fm.a - 0.5) * 0.9;
+    // thin lines run in and fade behind themselves, broken into arcs, and a last hem of bubbles lies along the edge
+    float ph = fract(still * 1.1 + time * 0.085 + wob);
+    float line = smoothstep(0.0, 0.05, ph) * (1.0 - smoothstep(0.05, 0.14, ph)), wash = smoothstep(0.0, 0.05, ph) * (1.0 - smoothstep(0.05, 0.5, ph));
+    float arcs = smoothstep(0.35, 0.65, d2.b * 0.5 + d1.a * 0.5 + 0.12 * sin(time * 0.3 + wob * 4.0));
+    float zone = (1.0 - smoothstep(0.2, 1.1, still)) * smoothstep(-0.3, 0.06, still) * arcs;
 #ifdef LAKE
     zone = 0.0;
 #endif
-    float shore = 1.0 - smoothstep(0.0, 0.3 + 0.16 * sin(time * 0.8 + wob * 3.0), depth);
-    float edge0 = clamp(shore * (0.25 + 0.9 * lace) + zone * wash * (lace * 0.9 + 0.35 * smoothstep(0.75, 1.0, wash)), 0.0, 1.0);
+    // (the edge itself wanders: the last few centimetres of water are gone in one place and still there in the next)
+    float hem = depth - 0.17 * smoothstep(0.25, 0.8, fm.a * 0.6 + d1.a * 0.4) - 0.012;
+    float shore = (1.0 - smoothstep(0.012, 0.09 + 0.05 * sin(time * 0.62 + wob * 3.0), hem)) * smoothstep(-0.02, 0.01, hem);
+    float edge0 = clamp(shore * (0.22 + 0.95 * lace) + zone * (line * (0.35 + 0.65 * lace) + wash * lace * 0.85), 0.0, 1.0);
     // (a storm whips the sea white: whitecaps on every big crest, and they still show at night)
     float foam = clamp(edge0 + smoothstep(0.7 - 0.4 * storm, 1.0, vCrest) * lace * (0.8 + 0.7 * storm), 0.0, 1.0);
     vec3 foamCol = vec3(0.9, 0.93, 0.97) * (vec3(0.45 * daylight) + sunColor * 0.2);
@@ -404,6 +482,10 @@ void main(void) {
     col += vec3(0.12, 0.62, 1.0) * bio * (foam * 1.6 + smoothstep(0.45, 1.0, vCrest) * 0.5 + shore * 0.4) * (0.7 + 0.3 * sin(time * 2.3 + vPos.x * 0.7 + vPos.z * 0.5));
 
     alpha = max(alpha, storm);
+#ifndef LAKE
+    // (it thins out to nothing over the last of the sand, unevenly, instead of ending at the straight sides of the ground's triangles)
+    lip = smoothstep(-0.012, 0.03, hem) * smoothstep(0.0, 0.012, depth);
+#endif
     }
 
     // Blend into the sky at the horizon.
@@ -419,9 +501,9 @@ void main(void) {
     // (from below it fades into the water like everything else down there, instead of running on as a grey ceiling)
     if (under) { float g = uwFog.a * dist; col = mix(uwFog.rgb, col, exp(-g * g)); }
     // (the sunlit bottom behind the water, for headsets: see render/headsetTone.ts)
-    if (!under) hsBehind = vec3(0.5, 0.48, 0.42) * exp(-vec3(0.85, 0.11, 0.075) * max(vPos.y - vSeabed, 0.0)) * (vec3(0.45 * daylight) + sunColor * 0.2);
+    if (!under) hsBehind = vec3(0.56, 0.54, 0.47) * exp(-SOAK * max(vPos.y - bedY, 0.0)) * (vec3(0.45 * daylight) + sunColor * 0.2);
 
-    gl_FragColor = vec4(col, alpha);
+    gl_FragColor = vec4(col, alpha * lip);
 }`;
 
 export class Ocean {
@@ -439,6 +521,8 @@ export class Ocean {
     private playerWasWet = false;
     private underwater = false;
     private readonly uwC = new Color3();
+    private readonly lightDir = new Vector3();
+    private readonly lightCol = new Color3();
     /** 1 by day; lower at night so the water's own glow fades with the light (Castaway's day / night) */
     daylight = 1;
     /** 0..1: the sea glows where it breaks (Castaway's bioluminescent nights) */
@@ -607,12 +691,12 @@ export class Ocean {
         mat.setTexture("envMap", opts.env);
         mat.setColor3("sunColor", opts.sunColor);
         mat.setVector3("sunDir", opts.sunDirection.normalizeToNew());
-        mat.setColor3("shallowColor", new Color3(0.02, 0.48, 0.53));
-        mat.setColor3("deepColor", new Color3(0.003, 0.035, 0.085));
+        mat.setColor3("shallowColor", new Color3(0.01, 0.2, 0.23));
+        mat.setColor3("deepColor", new Color3(0.003, 0.045, 0.1));
         mat.onBindObservable.add(() => {
             const cam = scene.activeCamera!;
-            const e = mat.getEffect()!;
-            this.bindCommon(e);
+            const e = mat.getEffect()!, set = mat as unknown as { _vectors3?: Record<string, Vector3>; _colors3?: Record<string, Color3> };
+            this.bindCommon(e, set._vectors3?.sunDir, set._colors3?.sunColor);
             e.setArray4("waveA", this.waveA as unknown as number[]);
             e.setArray4("waveB", this.waveB as unknown as number[]);
             e.setVector3("cameraPos", cam.globalPosition);
@@ -638,7 +722,7 @@ export class Ocean {
     }
 
     /** the sea's look, shared by every water surface drawn with its shader (the light, the sky, the reflection) */
-    private bindCommon(e: Effect) {
+    private bindCommon(e: Effect, sunDir?: Vector3, sunColor?: Color3) {
         e.setFloat("time", this.time);
         e.setFloat("daylight", this.daylight);
         e.setFloat("bio", this.bio);
@@ -647,6 +731,17 @@ export class Ocean {
         e.setFloat("camUnder", this.underwater ? 1 : 0);
         this.scene.fogColor.toLinearSpaceToRef(this.uwC);
         e.setFloat4("uwFog", this.uwC.r, this.uwC.g, this.uwC.b, this.scene.fogMode ? this.scene.fogDensity : 0);
+        if (sunDir) {
+            // (once the sun is under the horizon the light on the water is the moon's, straight across the sky from it)
+            const y = -sunDir.y, moon = y < -0.05, l = this.lightDir.copyFrom(sunDir).scaleInPlace(moon ? -1 : 1);
+            e.setVector3("sunDir", l);
+            if (sunColor) {
+                const c = this.lightCol.copyFrom(sunColor);
+                if (moon) { const m = Math.max(c.r, c.g, c.b) * Math.min(1, (-0.05 - y) / 0.08); c.set(0.46 * m, 0.57 * m, 0.75 * m); }
+                else if (y < 0.02) c.scaleToRef(Math.max(0, (y + 0.05) / 0.07), c);
+                e.setColor3("sunColor", c);
+            }
+        }
         const hz = this.horizon;
         if (hz) { e.setColor3("hzAway", hz.away); e.setColor3("hzSun", hz.toSun); }
         e.setFloat3("hzSunXZ", hz?.sunX ?? 0, hz?.sunZ ?? 0, hz ? 1 + (hz.grey ?? 0) : 0);
@@ -676,12 +771,8 @@ export class Ocean {
         mat.setTexture("envMap", this.opts.env);
         mat.onBindObservable.add(() => {
             const e = mat.getEffect(); if (!e) return;
-            this.bindCommon(e);
+            this.bindCommon(e, sea._vectors3?.sunDir, sea._colors3?.sunColor);
             this.lakeSeen = this.scene.getFrameId();
-            // (the sun as the sea has it this moment: the sky sets it on the sea's material)
-            const sd = sea._vectors3?.sunDir, sc = sea._colors3?.sunColor;
-            if (sd) e.setVector3("sunDir", sd);
-            if (sc) e.setColor3("sunColor", sc);
             // (and the sky it reflects: re-captured through the day, dark at night)
             const env = sea._textures?.envMap; if (env) e.setTexture("envMap", env);
             e.setVector3("cameraPos", this.scene.activeCamera!.globalPosition);
@@ -763,19 +854,14 @@ export class Ocean {
     // ---------------------------------------------------------------------------
 
     private createSeabedTexture(): RawTexture {
-        const size = SEABED_N, bed = this.bed = new Float32Array(size * size);
-        const { minX, minZ, size: world } = this.opts.seabed;
-        const data = new Uint16Array(size * size * 4);
-        for (let j = 0; j < size; j++) {
-            for (let i = 0; i < size; i++) {
-                const h = this.opts.seabedAt(minX + ((i + 0.5) / size) * world, minZ + ((j + 0.5) / size) * world);
-                bed[j * size + i] = h;
-                data[(j * size + i) * 4] = ToHalfFloat(h);
-                data[(j * size + i) * 4 + 3] = ToHalfFloat(1);
-            }
-        }
-        const t = RawTexture.CreateRGBATexture(data, size, size, this.scene, false, false, Texture.BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
-        t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+        const { minX, minZ, size: world } = this.opts.seabed, at = this.opts.drawnBed ?? this.opts.seabedAt;
+        const bed = this.bed = new Float32Array(SEABED_N * SEABED_N);
+        for (let j = 0; j < SEABED_N; j++) for (let i = 0; i < SEABED_N; i++) bed[j * SEABED_N + i] = this.opts.seabedAt(minX + ((i + 0.5) / SEABED_N) * world, minZ + ((j + 0.5) / SEABED_N) * world);
+        // (finer for the picture: about the spacing of the ground's own points)
+        const size = this.opts.drawnBed ? (this.opts.quality === "mobile" ? 512 : 1024) : SEABED_N, data = new Uint16Array(size * size);
+        for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) data[j * size + i] = ToHalfFloat(at(minX + ((i + 0.5) / size) * world, minZ + ((j + 0.5) / size) * world));
+        const t = RawTexture.CreateRTexture(data, size, size, this.scene, false, false, Texture.BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
+        t.wrapU = t.wrapV = this.opts.ball ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
         return t;
     }
 

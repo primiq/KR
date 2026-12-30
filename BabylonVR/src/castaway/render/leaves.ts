@@ -13,6 +13,7 @@ export const LEAF_CUT = 0.42;
 let size = 1024;
 /** small GPUs: pictures half the size (call before the first is made) */
 export function smallLeaves() { size = 512; }
+export const leavesAreSmall = () => size <= 512;
 
 function rng(seed: number) { return () => ((seed = (seed * 16807) % 2147483647) / 2147483647); }
 function sheet(w: number, h: number) {
@@ -151,15 +152,72 @@ export function crownTexture(scene: Scene): RawTexture {
         }
         broadLeaf(ctx, px, py, a + (rnd() - 0.5) * 0.4, R * 0.05, R * 0.0155, tone(), shade * 1.06);
     };
-    // the shade underneath, then the twigs over it, each pass a little lighter
-    for (let i = 0; i < 130; i++) {
-        const a = i * 2.39996, k = Math.sqrt((i + 0.5) / 130) * R * 0.2, l = R * (0.045 + rnd() * 0.025);
-        broadLeaf(ctx, cx + Math.sin(a) * k, cy - Math.cos(a) * k, a + (rnd() - 0.5) * 4, l, l * 0.33, tone(), 0.3 + rnd() * 0.22, false);
+    // a little shade in the middle, then the twigs over it, each pass lighter: with sky between them all the way in
+    for (let i = 0; i < 34; i++) {
+        const a = i * 2.39996, k = Math.sqrt((i + 0.5) / 34) * R * 0.13, l = R * (0.045 + rnd() * 0.025);
+        broadLeaf(ctx, cx + Math.sin(a) * k, cy - Math.cos(a) * k, a + (rnd() - 0.5) * 4, l, l * 0.33, tone(), 0.42 + rnd() * 0.22, false);
     }
-    const reach = [0.47, 0.3, 0.5, 0.24, 0.42, 0.5, 0.27, 0.46, 0.33];
-    for (let i = 0; i < 9; i++) { const a = i * 0.698 + 0.3 + (rnd() - 0.5) * 0.3; twig(cx + Math.sin(a) * R * 0.04, cy - Math.cos(a) * R * 0.04, a, R * reach[i] * 0.86, 0.55 + rnd() * 0.14, 1); }
-    for (let i = 0; i < 8; i++) { const a = i * 0.785 + rnd() * 0.5; twig(cx + Math.sin(a) * R * 0.05, cy - Math.cos(a) * R * 0.05, a, R * (0.22 + rnd() * 0.13), 0.78 + rnd() * 0.2, 1); }
+    const reach = [0.49, 0.36, 0.5, 0.3, 0.46, 0.5, 0.33];
+    for (let i = 0; i < 7; i++) { const a = i * 0.8976 + 0.3 + (rnd() - 0.5) * 0.36; twig(cx + Math.sin(a) * R * 0.03, cy - Math.cos(a) * R * 0.03, a, R * reach[i] * 0.88, 0.62 + rnd() * 0.16, 1); }
+    for (let i = 0; i < 5; i++) { const a = i * 1.2566 + 0.75 + rnd() * 0.4; twig(cx + Math.sin(a) * R * 0.03, cy - Math.cos(a) * R * 0.03, a, R * (0.25 + rnd() * 0.13), 0.84 + rnd() * 0.2, 1); }
     return (CROWN = leafSheet(scene, "crownLeaves", ctx, true));
+}
+
+const BARK: (RawTexture | null)[] = [null, null];
+/**
+ * Bark, repeating both ways: r and g how steeply it slopes sideways and upwards, b how high it stands (the bottoms of the cracks 0),
+ * a broad blotches for lichen, moss and weathering. `jungle`: long plates with cracks winding between them, else a palm's ring
+ * scars with short cracks running up through them. Read by render/foliage.ts.
+ */
+export function barkTexture(scene: Scene, jungle: boolean): RawTexture {
+    const k = jungle ? 1 : 0, had = BARK[k];
+    if (had && had.getScene() === scene) return had;
+    const S = size > 512 ? 512 : 256, H = new Float32Array(S * S), blot = new Float32Array(S * S), px = new Uint8Array(S * S * 4);
+    const hash = (x: number, y: number, s: number) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+    const ease = (t: number) => t * t * (3 - 2 * t), step = (a: number, b: number, x: number) => ease(Math.max(0, Math.min(1, (x - a) / (b - a))));
+    // (both repeat after `nx` by `ny` cells)
+    const noise = (u: number, v: number, nx: number, ny: number, s: number) => {
+        const x = u * nx, y = v * ny, i = Math.floor(x), j = Math.floor(y), a = ease(x - i), b = ease(y - j), i0 = ((i % nx) + nx) % nx, j0 = ((j % ny) + ny) % ny, i1 = (i0 + 1) % nx, j1 = (j0 + 1) % ny;
+        return (hash(i0, j0, s) * (1 - a) + hash(i1, j0, s) * a) * (1 - b) + (hash(i0, j1, s) * (1 - a) + hash(i1, j1, s) * a) * b;
+    };
+    const cracks = (u: number, v: number, nx: number, ny: number, s: number) => {
+        const x = u * nx, y = v * ny, i = Math.floor(x), j = Math.floor(y);
+        let d1 = 9, d2 = 9;
+        for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+            const ci = (((i + a) % nx) + nx) % nx, cj = (((j + b) % ny) + ny) % ny, dx = i + a + hash(ci, cj, s) - x, dy = j + b + hash(ci, cj, s + 5) - y, d = Math.sqrt(dx * dx + dy * dy);
+            if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+        }
+        return d2 - d1;
+    };
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+        const u = i / S, v = j / S, o = j * S + i;
+        blot[o] = 0.5 * noise(u, v, 4, 4, 1) + 0.3 * noise(u, v, 9, 9, 2) + 0.2 * noise(u, v, 26, 26, 3);
+        const grain = noise(u, v, 88, 22, 4), pore = noise(u, v, 60, 60, 6);
+        if (jungle) {
+            // (long narrow plates: the big cracks deep in some places and closed in others, finer ones over each plate, then the fibres)
+            const wu = u + 0.05 * (noise(u, v, 5, 6, 7) - 0.5) + 0.022 * (noise(u, v, 18, 26, 8) - 0.5) + 0.008 * (noise(u, v, 60, 60, 17) - 0.5), wv = v + 0.07 * (noise(u, v, 9, 7, 9) - 0.5);
+            const open = step(0.2, 0.75, noise(u, v, 7, 5, 18)), big = 1 - (0.35 + 0.65 * open) * (1 - step(0.0, 0.1 + 0.17 * noise(u, v, 11, 8, 19), cracks(wu, wv, 22, 4, 10)));
+            const small = step(0.0, 0.4, cracks(wu + 0.31, wv, 52, 15, 12)), flake = noise(u, v, 24, 40, 20);
+            H[o] = big * (0.34 + 0.28 * small + 0.16 * noise(u, v, 13, 9, 13) + 0.12 * flake) + 0.15 * grain * (0.3 + 0.7 * big) + 0.07 * pore;
+        } else {
+            const y = v * 10 + 0.7 * (noise(u, v, 5, 5, 14) - 0.5) + 0.16 * (noise(u, v, 24, 20, 15) - 0.5), f = y - Math.floor(y), row = ((Math.floor(y) % 10) + 10) % 10;
+            // each scar a lip standing out over a groove, its band sloping back under the next; cracks up through some bands
+            const lip = step(0.0, 0.1, f) * (1 - 0.55 * step(0.12, 0.95, f)), crack = 1 - 0.34 * step(0.6, 0.95, noise(u, v, 74, 12, 16 + row)) * step(0.1, 0.3, f);
+            H[o] = (0.25 + 0.6 * lip) * crack + 0.12 * grain + 0.06 * pore;
+        }
+    }
+    // (heights in metres over texels in metres: jungle 1.5 by 1.6 m a picture, palm 1.6 by 1.25)
+    const deep = jungle ? 0.028 : 0.013, du = (jungle ? 1.5 : 1.6) / S, dv = (jungle ? 1.6 : 1.25) / S;
+    const byte = (x: number) => Math.max(0, Math.min(255, Math.round(x * 255)));
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+        const o = j * S + i, gx = (H[j * S + ((i + 1) % S)] - H[j * S + ((i + S - 1) % S)]) * deep / (2 * du), gy = (H[((j + 1) % S) * S + i] - H[((j + S - 1) % S) * S + i]) * deep / (2 * dv);
+        px[o * 4] = byte(0.5 + gx * 0.25); px[o * 4 + 1] = byte(0.5 + gy * 0.25); px[o * 4 + 2] = byte(H[o]); px[o * 4 + 3] = byte(blot[o]);
+    }
+    const t = RawTexture.CreateRGBATexture(px, S, S, scene, true, false, Constants.TEXTURE_TRILINEAR_SAMPLINGMODE);
+    t.name = jungle ? "barkJungle" : "barkPalm";
+    t.wrapU = t.wrapV = Constants.TEXTURE_WRAP_ADDRESSMODE;
+    t.anisotropicFilteringLevel = size > 512 ? 8 : 1;
+    return (BARK[k] = t);
 }
 
 let FROND: RawTexture | null = null;

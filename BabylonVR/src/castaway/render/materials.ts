@@ -2,6 +2,8 @@ import { type BaseTexture, Color3, Constants, type Effect, PBRMaterial, RawTextu
 import { PBRCustomMaterial } from "@babylonjs/materials";
 import groundDetailJpg from "../assets/ground/ground_detail.jpg?url";
 import groundReliefJpg from "../assets/ground/ground_relief.jpg?url";
+import groundLitterJpg from "../assets/ground/ground_litter.jpg?url";
+import { PLANET, PLANET_P } from "../world/planet";
 import { FoliagePlugin } from "./foliage";
 
 /** GLSL value noise in [-1, 1] (stands in for three's mx_noise_float in Castaway's node materials). */
@@ -46,12 +48,13 @@ export function foliageMaterial(scene: Scene, name: string, amp: number, push = 
     });
 }
 
-/** the ground's and the rocks' two packed textures (scripts/build-ground.py), shared by the terrain and every stone.
+/** the ground's and the rocks' two packed textures (scripts/build-ground.py), shared by the terrain and every stone;
+ *  and the forest floor's picture, the terrain's alone.
  *  `lean`: a small GPU (the low preset, phones, headsets): no relief on either, fewer texture reads */
 export const groundDetail = { lean: false };
 /** how far under the sea the eyes are, 0 or 1 with a moment between (atmosphere.ts sets it): the sea floor keeps more of its own colour then */
 export const seaEyes = { under: 0 };
-let ground: { detail: Texture; relief: Texture } | null = null;
+let ground: { detail: Texture; relief: Texture; litter: Texture } | null = null;
 let groundWait: RawTexture | null = null;
 export async function loadGroundTextures(scene: Scene): Promise<void> {
     if (ground) return;
@@ -62,7 +65,7 @@ export async function loadGroundTextures(scene: Scene): Promise<void> {
         t.anisotropicFilteringLevel = groundDetail.lean ? 4 : 8;
         return t;
     };
-    ground = { detail: tex(groundDetailJpg), relief: tex(groundReliefJpg) };
+    ground = { detail: tex(groundDetailJpg), relief: tex(groundReliefJpg), litter: tex(groundLitterJpg) };
 }
 /** the same two textures for a material plugin to bind itself */
 export function groundTextures(scene: Scene): { detail: BaseTexture; relief: BaseTexture } {
@@ -77,6 +80,28 @@ export function bindGroundTextures(scene: Scene, e: Effect, relief: boolean): vo
     e.setTexture("detailTex", ground!.detail.isReady() ? ground!.detail : groundWait);
     if (relief) e.setTexture("reliefTex", ground!.relief.isReady() ? ground!.relief : groundWait);
 }
+
+/** sets `litterTex`, the forest floor's picture (a colour, still as the eye sees it: the shader makes light of it) */
+export function bindLitter(scene: Scene, e: Effect): void {
+    if (!ground) void loadGroundTextures(scene);
+    e.setTexture("litterTex", ground!.litter.isReady() ? ground!.litter : groundWait);
+}
+
+/**
+ * The colour of the bedrock, one and the same for the ground, the ledges standing out of it and the boulders lying on it: the beds
+ * it was laid down in, from a hand to a metre thick and all tilted one way, each its own colour. `p`: the place, `warp`: about -0.5
+ * to 0.5, how the beds wander there, `cool`: 0 to 1, greyer. The dark line under a hard bed comes back in `under`.
+ */
+export const bedrockGLSL = () => `
+float rockUnder = 0.0;
+vec3 bedrock(vec3 p, float warp, float cool) {
+    float bed = 6.2832 * (p.y * 0.42 + ${PLANET.on ? `p.x * ${(30 / PLANET_P).toFixed(7)} - p.z * ${(22 / PLANET_P).toFixed(7)}` : "p.x * 0.036 - p.z * 0.026"} + warp);
+    float band = sin(bed) * 0.45 + sin(bed * 3.0 + 1.0) * 0.4 + sin(bed * 7.0 + 2.0) * 0.3;
+    rockUnder = smoothstep(0.8, 0.98, sin(bed * 6.0 + warp * 9.0));
+    vec3 c = mix(vec3(0.15, 0.128, 0.108), vec3(0.4, 0.32, 0.22), clamp(0.5 + band * 0.85, 0.0, 1.0));
+    return mix(c, vec3(0.27, 0.262, 0.25), cool * 0.45);
+}
+`;
 
 /**
  * The island's rocks, two quite different stones. Boulders (stone): weathered warm grey stone in broken slabs with dark
@@ -98,7 +123,7 @@ export function rockMaterial(scene: Scene, ore = false, local = false): PBRCusto
         m.AddUniform("reliefTex", "sampler2D", null as never);
         m.AddUniform("rockWet", "float", 0);
         // (worked out once, with the colour, and used again further down)
-        m.Fragment_Definitions((local ? "varying vec3 vLocP; varying vec3 vLocN;\n" : "") + "float rockRough = 0.82; float rockMetal = 0.0; vec3 rockN = vec3(0.0);\n" + (ore ? NOISE_GLSL + `
+        m.Fragment_Definitions((local ? "varying vec3 vLocP; varying vec3 vLocN;\n" : "") + "float rockRough = 0.82; float rockMetal = 0.0; vec3 rockN = vec3(0.0);\n" + (ore ? "" : bedrockGLSL()) + (ore ? NOISE_GLSL + `
 float rockVein(vec3 wp, float wob) {
     // seams running through the rock, and nuggets where they swell
     float v = abs(cNoise(wp * 1.7 + 7.0) + wob * 0.22);
@@ -130,16 +155,15 @@ float rockVein(vec3 wp, float wob) {
             rockMetal = vein * 0.85;
             rockRough = mix(0.8, 0.24 + 0.2 * (t.g - 0.4), vein);
             ` : `
-            // weathered grey stone, warmer and cooler in patches
-            vec3 col = mix(vec3(0.27, 0.245, 0.208), vec3(0.4, 0.368, 0.315), clamp(0.5 + cloud * 0.6, 0.0, 1.0));
-            col *= (0.12 + 1.55 * slab) * (1.0 + grain * 0.75);
-            // browner towards the foot, where earth and damp stain it, and rain streaks down the sides
-            col = mix(col, col * vec3(0.8, 0.68, 0.54), smoothstep(0.35, -0.5, nW.y + cloud * 0.5) * 0.65);
+            // the bedrock's own beds and colours, weathered: rust and damp in the hollows, browner towards the foot
+            vec3 col = bedrock(wp, cloud * 0.04, clamp(0.5 + cloud, 0.0, 1.0)) * 1.12;
+            col *= (0.05 + 1.75 * slab) * (1.0 + grain * 0.5) * (1.0 - 0.45 * rockUnder * (1.0 - nW.y * nW.y));
+            col = mix(col, col * vec3(0.85, 0.7, 0.54), smoothstep(0.35, -0.5, nW.y + cloud * 0.5) * 0.6);
             // pale lichen in blotches on the sunny side
             float lichen = smoothstep(0.1, 0.45, cloud * 0.7 + (t.g - 0.5) + (slab - 0.5) * 0.8 - 0.12) * smoothstep(0.0, 0.7, nW.y);
-            col = mix(col, vec3(0.4, 0.4, 0.27) * (0.5 + slab), lichen * 0.45);
+            col = mix(col, vec3(0.36, 0.37, 0.27) * (0.5 + slab), lichen * 0.35);
             rockRough = 0.9 - 0.16 * slab;`}
-            float moss = smoothstep(0.62, 0.95, nW.y + (0.5 - slab) * 0.55) * smoothstep(-0.35, 0.3, cloud + (t.g - 0.5) * 0.7);
+            float moss = smoothstep(0.66, 0.95, nW.y + (0.5 - slab) * 0.75) * smoothstep(-0.05, 0.5, cloud + (t.g - 0.5) * 0.7);
             col = mix(col, vec3(0.085, 0.125, 0.02) * (0.25 + 1.5 * t.g), moss * ${ore ? "0.4" : "0.8"});
             rockRough = mix(rockRough, 0.95, moss * ${ore ? "0.4" : "0.8"});
             // dark and wet where the sea reaches, and all over after rain

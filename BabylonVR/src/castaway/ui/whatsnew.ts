@@ -6,6 +6,17 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-10", title: "A world that looks much more real",
+        items: [
+            "Trees have rough, cracked bark with lichen and moss, roots that grip the ground, and airy crowns with the sky showing through. Bushes grow wild instead of round.",
+            "Every hit with an axe cuts a notch that grows until the tree breaks, with splinters and sawdust flying, and a stump with rings stays behind.",
+            "A new sky: real clouds with soft shaded undersides, long sunsets, a deep blue hour, and moonlight you can find your way by.",
+            "Clear shallows that slowly turn turquoise and blue, thin lines of foam washing up the beach, and moonlight glittering on the water.",
+            "Layered rocks with ledges and moss, dead leaves and twigs under the trees, wet and dry sand with shells. On phones the grass covers the ground more evenly and flickers less.",
+            "Your stone tools have worn handles, chipped stone and proper cord, and your hands look more natural and rest easily when empty.",
+        ],
+    },
+    {
         date: "2027-01-09", title: "Steadier grass, trees and bushes",
         items: [
             "On phones and Low graphics, grass no longer sinks into the ground and vanishes as you walk up to it, and it flickers much less at the edge of the sand.",

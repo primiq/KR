@@ -8,7 +8,8 @@ import { overHorizon } from "../render/planetBend";
 import { behindLand, ridgeGround, ridgeStale, ridgeVersion } from "../render/ridge";
 import { POOL_GLSL, POOL_RECTS, poolRectsTexture } from "../game/building";
 import { causticTexture } from "../../island/tileNoise";
-import { bindGroundTextures, groundDetail, loadGroundTextures, seaEyes, surfaceWet } from "../render/materials";
+import { litterMap, litterSize } from "../render/litter";
+import { bedrockGLSL, bindGroundTextures, bindLitter, groundDetail, loadGroundTextures, seaEyes, surfaceWet } from "../render/materials";
 
 /** Tiles per side: each one picks its own level of detail. */
 const TILES = 16;
@@ -144,7 +145,7 @@ export class Terrain {
         const m = new PBRCustomMaterial(pools ? "castawayGroundPools" : "castawayGround", this.scene);
         const lean = groundDetail.lean, sun = this.sunDir;
         // (on the planet the ground's textures fit round it a whole number of times, so there is no join anywhere)
-        const N = PLANET.on ? PLANET_P : 0, w1 = N ? `${311 / N}` : "0.37";
+        const N = PLANET.on ? PLANET_P : 0, w1 = N ? `${311 / N}` : "0.37", w2 = N ? `${437 / N}` : "0.52", w3 = N ? `${1013 / N}` : "1.21";
         const turn = N ? `mat2(${48 / N}, ${36 / N}, ${-36 / N}, ${48 / N}) * wxz` : "vec2(wxz.x * 0.8 - wxz.y * 0.6, wxz.x * 0.6 + wxz.y * 0.8) * 0.071";
         const rk = (k: number) => (N ? (Math.round((k * N) / (2 * Math.PI)) * 2 * Math.PI) / N : k).toFixed(N ? 6 : 1);
         m.metallic = 0;
@@ -152,9 +153,11 @@ export class Terrain {
         m.AddAttribute("ground");
         m.Vertex_Definitions("attribute vec4 ground; varying vec4 vGround;");
         m.Vertex_MainEnd("vGround = ground;");
-        m.Fragment_Definitions("varying vec4 vGround; float terrRough = 0.92; vec3 terrN = vec3(0.0);" + (pools ? POOL_GLSL : ""));
+        m.Fragment_Definitions("varying vec4 vGround; float terrRough = 0.92; vec3 terrN = vec3(0.0);" + bedrockGLSL() + (pools ? POOL_GLSL : ""));
         m.AddUniform("detailTex", "sampler2D", null as never);
         if (!lean) m.AddUniform("reliefTex", "sampler2D", null as never);
+        m.AddUniform("litterTex", "sampler2D", null as never);
+        m.AddUniform("litterMap", "sampler2D", null as never);
         m.AddUniform("causticTex", "sampler2D", null as never);
         m.AddUniform("time", "float", 0);
         m.AddUniform("sunDirW", "vec3", null as never);
@@ -177,70 +180,155 @@ export class Terrain {
             float slope = 1.0 - nW.y;
             // broad patches, worked out per vertex: nA over some 50 m, nB over some 12 m, bend: hollows 0, ridges 1
             float nA = vGround.y * 2.0 - 1.0, nB = vGround.z * 2.0 - 1.0, bend = vGround.w;
-            // the packed tile twice: close up, and turned and five times as wide, which breaks up the repeating and gives
-            // the ground some grain from afar
-            vec3 d1 = texture2D(detailTex, wxz * ${w1}).rgb;
-            vec3 d2 = texture2D(detailTex, ${turn}).rgb;
-            // (and the clumps in the grass, for ragged edges between one ground and the next)
-            float rag = (d2.g - 0.5) * 2.6 + (d1.g - 0.5) * 1.1;
-
-            // ---- sand: pale and dry, a little darker and warmer in patches, soft wind ripples where it lies open
-            float wet = 1.0 - smoothstep(0.15, 1.25, hgt + nB * 0.3 + (d2.r - 0.5) * 0.5);
-            vec3 sand = mix(vec3(0.62, 0.445, 0.245), vec3(0.5, 0.335, 0.165), clamp(0.5 + nA * 0.35 + nB * 0.4, 0.0, 1.0));
-            sand *= 0.36 + 1.0 * d1.r + 0.28 * d2.r;
             float eyeD = distance(vEyePosition.xyz, vPositionW);
-            float rip = wxz.x * ${rk(11)} + wxz.y * ${rk(19)} + nB * 14.0 + nA * 9.0 + (d2.b - 0.5) * 5.0;
-            float ripK = smoothstep(-0.35, 0.5, nA + nB * 0.6) * (1.0 - wet) * smoothstep(26.0, 5.0, eyeD) * smoothstep(0.09, 0.02, slope);
+            // the packed tile twice: close up, and turned and five times as wide (soft up close: its blades of grass would be
+            // half a metre long), which breaks up the repeating and gives the ground some shape from afar
+            vec2 gX = dFdx(wxz), gY = dFdy(wxz);
+            vec3 d1 = texture2D(detailTex, wxz * ${w1}).rgb;
+            // (how sharp a picture is read, worked out here: a GPU is slow at one drawn out along the slant)
+            float sharp = 0.25 * log2(max(dot(gX, gX) * dot(gY, gY), 1e-16));
+            vec3 d2 = textureLod(detailTex, ${turn}, max(${lean ? "3.0" : "3.0 * smoothstep(30.0, 4.0, eyeD)"}, sharp + ${lean ? "6.9" : "6.4"})).rgb;
+            // (and the clumps in the grass, for ragged edges between one ground and the next)
+            float rag = (d2.g - 0.5) * 3.2 + (d1.g - 0.5) * 0.8;
+            float near1 = smoothstep(22.0, 4.0, eyeD);
+
+            // ---- sand: pale and dry up the beach, damp and browner lower down, dark and glossy where the waves wash; streaked
+            // and patchy at every size, soft wind ripples where it lies open
+            float shore = hgt + nB * 0.35 + (d2.g - 0.5) * 0.7;
+            float wet = 1.0 - smoothstep(0.1, 1.05, shore);
+            float damp = 1.0 - smoothstep(0.75, 2.3, shore + nA * 0.3);
+            float patchy = clamp(0.5 + nA * 0.4 + nB * 0.45 + (d2.g - 0.5) * 1.3, 0.0, 1.0);
+            vec3 sand = mix(vec3(0.65, 0.475, 0.275), vec3(0.52, 0.355, 0.185), patchy);
+            sand = mix(sand, vec3(0.41, 0.275, 0.145), damp * 0.55);
+            sand *= (0.68 + 0.64 * d1.r) * (0.86 + 0.28 * d2.b);
+            float rip = wxz.x * ${rk(11)} + wxz.y * ${rk(19)} + nB * 14.0 + nA * 9.0 + (d2.g - 0.5) * 7.0;
+            float ripK = smoothstep(-0.45, 0.35, nA + nB * 0.6) * smoothstep(0.36, 0.56, d2.g + nB * 0.12) * (1.0 - wet) * (1.0 - 0.5 * damp) * smoothstep(26.0, 5.0, eyeD) * smoothstep(0.09, 0.02, slope);
             float ripS = sin(rip);
-            sand *= 1.0 + ripS * 0.055 * ripK;
-            // (the strip the waves wash is dark with water; under the sea it is pale coral sand)
+            sand *= 1.0 + ripS * ${lean ? "0.07" : "0.055"} * ripK;
+            // what the last high tide left: a broken line of dry seagrass and dark crumbs, and bits of shell all over
+            float tide = shore + (d2.r - 0.5) * 0.6 - 1.5;
+            float wrack = smoothstep(0.24, 0.0, abs(tide)) * smoothstep(0.5, 0.72, d1.g + (d2.b - 0.5) * 0.7);
+            sand = mix(sand, vec3(0.1, 0.07, 0.042) * (0.5 + d1.g), wrack * 0.75 * smoothstep(-0.3, 0.2, nA + nB));
+            if (near1 > ${lean ? "0.4" : "0.0"} && hgt > -0.4 && hgt < 4.0) {
+                vec2 sc = wxz * ${N ? (Math.round(N * 7) / N).toFixed(6) : "7.0"}, si = floor(sc);
+                vec3 sh = fract(sin(vec3(dot(si, vec2(127.1, 311.7)), dot(si, vec2(269.5, 183.3)), dot(si, vec2(419.2, 371.9)))) * 43758.5453);
+                vec2 sp = sc - si - 0.25 - 0.5 * sh.xy;
+                float sr = length(vec2(sp.x * 1.5 + sp.y * (sh.x - 0.5), sp.y)) + (d1.r - 0.5) * 0.05;
+                float shell = step(0.9, sh.z) * smoothstep(0.1, 0.07, sr) * near1;
+                sand = mix(sand, mix(vec3(0.72, 0.66, 0.56), vec3(0.2, 0.16, 0.13), step(0.6, sh.x)) * (0.75 + 3.5 * (0.1 - sr)), shell * 0.85);
+            }
+            // (under the sea it is pale coral sand)
             float sunk = 1.0 - smoothstep(-0.9, -0.1, hgt);
-            sand = mix(sand, mix(sand * vec3(0.5, 0.45, 0.4), sand * vec3(1.05, 1.18, 1.5), sunk), wet);
+            sand = mix(sand, mix(sand * vec3(0.6, 0.56, 0.52), sand * vec3(1.02, 1.24, 1.8), sunk), wet);
 
             // ---- grass: lush and yellower patches, dry on the ridges, deep green in the hollows and the forest
             float lush = clamp(0.5 + nA * 0.45 + (0.5 - bend) * 0.9 + nB * 0.25, 0.0, 1.0);
             float jungleMask = smoothstep(10.0, 24.0, hgt + nA * 7.0);
-            vec3 green = mix(vec3(0.135, 0.152, 0.05), vec3(0.082, 0.122, 0.034), lush);
+            vec3 green = mix(vec3(0.122, 0.158, 0.034), vec3(0.074, 0.126, 0.024), lush);
             green = mix(green, vec3(0.042, 0.056, 0.02), jungleMask * (0.4 + 0.4 * lush));
-            green *= max(0.12, 0.05 + 1.35 * d1.g + 0.55 * d2.g);
-            // fallen leaves and bare earth between the plants, more of it as the ground gets steeper
-            vec3 soil = mix(vec3(0.17, 0.112, 0.062), vec3(0.105, 0.075, 0.043), lush) * (0.2 + 1.0 * d1.r + 0.6 * d2.g);
+            // (its blades from above: brown and dark down between them, the tips pale)
+            green *= mix(vec3(0.95, 0.8, 0.75), vec3(1.12, 1.04, 0.95), smoothstep(0.2, 0.8, d1.g)) * max(0.1, 0.1 + 1.25 * d1.g + 0.55 * d2.g);
+            // bare earth between the plants, more of it as the ground gets steeper
+            vec3 soil = mix(vec3(0.17, 0.118, 0.07), vec3(0.105, 0.077, 0.048), lush) * (0.25 + 0.75 * d1.r + 0.75 * d2.b) * (0.75 + 0.5 * d1.b);
+            // how rocky it is here, before the stone's own shape has its say
+            float crag = max(smoothstep(0.42, 0.7, slope * 1.95 + nB * 0.13 + max(nA, 0.0) * 0.1 + (bend - 0.5) * 0.35) * smoothstep(1.0, 4.0, hgt), vGround.x);
             float soilMask = smoothstep(0.42, 0.95, slope * 4.2 + nB * 0.34 + rag * 0.6 + (bend - 0.5) * 0.8);
-            green = mix(green, soil, soilMask * 0.8);
-            // the sand gives way to grass raggedly: sandy earth first, then tufts
-            float edge = hgt - 3.3 - nA * 0.9 - nB * 0.7 - rag * 0.75;
-            float grassMask = smoothstep(-0.35, 0.55, edge);
-            vec3 col = mix(mix(sand, soil * 1.7 + sand * 0.25, smoothstep(-1.5, 0.2, edge) * 0.6), green, grassMask);
+            soilMask = max(soilMask * ${lean ? "0.55" : "0.75"}, smoothstep(0.1, 0.5, crag + rag * 0.2) * 0.85);
+            green = mix(green, soil, soilMask);
 
-            // ---- rock: where the ground is steep or marked rocky, breaking through in ragged outcrops, mossy on top
-            float rockMask = smoothstep(0.44, 0.66, slope * 1.95 + nB * 0.13 + rag * 0.16 + max(nA, 0.0) * 0.1 + (bend - 0.5) * 0.35);
-            rockMask = max(rockMask * smoothstep(1.0, 4.0, hgt), clamp(vGround.x * 1.15 + (nB + rag) * 0.12, 0.0, 1.0));
-            vec3 rock = mix(vec3(0.3, 0.262, 0.205), vec3(0.2, 0.178, 0.148), clamp(0.5 + nB * 0.6, 0.0, 1.0)) * (0.2 + 0.85 * d1.b + 0.75 * d2.b);
-            float moss = smoothstep(0.35, 0.8, lush + (d1.g - 0.5) + rag * 0.2 - slope) * smoothstep(3.0, 9.0, hgt);
-            rock = mix(rock, vec3(0.062, 0.078, 0.026) * (0.3 + 1.4 * d1.g), moss * 0.7);
-            col = mix(col, rock, rockMask);
+            // ---- the forest floor: dead leaves over dark earth under the trees, showing through the grass at its edges
+            float fall = texture2D(litterMap, wxz * ${(1 / litterSize(TERRAIN_SIZE)).toFixed(9)} + 0.5).r;
+            float litter = 0.0;
+            if (fall > 0.004) {
+                ${lean ? `vec3 lt = textureLod(litterTex, wxz.yx * ${w2}, max(0.0, sharp + ${Math.log2(1024 * +w2).toFixed(3)} + 0.35)).rgb;` : `vec3 lt = textureGrad(litterTex, wxz.yx * ${w2}, gX.yx * ${w2}, gY.yx * ${w2}).rgb;`}
+                litter = smoothstep(0.24, 0.5, fall * 1.05 + rag * 0.2 + nB * 0.1 + (lt.g - 0.3) * 0.5);
+                vec3 leaf = lt * lt * mix(vec3(1.12, 1.06, 0.98), vec3(0.8, 0.77, 0.76), clamp(0.5 + nB + (d2.b - 0.5), 0.0, 1.0));
+                green = mix(mix(green, soil, smoothstep(0.15, 0.6, fall) * 0.7), leaf, litter);
+            }
+            // the sand gives way to grass raggedly: sandy earth first, then tufts
+            float edge = hgt - 3.05 - nA * 0.7 - nB * 0.6 - rag * 1.0;
+            float grassMask = smoothstep(-0.35, 0.55, edge);
+            vec3 col = mix(mix(sand, soil * 1.5 + sand * 0.25, smoothstep(-0.9, 0.1, edge) * 0.75), green, grassMask);
+
+            // ---- rock: where the ground is steep or marked rocky. Its own high pieces break through first, with earth and grass left
+            // in its hollows, so the border is as ragged as the stone is
+            float rockMask = crag * 1.25 - 0.12 + nB * 0.12 + (d2.b - 0.5) * 1.1 + (d1.b - 0.5) * 0.5 - (d1.g - 0.5) * 0.3 * (1.0 - crag);
+            rockMask = smoothstep(0.36, 0.56, rockMask) * smoothstep(0.03, 0.14, crag);
+            vec2 rel = vec2(0.0);
+            float rkB = d1.b, lichen = 0.0;
+            if (rockMask > 0.004) {
+                vec3 sideRel = vec3(0.0);
+                ${lean ? "" : `// (laid on from three sides: on a steep face the picture from above alone would be drawn out into streaks)
+                vec3 tw = pow(max(abs(nW) - 0.3, 0.0), vec3(2.5)); tw /= tw.x + tw.y + tw.z;
+                float gyX = dFdx(vPositionW.y), gyY = dFdy(vPositionW.y);
+                rel = (textureGrad(reliefTex, wxz * ${w1}, gX * ${w1}, gY * ${w1}).rg - 0.5) * tw.y;
+                if (tw.y < 0.995) {
+                    vec2 ux = vec2(wxz.y, vPositionW.y) * ${w1}, uz = vec2(wxz.x, vPositionW.y) * ${w1} + 0.37;
+                    vec2 xX = vec2(gX.y, gyX) * ${w1}, xY = vec2(gY.y, gyY) * ${w1}, zX = vec2(gX.x, gyX) * ${w1}, zY = vec2(gY.x, gyY) * ${w1};
+                    rkB = d1.b * tw.y + textureGrad(detailTex, ux, xX, xY).b * tw.x + textureGrad(detailTex, uz, zX, zY).b * tw.z;
+                    vec2 rx = textureGrad(reliefTex, ux, xX, xY).rg - 0.5, rz = textureGrad(reliefTex, uz, zX, zY).rg - 0.5;
+                    sideRel = vec3(rz.x * tw.z, rx.y * tw.x + rz.y * tw.z, rx.x * tw.x);
+                }
+                // (and its big shapes, from the wide one)
+                rel += (textureLod(reliefTex, ${turn}, max(0.0, sharp + 6.0)).rg - 0.5) * mat2(0.8, -0.6, 0.6, 0.8) * 0.75;`}
+                ${lean ? "" : `// (chips and grain a third the size, up close)
+                if (near1 > 0.0) rkB += (textureLod(detailTex, wxz.yx * ${w3} + vPositionW.y * 0.7, max(0.0, sharp + 10.1)).b - 0.5) * 0.6 * near1;`}
+                vec3 rock = bedrock(vPositionW, nB * 0.08 + (d2.b - 0.5) * 0.22, clamp(0.35 + nB * 0.8, 0.0, 1.0));
+                float under = rockUnder * smoothstep(0.04, 0.2, slope);
+                // (rust and damp stains gathering in the hollows)
+                rock = mix(rock, vec3(0.23, 0.14, 0.072), smoothstep(0.52, 0.3, d2.b + nB * 0.12) * 0.5);
+                rock *= max(0.12, 2.1 * rkB + 1.0 * d2.b - 0.62) * (0.9 + 0.2 * d1.r) * (1.0 - 0.4 * under);
+                float crust = 0.0, orange = 0.0;
+                ${lean ? "" : `// lichen: round crusts, pale grey green and a few of them orange, on the open tops
+                vec2 lc = wxz * ${N ? (Math.round(N * 2.3) / N).toFixed(6) : "2.3"}, li = floor(lc);
+                vec3 lh = fract(sin(vec3(dot(li, vec2(127.1, 311.7)), dot(li, vec2(269.5, 183.3)), dot(li, vec2(419.2, 371.9)))) * 43758.5453);
+                vec2 lq = lc - li - 0.36 - 0.28 * lh.xy;
+                float lr = length(lq) + (d1.b - 0.5) * 0.25 + (d1.g - 0.5) * 0.16;
+                crust = smoothstep(0.26 * lh.z, 0.26 * lh.z - 0.05, lr) * step(0.62, lh.z);
+                orange = step(0.86, lh.x) * crust;`}
+                float film = smoothstep(0.6, 0.78, d2.g + (d1.g - 0.5) * 0.4 + nB * 0.14);
+                lichen = max(crust * mix(1.0, 0.35, smoothstep(14.0, 45.0, eyeD)), film * 0.45) * smoothstep(0.55, 0.85, nW.y);
+                vec3 lcol = mix(vec3(0.36, 0.39, 0.29), vec3(0.42, 0.25, 0.07), orange);
+                rock = mix(rock, lcol * (0.45 + 0.9 * rkB), lichen * 0.55);
+                // moss and thin turf in the hollows and along the borders
+                float moss = smoothstep(0.5, 0.95, lush + (0.5 - rkB) * 1.4 + (0.5 - d2.b) * 1.6 + rag * 0.2 - slope - crag * 0.25) * smoothstep(3.0, 7.0, hgt);
+                rock = mix(rock, vec3(0.07, 0.088, 0.028) * (0.3 + 1.4 * d1.g), moss * 0.85);
+                col = mix(col, rock, rockMask);
+                ${lean ? "" : `rel = rel * 2.1 * (1.0 - 0.6 * moss) * rockMask;
+                terrN = -vec3(rel.x, 0.0, rel.y) - sideRel * 2.1 * rockMask + vec3(0.0, -0.45 * under * rockMask, 0.0);`}
+            }
 
             // how rough each surface is: dry sand dull, the sea-washed strip glossy, the grass and the forest floor in
             // between, bare rock smoother than either; rain then darkens what soaks it up and leaves a film of water on
             // top, gathering into shiny puddles where the ground is flat
-            float dryR = mix(mix(0.96, mix(0.84, 0.9, jungleMask), grassMask), 0.78 - 0.1 * d1.b, rockMask);
-            dryR = mix(dryR, 0.32, wet);
+            float dryR = mix(mix(0.96, mix(0.84, 0.9, max(jungleMask, litter)), grassMask), 0.8 - 0.12 * rkB + 0.12 * lichen, rockMask);
+            dryR = mix(mix(dryR, 0.9, damp * (1.0 - grassMask) * (1.0 - rockMask)), 0.5 + 0.3 * d1.r, wet);
+            // (no shine off the ground once there is water over it: that is the surface's)
+            dryR = mix(dryR, 1.0, smoothstep(0.0, -0.12, hgt));
             float soak = rainWet * step(0.0, hgt) * (1.0 - wet);
-            float porous = mix(mix(1.0, 0.3, grassMask), 0.8, rockMask);
+            float porous = mix(mix(1.0, 0.3 + 0.5 * litter, grassMask), 0.8, rockMask);
             col *= 1.0 - 0.35 * soak * porous;
             float pud = smoothstep(0.55, 0.85, nA * 0.5 + 0.5 + nB * 0.25) * smoothstep(0.06, 0.0, slope) * (1.0 - grassMask);
             float wetR2 = mix(mix(0.4, 0.68, grassMask), 0.22, rockMask);
             terrRough = mix(dryR, min(dryR, mix(wetR2, 0.08, pud)), soak);
             col *= 1.0 - 0.15 * soak * pud;
             ${lean ? "" : `
-            // relief: the rock's slabs and cracks (fainter in the earth), and the sand's ripples
-            vec2 rel = (texture2D(reliefTex, wxz * ${w1}).rg - 0.5) * (rockMask * 1.7 + soilMask * grassMask * 0.35);
-            rel += vec2(0.5, 0.866) * cos(rip) * 0.13 * ripK * (1.0 - grassMask) * (1.0 - rockMask);
-            terrN = vec3(-rel.x, 0.0, -rel.y);`}
+            // relief: the sand's ripples and the dents trodden and blown into it, and clods in the bare earth
+            float openS = (1.0 - grassMask) * (1.0 - rockMask);
+            if (openS > 0.01 && eyeD < 40.0) {
+                vec2 cu = wxz * ${N ? (Math.round(N * 0.3) / N).toFixed(6) : "0.3"};
+                vec2 cX = gX * 0.3, cY = gY * 0.3;
+                float c0 = textureGrad(reliefTex, cu, cX, cY).b, cx = textureGrad(reliefTex, cu + vec2(0.006, 0.0), cX, cY).b, cz = textureGrad(reliefTex, cu + vec2(0.0, 0.006), cX, cY).b;
+                vec2 dent = vec2(cx - c0, cz - c0) * 1.05 * (1.0 - wet) * smoothstep(40.0, 12.0, eyeD);
+                dent += vec2(0.5, 0.866) * cos(rip) * 0.15 * ripK;
+                terrN += -vec3(dent.x, 0.0, dent.y) * openS;
+                col *= 1.0 + (c0 - 0.5) * 0.1 * openS * (1.0 - wet);
+            }
+            terrN += -vec3(d1.g - 0.5, 0.0, d1.r - 0.5) * 0.3 * grassMask * (1.0 - rockMask) * near1;`}
             // underwater: red is absorbed first, then green, so the shelf fades to turquoise and blue
             float below = max(-hgt, 0.0);
             // (seen from under the water itself less of it goes: down there your eyes get used to the blue)
-            col *= exp(-mix(vec3(0.85, 0.11, 0.075), vec3(0.25, 0.07, 0.045), uwEyes) * below);
+            col *= exp(-mix(vec3(0.5, 0.075, 0.05), vec3(0.36, 0.08, 0.055), uwEyes) * below);
             surfaceAlbedo = col;
         `);
         if (!lean) m.Fragment_Before_Lights("normalW = normalize(normalW + terrN);");
@@ -274,6 +362,8 @@ export class Terrain {
             e.setTexture("causticTex", caustics);
             e.setFloat3("sunDirW", sun.x, sun.y, sun.z);
             bindGroundTextures(this.scene, e, !lean);
+            bindLitter(this.scene, e);
+            e.setTexture("litterMap", litterMap(this.scene));
             e.setFloat("rainWet", surfaceWet.v);
             e.setFloat("uwEyes", seaEyes.under);
             if (pools) {

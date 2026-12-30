@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { tok } from "../render/bake";
 import { ThreeMirror } from "../render/mirror";
 import { ViewModel as Hands, type ViewState, VM_LIGHT, tickViewMaterials, setViewSkin as setHandSkin } from "./hands";
-import { barkGeo, flakedGeo, huskGeo, pickGeo, ringsGeo, softGeo, stickGeo, stoneGeo } from "./heldGeo";
+import { barkGeo, flakedGeo, haftGeo, huskGeo, paint, pickGeo, ringsGeo, softGeo, stickGeo, stoneGeo } from "./heldGeo";
 import { ITEMS, type ItemId } from "./items";
 
 const T = {
@@ -28,11 +28,21 @@ export function heldModel(id: ItemId): THREE.Group {
     const model = def.tool?.model;
     if (model === "rock") g.add(m(stoneGeo(0.07, 1, 0.82), T.stone, 0, 0.04, 0));
     else if (model === "hatchet") {
-        g.add(m(stickGeo(0.02, 0.016, 0.5, -0.07, 2), T.handle));
         // (the blade reaches out along +z)
-        const pts: [number, number][] = [[-0.024, -0.03], [0.02, -0.036], [0.075, -0.06], [0.118, -0.07], [0.134, -0.02], [0.134, 0.03], [0.118, 0.075], [0.075, 0.06], [0.02, 0.038], [-0.024, 0.032]];
-        g.add(m((head === T.stone ? flakedGeo(pts, 0.042, 3) : flakedGeo(pts, 0.026, 3)).rotateY(-Math.PI / 2), head, 0, 0.38, 0));
-        g.add(m(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 7), T.rope, 0, 0.36, 0));
+        if (head === T.stone) {
+            // (its head set right through the swollen top of the haft and bound, as on a screen)
+            g.add(m(haftGeo(0.0195, -0.085, 0.436, 0.38, [0.031, 0.034], 3).rotateY(-Math.PI / 2), T.handle));
+            const st: [number, number][] = [[-0.066, -0.014], [-0.03, -0.027], [0.03, -0.031], [0.075, -0.045], [0.112, -0.062], [0.13, -0.05], [0.139, -0.012], [0.138, 0.026], [0.124, 0.056], [0.104, 0.06], [0.072, 0.041], [0.03, 0.028], [-0.03, 0.025], [-0.066, 0.013]];
+            g.add(m(flakedGeo(st, 0.034, 3).rotateY(-Math.PI / 2), head, 0, 0.38, 0));
+            const cord = (q: THREE.BufferGeometry) => paint(q, () => 1);
+            for (let k = 0; k < 4; k++) g.add(m(cord(new THREE.TorusGeometry(0.0245, 0.0052, 5, 16).rotateX(Math.PI / 2)), T.rope, 0, 0.318 + k * 0.0095, 0));
+            for (const s of [-1, 1]) g.add(m(cord(new THREE.TorusGeometry(1, 0.13, 5, 24).scale(0.037, 0.037, 0.034).rotateX(Math.PI / 2).rotateZ(s * 0.8).rotateY(-Math.PI / 2)), T.rope, 0, 0.38, 0));
+        } else {
+            g.add(m(stickGeo(0.02, 0.016, 0.5, -0.07, 2), T.handle));
+            const pts: [number, number][] = [[-0.024, -0.03], [0.02, -0.036], [0.075, -0.06], [0.118, -0.07], [0.134, -0.02], [0.134, 0.03], [0.118, 0.075], [0.075, 0.06], [0.02, 0.038], [-0.024, 0.032]];
+            g.add(m(flakedGeo(pts, 0.026, 3).rotateY(-Math.PI / 2), head, 0, 0.38, 0));
+            g.add(m(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 7), T.rope, 0, 0.36, 0));
+        }
     } else if (model === "pickaxe") {
         g.add(m(stickGeo(0.02, 0.016, 0.56, -0.08, 4), T.handle));
         g.add(m(pickGeo(0.2, 0.07, head === T.stone ? 0.018 : 0.013, 0.026, head === T.stone).rotateY(Math.PI / 2), head, 0, 0.45, 0));

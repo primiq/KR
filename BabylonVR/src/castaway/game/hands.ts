@@ -4,7 +4,8 @@ import { flowerGeometry, FLOWERS } from '../world/flowers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ARMOR_TIER_COLOR, ITEMS, type ItemId } from './items';
 import type { BoraArm } from '../net/bora';
-import { barkGeo, flakedGeo, huskGeo, join, paint, pickGeo, ringsGeo, softGeo, stickGeo, stoneGeo, vnoise } from './heldGeo';
+import { barkGeo, flakedGeo, haftGeo, huskGeo, join, paint, pickGeo, ringsGeo, softGeo, stickGeo, stoneGeo, vnoise } from './heldGeo';
+import type { Grain } from '../render/grain';
 import { fpArmsPending, fpArmsReady, loadFpArms, makeFpArm } from './fpArms';
 
 export interface ViewState {
@@ -23,7 +24,7 @@ export interface ViewState {
  * Babylon port: Castaway's node materials become plain standard materials drawn by render/mirror.ts in a later rendering
  * group (so the hands never sink into trunks or walls, which Castaway did with a squeezed depth). Their self-light fades with
  * the daylight (VM_LIGHT); the rim light and the procedural sleeve stripes and crate slats are left out. */
-interface MatOpt { metal?: number; rim?: number; emis?: number; double?: boolean; vc?: boolean }
+interface MatOpt { metal?: number; rim?: number; emis?: number; double?: boolean; vc?: boolean; /** what it is made of, close up (render/grain.ts) */ grain?: Grain }
 /** how much the first-person hands and tools light themselves: 1 by day, low at night (set every frame by the game) */
 export const VM_LIGHT = { value: 1 };
 /** how far the held meat on a stick has roasted, 0 raw .. 1 done (browns the raw stick's meat) */
@@ -38,6 +39,7 @@ const mat = (hex: string, rough = 0.85, o: MatOpt = {}) => {
   LIVE.push({ m, k: o.emis ?? 0.32 });
   if (o.double) m.side = THREE.DoubleSide;
   if (o.vc) m.vertexColors = true;
+  if (o.grain) m.userData.grain = o.grain;
   return m;
 };
 /** once a frame: the self-light follows VM_LIGHT, the raw meat browns with ROAST */
@@ -71,15 +73,15 @@ export function setViewSkin(hex: string) {
   const pale = Math.min(1, Math.max(0, (SK_BASE.g - 0.25) / 0.35));
   SKIN_REAL.color.multiplyScalar(0.92 - 0.22 * pale); SKIN_REAL.color.g *= 1 - 0.08 * pale; SKIN_REAL.color.b *= 1 - 0.2 * pale; SKIN_REAL.emissive.copy(SKIN_REAL.color);
 }
-const WOOD = mat('#8b5e34', 0.8, { emis: 0.2 });
+const WOOD = mat('#816747', 0.82, { emis: 0.12, grain: 'wood' });
 const WOOD_D = mat('#5f3f22');
 const WOOD_L = mat('#d7b27a', 0.85, { emis: 0.2 });
 const LEATHER = mat('#46301f', 0.9);
-const WRAP = mat('#a9854f', 0.95, { emis: 0.2 });
-const STONE = mat('#a39c8f', 0.92, { emis: 0.12 });
-const STONE_P = mat('#b1aca0', 0.92, { emis: 0.12 });
-const STONE_H = mat('#8a857b', 0.8, { emis: 0.12 });
-const BARK = mat('#74533a', 0.95, { emis: 0.16 });
+const WRAP = mat('#a98c62', 0.95, { emis: 0.12, grain: 'cord' });
+const STONE = mat('#9d968a', 0.9, { emis: 0.08, grain: 'stone' });
+const STONE_P = mat('#aaa599', 0.9, { emis: 0.08, grain: 'stone' });
+const STONE_H = mat('#8b8880', 0.86, { emis: 0.08, grain: 'stone' });
+const BARK = mat('#74563f', 0.95, { emis: 0.1, grain: 'bark' });
 const COAL = mat('#2b2a2c', 0.45, { emis: 0.1 });
 const STEEL = mat('#c9d0d6', 0.28, { metal: 0.55, emis: 0.2 });
 const DIAMOND_H = mat('#6feeff', 0.12, { metal: 0.2, emis: 0.9, rim: 0.4 });
@@ -91,7 +93,7 @@ const BLUE = mat('#3b6fae', 0.8);
 const COCO = mat('#7d5733', 0.92, { emis: 0.16 });
 const COCO_R = mat('#95602f', 0.85, { emis: 0.16 });
 const FLESH = mat('#f2ead6', 0.8);
-const ORE = mat('#77675c', 0.9, { emis: 0.12 });
+const ORE = mat('#77675c', 0.9, { emis: 0.08, grain: 'stone' });
 const NUGGET = mat('#e0934a', 0.35, { metal: 0.4, emis: 0.25 });
 const CRATE = mat('#7a5230', 0.85, { rim: 0.12 });
 const CLOTH_B = mat('#b8553f', 0.95);
@@ -187,7 +189,7 @@ function rockGeo(r: number, seed: number, sq = 0.8) {
   return g;
 }
 
-const CORD = mat('#b5a066', 0.95, { emis: 0.18 });
+const CORD = mat('#b3a075', 0.95, { emis: 0.12, grain: 'cord' });
 /** one turn of cord round a stick: a little ring, twisted fibres in its shade */
 const cord = (r: number, y: number, w: number, seed = 0) => paint(new THREE.TorusGeometry(r, w, 5, 18).rotateX(Math.PI / 2).rotateY(seed * 1.3).translate(0, y, 0),
   (x, yy, z) => 0.86 + 0.26 * Math.sin(Math.atan2(z, x) * 22 + (yy - y) / w * 1.6 + seed));
@@ -206,26 +208,43 @@ function shapeGeo(pts: [number, number][], depth: number) {
   return g;
 }
 
-function handle(len: number, y0: number, r = 0.0185) {
-  const h = mesh(stickGeo(r * 1.12, r * 0.9, len, y0, len * 31 + r * 700), WOOD, 5);
+/** a haft and the cord wound round its grip */
+function bound(shape: THREE.BufferGeometry, r: number) {
+  const h = mesh(shape, WOOD, 5);
   // the grip: cord wound round it
   const turns: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 12; i++) turns.push(cord(r * 1.02, -0.098 + i * 0.0097, 0.0056, i));
   const wrap = mesh(join(turns), WRAP, 5);
+  return [h, wrap];
+}
+function handle(len: number, y0: number, r = 0.0185) {
+  const [h, wrap] = bound(stickGeo(r * 1.12, r * 0.9, len, y0, len * 31 + r * 700), r);
   const knob = mesh(paint(new THREE.SphereGeometry(r * 1.25, 12, 9), (x, y, z) => 0.85 + 0.2 * vnoise(x * 90, y * 60, z * 90)), WOOD, 5); knob.position.y = y0;
   return [h, wrap, knob];
 }
 
 function hatchet(metal: boolean) {
-  const g = grp(...handle(0.46, -0.13));
+  // (a stone head is set right through the swollen top of its haft and bound; a metal one has an eye the haft goes through)
+  const g = grp(...(metal ? handle(0.46, -0.13) : bound(haftGeo(0.0185, -0.142, 0.348, 0.292, [0.031, 0.034], 3), 0.0185)));
+  if (!metal) {
+    const st: [number, number][] = [[-0.066, -0.014], [-0.03, -0.027], [0.03, -0.031], [0.075, -0.045], [0.112, -0.062], [0.13, -0.05], [0.139, -0.012], [0.138, 0.026], [0.124, 0.056], [0.104, 0.06], [0.072, 0.041], [0.03, 0.028], [-0.03, 0.025], [-0.066, 0.013]];
+    const head = mesh(flakedGeo(st, 0.034, 3), STONE_H, 5);
+    head.position.y = 0.292; head.rotation.z = -0.06; g.add(head);
+    g.add(lashings(0.244, 0.0262, 4));
+    // two turns crossing over the head, from below its front to behind its top and back
+    const over: THREE.BufferGeometry[] = [];
+    for (const s of [-1, 1]) for (let k = 0; k < 2; k++) over.push(paint(new THREE.TorusGeometry(1, 0.13, 5, 26).scale(0.037, 0.037, 0.034).rotateX(Math.PI / 2).rotateZ(s * (0.72 + k * 0.17)).translate(0, 0.292, 0), (x, y, z) => 0.86 + 0.14 * vnoise(x * 90, y * 90, z * 90)));
+    g.add(mesh(join(over), CORD, 6));
+    return g;
+  }
   const pts: [number, number][] = [[-0.024, -0.03], [0.02, -0.036], [0.075, -0.066], [0.118, -0.082], [0.134, -0.02], [0.134, 0.03], [0.118, 0.082], [0.075, 0.07], [0.02, 0.038], [-0.024, 0.032]];
-  const head = mesh(metal ? paint(shapeGeo(pts, 0.022), (x, y, z) => 0.84 + 0.1 * vnoise(x * 22, y * 150, z * 40) + 0.12 * Math.min(1, Math.max(0, x * 11 - 0.4))) : flakedGeo(pts, 0.042, 3), metal ? STEEL : STONE_H, 5);
+  const head = mesh(paint(shapeGeo(pts, 0.022), (x, y, z) => 0.84 + 0.1 * vnoise(x * 22, y * 150, z * 40) + 0.12 * Math.min(1, Math.max(0, x * 11 - 0.4))), STEEL, 5);
   head.position.y = 0.3; g.add(head);
-  if (metal) {
+  // (the eye: a collar of the same metal, so the haft goes into it and not through a sheet)
+  g.add(mesh(roundedBox(0.05, 0.062, 0.05, 0.016, 4, 3, 4).translate(0, 0.3, 0), STEEL, 5));
+  {
     const edge = mesh(shapeGeo([[0.124, -0.082], [0.138, -0.02], [0.138, 0.03], [0.124, 0.082], [0.112, 0.06], [0.122, 0.02], [0.122, -0.04]], 0.006), STEEL_EDGE, 6);
     edge.position.y = 0.3; g.add(edge);
-  } else {
-    g.add(lashings(0.252, 0.0225, 3));
   }
   return g;
 }
@@ -772,14 +791,17 @@ const sat = (k: number) => clamp(k, 0, 1);
 
 /** pose the fingers/thumb of one hand from its pose scalars */
 function curlHand(h: HandRig, time: number) {
-  const P = h.pose, gp = h.grip, c = P.curl, fit = gp.fit, mul = P.mul * (gp.loose ?? 1);
+  const P = h.pose, gp = h.grip, c = P.curl, fit = gp.fit, mul = P.mul * (gp.loose ?? 1), slack = gp === NO_GRIP ? Math.max(0, 1 - c) * Math.min(1, c * 4) : 0;
   for (let i = 0; i < 4; i++) {
     const f = h.fingers[i], st = i / 3;
-    const cc = c * (1 + 0.03 * (i - 1));
+    const cc = c * (1 + 0.03 * (i - 1)) + slack * 0.13 * (i - 1.2);
+    // (an empty hand at rest hangs in one easy curve, each finger a little more bent than the one before it; only as it closes
+    //  into a fist do the middle and end joints fold right in: bent as much as the knuckles all the way, it was a claw)
+    const cm = cc * (1 - 0.95 * slack), cd = cc * (1 - 1.25 * slack);
     const o0 = OPEN[0] + st * 0.07, o1 = OPEN[1] + st * 0.12, o2 = OPEN[2] + st * 0.05;
     f.p.rotation.x = o0 + (fit[0] * mul - o0) * cc;
-    f.m.rotation.x = o1 + (fit[1] * mul - o1) * cc;
-    f.d.rotation.x = o2 + (fit[2] * mul - o2) * cc;
+    f.m.rotation.x = o1 + (fit[1] * mul - o1) * cm;
+    f.d.rotation.x = o2 + (fit[2] * mul - o2) * cd;
     f.root.rotation.z = -P.spread * (1.5 - i) * 0.33 - (1.5 - i) * 0.03;
   }
   // thumb: lerp relaxed -> closed pose by P.th
@@ -943,9 +965,9 @@ export class ViewModel {
     const lxw = -(0.075 + 0.225 * w), ly0 = -0.25, lz = -0.4;
     const gr = R.grip, gl = L.grip;
     Object.assign(pr, ZERO); Object.assign(pl, ZERO);
-    pr.roll = gr.roll ?? 0; pr.fz = gr.fz ?? 0; pr.fx = gr.fx ?? 0; pr.curl = this.current ? 0.97 : 0.5; pr.th = this.current ? 1 : 0.6;
-    pl.roll = (L.item ? gl.roll ?? 0 : 0.35); pl.fx = L.item ? 0.1 : 0.3; pl.fz = L.item ? gl.fz ?? 0 : 0.12; pl.curl = L.item ? 0.97 : 0.62; pl.th = L.item ? 1 : 0.5;
-    pr.th = this.current ? 1 : 0.6;
+    pr.roll = gr.roll ?? 0; pr.fz = gr.fz ?? 0; pr.fx = gr.fx ?? 0; pr.curl = this.current ? 0.97 : REST.curl; pr.th = this.current ? 1 : REST.th;
+    if (!this.current) { pr.roll = REST.roll; pr.fx = REST.fx; pr.fz = REST.fz; }
+    pl.roll = (L.item ? gl.roll ?? 0 : REST.roll); pl.fx = L.item ? 0.1 : REST.fx; pl.fz = L.item ? gl.fz ?? 0 : REST.fz; pl.curl = L.item ? 0.97 : REST.curl; pl.th = L.item ? 1 : REST.th;
     pl.dy -= 0.02;
     let rigDx = 0, rigDy = 0, rigRx = 0, rigRy = 0, rigDz = 0;
 
@@ -1101,6 +1123,9 @@ export class ViewModel {
   }
 }
 const ZERO: Pose = newPose();
+/** an empty hand hanging easy in front of you: its back to you, so the thumb is the part nearest your middle, the wrist nearly
+ *  straight, the fingers in a loose curve */
+const REST = { roll: -1.1, fx: 0.08, fz: -0.15, curl: 0.4, th: 0.05 };
 
 
 /** round the headset's tools, whose handles are a little thicker than the screen's */

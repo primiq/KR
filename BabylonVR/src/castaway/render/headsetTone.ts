@@ -15,7 +15,7 @@ function wrap(src: string): string {
         ? `if (hsBehind.r < 0.0) { ${plain} } else { float a = clamp(gl_FragColor.a, 0.0, 1.0); gl_FragColor.rgb = clamp((hsTone(gl_FragColor.rgb * a + hsBehind * (1.0 - a)) - hsTone(hsBehind) * (1.0 - a)) / max(a, 0.02), 0.0, 1.0); }`
         : plain;
     // (the new main goes where the old one was: Babylon declares WebGL2's colour output just before the first main)
-    return src.replace(re, `void hsMainRaw();\n${ACES}\nvec3 hsTone(vec3 x) { vec3 c = hsAces(max(x, vec3(0.0)) * 0.8); c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.08); return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
+    return src.replace(re, `void hsMainRaw();\n${ACES}\nvec3 hsTone(vec3 x) { vec3 c = hsAces(max(x, vec3(0.0)) * 0.7); c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.08); return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
 void main(void) { hsMainRaw(); ${blend} }\nvoid hsMainRaw()`);
 }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../core/noise';
+import { BARK_SCALE, BARK_UV } from '../render/foliage';
 import { GeoBuilder, Vtx, addBlob, addTrunk, hex } from './geo';
 
 /** a leaf's colour: real leaves are far darker and greyer than a paint-box green, with a good deal of blue in them */
@@ -11,15 +12,66 @@ const leaf = (h: string) => {
 };
 
 
-/** Buttress roots flaring out of the base so trunks look planted instead of stuck in. */
-function addRoots(b: GeoBuilder, rnd: () => number, n: number, spread: number, size: number, c0: THREE.Color, c1: THREE.Color, coarse = false) {
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + rnd() * 0.6;
-    const d = spread * (0.9 + rnd() * 0.5);
-    addBlob(b, new THREE.Vector3(Math.cos(a) * d, size * 0.2, Math.sin(a) * d), size * (0.8 + rnd() * 0.5), c0, c1,
-      { lump: 0.2, upBias: 0.3, sway: 0, flutter: 0, squash: 0.55, seed: i * 5.1, coarse });
+/** where on the bark a point of a trunk lies (u: once round, v: 1 a metre), packed so foliage.ts can tell bark from leaf */
+const barkUV = (u: number, v: number): [number, number] => [BARK_UV + u * BARK_SCALE, BARK_UV + v * BARK_SCALE];
+
+interface Bole {
+  H: number; r0: number; r1: number; lean: number; ang: number; radial: number; rings: number[]; c0: THREE.Color; c1: THREE.Color; sway: number;   // (rings: how far up each stands, 0 to 1; one below 0 so no slope shows the end)
+  /** how far its middle line wanders (m), how uneven it is round, how far its foot spreads and how much of that is in ribs */
+  wander: number; uneven: number; flare: number; ribs: number; seed: number; turns: number;
+}
+/** where a trunk's middle is at `t` (0 the ground, 1 the top) */
+const boleAt = (o: Bole, t: number) => {
+  const w = Math.sin(Math.PI * t) * o.wander * Math.min(1, t * 4);
+  return new THREE.Vector3(o.lean * Math.cos(o.ang) * t * t + Math.sin(t * 7.3 + o.seed) * w, o.H * t, o.lean * Math.sin(o.ang) * t * t + Math.cos(t * 5.9 + o.seed * 1.7) * w);
+};
+const boleR = (o: Bole, t: number) => o.r0 + (o.r1 - o.r0) * Math.pow(Math.max(0, t), 0.85);
+/** A trunk that grew: its middle wanders a little, its sides swell and hollow, its foot spreads into ribs that run on as roots. */
+function addBole(b: GeoBuilder, o: Bole): THREE.Vector3 {
+  const rows = o.rings.map((t) => {
+    const c = boleAt(o, t), y = c.y, r = boleR(o, t), low = Math.exp(-Math.max(0, y) / 0.42), row: Vtx[] = [];
+    for (let j = 0; j <= o.radial; j++) {
+      const a = (j / o.radial) * Math.PI * 2, rib = Math.pow(0.5 + 0.5 * Math.cos(a * 5 + o.seed), 1.5);
+      const lump = 1 + o.uneven * (0.6 * Math.sin(a * 2 + y * 0.9 + o.seed) + 0.5 * Math.sin(a * 3 - y * 1.7 + o.seed * 2.3) + 0.35 * Math.sin(a + y * 2.9));
+      const rr = r * lump + o.flare * low * (1 - o.ribs + o.ribs * 1.9 * rib);
+      // (dark in the hollows between the ribs)
+      const k = (0.9 + 0.1 * Math.sin(y * 1.9 + o.seed + a)) * (1 - 0.45 * low * o.ribs * (1 - rib));
+      row.push({ p: new THREE.Vector3(c.x + Math.cos(a) * rr, y, c.z + Math.sin(a) * rr), c: o.c0.clone().lerp(o.c1, t).multiplyScalar(k), s: t * t * o.sway, f: 0, uv: barkUV((j / o.radial) * o.turns, y) });
+    }
+    return row;
+  });
+  // (the way each point faces, from its neighbours, so the light finds every swelling)
+  const n = o.radial, d0 = new THREE.Vector3(), d1 = new THREE.Vector3();
+  rows.forEach((row, i) => row.forEach((v, j) => {
+    d0.subVectors(row[(j % n) + 1].p, row[((j + n - 1) % n)].p);
+    d1.subVectors(rows[Math.min(rows.length - 1, i + 1)][j].p, rows[Math.max(0, i - 1)][j].p);
+    v.n = new THREE.Vector3().crossVectors(d1, d0).normalize();
+  }));
+  for (let i = 0; i + 1 < rows.length; i++) for (let j = 0; j < n; j++) b.quad(rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1]);
+  return boleAt(o, 1);
+}
+
+/** A round limb or root along `pts`, `r` its thickness at each; `s` how far each point sways. */
+function addLimb(b: GeoBuilder, pts: THREE.Vector3[], r: number[], sides: number, col: THREE.Color, s: number[], dark = 0) {
+  let u = new THREE.Vector3(), prev: Vtx[] | null = null, along = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const d = pts[Math.min(pts.length - 1, i + 1)].clone().sub(pts[Math.max(0, i - 1)]).normalize();
+    if (i === 0) u.crossVectors(d, Math.abs(d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();
+    else { u = u.clone().addScaledVector(d, -u.dot(d)).normalize(); along += pts[i].distanceTo(pts[i - 1]); }
+    const v = new THREE.Vector3().crossVectors(u, d), row: Vtx[] = [];
+    for (let j = 0; j <= sides; j++) {
+      const a = (j / sides) * Math.PI * 2, n = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a));
+      row.push({ p: pts[i].clone().addScaledVector(n, r[i]), n, c: dark ? col.clone().multiplyScalar(1 - dark * (0.5 - 0.5 * n.y)) : col, s: s[i], f: 0, uv: barkUV(j / sides, along) });
+    }
+    if (prev) for (let j = 0; j < sides; j++) b.quad(prev[j], row[j], row[j + 1], prev[j + 1]);
+    prev = row;
   }
 }
+/** points along a curve from `a` to `c` that sets off towards `m` */
+const curve = (a: THREE.Vector3, m: THREE.Vector3, c: THREE.Vector3, n: number) => Array.from({ length: n + 1 }, (_, i) => {
+  const t = i / n, k = 1 - t;
+  return a.clone().multiplyScalar(k * k).addScaledVector(m, 2 * k * t).addScaledVector(c, t * t);
+});
 
 /** Palm tree: a leaning ringed trunk under a crown of long arching fronds: young ones upright in the middle, full ones
  *  reaching out, old ones hanging down, a dead one or two brown against the trunk. Each frond is a bent strip of the frond
@@ -29,11 +81,17 @@ export function buildPalm(seed: number, detail: 0 | 1 | 2 = 2): THREE.BufferGeom
   const rnd = mulberry32(seed), far = detail === 0, lite = detail === 1;
   const b = new GeoBuilder();
   const H = 7.5 + rnd() * 4.5;
-  const { top } = addTrunk(b, {
-    H, r0: 0.25, r1: 0.12, lean: 0.8 + rnd() * 2.6, leanAng: rnd() * Math.PI * 2,
-    rings: far ? 6 : lite ? 9 : 14, radial: far ? 5 : lite ? 7 : 9, c0: hex('#6f6456'), c1: hex('#978976'), bulge: 0.14, swayAmp: 0.55, band: 0.36,
-  });
-  addRoots(b, rnd, 5, 0.22, 0.17, hex('#54483a'), hex('#7a6d5c'), far || lite);
+  const bole: Bole = {
+    H, r0: 0.25, r1: 0.12, lean: 0.8 + rnd() * 2.6, ang: rnd() * Math.PI * 2, wander: 0.05, uneven: 0.03, flare: 0.16, ribs: 0, seed, turns: 1, sway: 0.55,
+    radial: far ? 5 : lite ? 7 : 10, rings: far ? [0, 0.05, 0.25, 0.5, 0.75, 1] : lite ? [0, 0.03, 0.08, 0.2, 0.35, 0.5, 0.65, 0.82, 1] : [0, 0.015, 0.035, 0.07, 0.13, 0.22, 0.32, 0.42, 0.52, 0.62, 0.72, 0.82, 0.92, 1],
+    c0: hex('#7b7062'), c1: hex('#a1937f'),
+  };
+  const top = addBole(b, bole);
+  // (its foot: a mat of short roots under a swelling. The same draws as ever, so the fronds stay as they were)
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + rnd() * 0.6, d = 0.4 * (0.9 + rnd() * 0.5), r = 0.09 * (0.8 + rnd() * 0.5), h = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    if (!far) addLimb(b, [h.clone().multiplyScalar(0.22).setY(0.42), h.clone().multiplyScalar(d).setY(0.13), h.clone().multiplyScalar(d + 0.4).setY(-0.12)], [r * 0.5, r * 0.75, r * 0.2], lite ? 3 : 4, hex('#655a4c'), [0, 0, 0], 0.4);
+  }
 
   const nLive = 19, nFronds = nLive + 2, golden = Math.PI * (3 - Math.sqrt(5)), sway0 = 0.55, up = new THREE.Vector3(0, 1, 0);
   const young = leaf('#c4da62'), full = leaf('#98c04e'), old = leaf('#b4b858');
@@ -93,34 +151,38 @@ export function buildPalm(seed: number, detail: 0 | 1 | 2 = 2): THREE.BufferGeom
   return g;
 }
 
-/** a bough from the trunk to a clump of the crown: three-sided, tapering, its foot `at` a height up the trunk */
-function addBough(b: GeoBuilder, from: THREE.Vector3, to: THREE.Vector3, r0: number, r1: number, col: THREE.Color, s0: number, s1: number) {
-  const d = to.clone().sub(from).normalize(), u = new THREE.Vector3(-d.z, 0, d.x).normalize(), v = new THREE.Vector3().crossVectors(d, u);
-  const mk = (c: THREE.Vector3, r: number, j: number, s: number): Vtx => {
-    const a = (j / 3) * Math.PI * 2, n = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a));
-    return { p: c.clone().addScaledVector(n, r), n, c: col, s, f: 0 };
-  };
-  for (let j = 0; j < 3; j++) b.quad(mk(from, r0, j, s0), mk(to, r1, j, s1), mk(to, r1, j + 1, s1), mk(from, r0, j + 1, s0));
-}
-
 /**
- * Broad-leaf jungle tree: a tall straight trunk whose boughs fork into the crown's masses, each of them many small sprays of
- * leaves on twigs of their own, with sky showing between. A spray is a few leaf cards (render/leaves.ts crownTexture) round
- * the twig's end: most lie over it like shingles, some stand up out of it, so the outline is ragged. Every corner's normal
- * points out of its spray and out of the crown, and the leaves are darker the deeper they lie, so it is lit as one tree.
- * `detail`: 2 close up, 1 the near version for phones and headsets, 0 far away (the same sprays, fewer and larger cards).
+ * Broad-leaf jungle tree: a trunk with spreading roots, forking into heavy limbs. Each limb feeds one mass of the crown, and each
+ * mass is a handful of separate flat pads of leaves on branches of their own, with sky between them: light on top, dark
+ * underneath, as a real crown is built. A pad is a shallow dome of leaf cards (render/leaves.ts crownTexture): most lie on it like
+ * shingles, those at its rim hang out past it and some stand up through it, so the outline is loose. Every corner's normal
+ * points out of its pad and out of the crown. `detail`: 2 close up, 1 the near version for phones and headsets, 0 far away (the
+ * same pads in the same colours, fewer and larger cards). The same random draws for all three.
  */
 export function buildJungleTree(seed: number, detail: 0 | 1 | 2 = 2): THREE.BufferGeometry {
   const rnd = mulberry32(seed), coarse = detail === 0;
   const b = new GeoBuilder();
   const H = 11 + rnd() * 7;
-  const { top } = addTrunk(b, {
-    H, r0: 0.42, r1: 0.16, lean: 0.4 + rnd() * 1.4, leanAng: rnd() * Math.PI * 2,
-    rings: coarse ? 5 : detail === 1 ? 7 : 10, radial: coarse ? 5 : 7, c0: hex('#6b5640'), c1: hex('#816a50'), bulge: 0.35, swayAmp: 0.25, band: 1.2,
-  });
-  addRoots(b, rnd, 6, 0.42, 0.34, hex('#4a3a2a'), hex('#6e5942'), detail < 2);
-  const dark = [leaf('#2c5c1e'), leaf('#33661f'), leaf('#3f701d')];
-  const light = [leaf('#7fae38'), leaf('#93b93e'), leaf('#6da43e')];
+  const bole: Bole = {
+    H, r0: 0.5, r1: 0.17, lean: 0.4 + rnd() * 1.4, ang: rnd() * Math.PI * 2, wander: 0.32, uneven: 0.075, flare: 0.3, ribs: 0.75, seed, turns: 2, sway: 0.25,
+    radial: coarse ? 6 : detail === 1 ? 9 : 15, rings: coarse ? [-0.025, 0.03, 0.09, 0.35, 0.68, 1] : detail === 1 ? [-0.025, 0.018, 0.045, 0.09, 0.2, 0.36, 0.54, 0.75, 1]
+      : [-0.025, 0.01, 0.022, 0.038, 0.06, 0.09, 0.14, 0.21, 0.29, 0.38, 0.47, 0.57, 0.68, 0.79, 0.9, 1],
+    c0: hex('#77685a'), c1: hex('#93856f'),
+  };
+  const top = addBole(b, bole);
+  // the roots: out of the ribs of the foot, winding away and down into the ground
+  for (let i = 0; i < 6; i++) {
+    const j0 = rnd(), j1 = rnd(), j2 = rnd();
+    if (i > 4 || coarse) continue;
+    const a = (i * Math.PI * 2 - seed) / 5 + (j0 - 0.5) * 0.3, L = 0.8 + j1 * 0.9, r = 0.15 + j2 * 0.07, turn = (j0 - 0.5) * 1.5;
+    const at = (d: number, y: number, k: number) => new THREE.Vector3(Math.cos(a + turn * k) * d, y, Math.sin(a + turn * k) * d);
+    // (the tree stands a quarter of a metre into the ground: what shows of a root is its back, sinking in as it goes)
+    const pts = detail === 1 ? [at(0.34, 1.1, 0), at(0.52, 0.52, 0.05), at(0.82, 0.2, 0.25), at(0.8 + L, -0.2, 1)]
+      : [at(0.36, 1.25, 0), at(0.47, 0.72, 0), at(0.68, 0.34, 0.1), at(0.72 + L * 0.42, 0.18, 0.45), at(0.8 + L, -0.2, 1)];
+    addLimb(b, pts, detail === 1 ? [r * 0.45, r * 1.1, r * 1.05, r * 0.3] : [r * 0.5, r * 1.05, r * 1.25, r * 0.95, r * 0.25], detail === 1 ? 4 : 6, hex('#6f6153'), pts.map(() => 0), 0.4);
+  }
+  const dark = [leaf('#3c6e2a'), leaf('#42762b'), leaf('#4c7e2a')];
+  const light = [leaf('#93bd48'), leaf('#a6c74e'), leaf('#84b34c')];
   interface Clump { c: THREE.Vector3; r: number; k: number; seed: number; lump: number }
   const clumps: Clump[] = [];
   const nc = 5 + Math.floor(rnd() * 3);
@@ -135,52 +197,57 @@ export function buildJungleTree(seed: number, detail: 0 | 1 | 2 = 2): THREE.Buff
     const a = rnd() * Math.PI * 2;
     clumps.push({ c: new THREE.Vector3(top.x + Math.cos(a) * 2.2, top.y - 3.5, top.z + Math.sin(a) * 2.2), r: 1.4 + rnd(), k: 1, seed: i + 20, lump: 0.3 });
   }
-  const SQ = 0.7, up = new THREE.Vector3(0, 1, 0);
-  const mid = new THREE.Vector3();
+  const SQ = 0.7, up = new THREE.Vector3(0, 1, 0), mid = new THREE.Vector3(), rr = mulberry32(seed * 131 + 7), golden = Math.PI * (3 - Math.sqrt(5));
   let lo = 1e9, hi = -1e9;
   for (const q of clumps) { mid.addScaledVector(q.c, 1 / clumps.length); lo = Math.min(lo, q.c.y - q.r * SQ); hi = Math.max(hi, q.c.y + q.r * SQ); }
-  const bark = hex('#5d4a37');
-  for (const q of clumps) {
-    // (from the trunk a little below the clump, up into its core)
-    const h = Math.max(H * 0.5, Math.min(top.y - 0.4, q.c.y - 0.5 - Math.hypot(q.c.x - top.x, q.c.z - top.z) * 0.8)), t = h / H;
-    const foot = new THREE.Vector3(top.x * t * t, h, top.z * t * t);
-    if (q.c.distanceTo(foot) > 0.8) addBough(b, foot, q.c, 0.15, 0.06, bark, t * t * 0.25, 0.4);
-  }
-  // the sprays: spread over each mass, mostly its top and sides, none inside another mass
-  const rr = mulberry32(seed * 131 + 7), golden = Math.PI * (3 - Math.sqrt(5));
-  interface Spray { c: THREE.Vector3; r: number; q: Clump; g: THREE.Color; deep: number }
-  const sprays: Spray[] = [];
-  const buried = (p: THREE.Vector3, own: Clump) => clumps.some((q) => q !== own && ((p.x - q.c.x) ** 2 + ((p.y - q.c.y) / SQ) ** 2 + (p.z - q.c.z) ** 2) < (q.r * 0.62) ** 2);
-  for (const q of clumps) {
-    const n = Math.round(5 + q.r * 1.9), spin = rr() * 6.28;
-    for (let i = 0; i < n; i++) {
-      const y = 1 - 1.62 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), a = spin + i * golden + (rr() - 0.5) * 0.6, out = 0.6 + rr() * 0.36;
-      const c = new THREE.Vector3(q.c.x + Math.cos(a) * r * q.r * out, q.c.y + y * q.r * SQ * out, q.c.z + Math.sin(a) * r * q.r * out);
-      const j = [rr(), rr(), rr()];
-      if (buried(c, q)) continue;
-      const g = light[(q.k + (j[0] < 0.3 ? 1 : 0)) % 3].clone().multiplyScalar(0.86 + j[1] * 0.3);
-      if (j[2] < 0.12) g.lerp(leaf('#a8a040'), 0.45);     // (a yellowing one here and there)
-      sprays.push({ c, r: 0.62 + j[2] * 0.75 + q.r * 0.07, q, g, deep: 1 - out });
+  const bark = hex('#7d6f5e');
+  // the masses pushed apart, each on a limb that leaves the trunk well below it and bends up into it
+  interface Pad { c: THREE.Vector3; r: number; /** which way it is longest, how much, and how much it tips */ way: number; long: number; tip: number; k: number; g: THREE.Color; deep: number }
+  const pads: Pad[] = [];
+  clumps.forEach((q, qi) => {
+    const small = qi >= nc, out = new THREE.Vector3(q.c.x - top.x, 0, q.c.z - top.z), far = out.length();
+    const heart = q.c.clone().addScaledVector(out, qi === 0 ? 0 : 0.28).addScaledVector(up, -0.25 * q.r);
+    const h = Math.max(H * 0.45, Math.min(top.y - 0.5, heart.y - 1.1 - far * 0.85)), t = h / H, foot = boleAt(bole, t);
+    const bend = foot.clone().lerp(heart, 0.5).addScaledVector(up, -0.12 * far).add(new THREE.Vector3((rr() - 0.5) * 0.9, 0, (rr() - 0.5) * 0.9));
+    const n = coarse ? 2 : detail === 1 ? 3 : 5, limb = curve(foot, bend, heart, n), r0 = Math.min(boleR(bole, t) * 0.72, small ? 0.1 : 0.17);
+    const sw = (k: number) => t * t * 0.25 + (0.42 - t * t * 0.25) * k * k;
+    addLimb(b, limb, limb.map((_, i) => r0 * (1 - 0.68 * i / n)), coarse ? 3 : detail === 1 ? 4 : 6, bark, limb.map((_, i) => sw(i / n)));
+    // its pads: one on top, the rest round it at different heights, each on a branch off the limb
+    const m = small ? 2 : 4 + (q.r > 3 ? 1 : 0), spin = rr() * 6.28;
+    for (let i = 0; i < m; i++) {
+      const a = spin + (i / Math.max(1, m - 1)) * 6.28 + (rr() - 0.5) * 0.9, d = i === 0 ? 0.15 : 0.62 + rr() * 0.3, y = i === 0 ? 0.62 : -0.25 + rr() * 0.75;
+      const c = new THREE.Vector3(heart.x + Math.cos(a) * d * q.r, heart.y + (y + 0.25) * q.r * SQ, heart.z + Math.sin(a) * d * q.r), r = q.r * (0.42 + rr() * 0.17) + 0.15;
+      const j0 = rr(), j1 = rr(), j2 = rr();
+      const inside = clumps.some((o) => o !== q && ((c.x - o.c.x) ** 2 + ((c.y - o.c.y) / SQ) ** 2 + (c.z - o.c.z) ** 2) < (o.r * 0.42) ** 2) && c.y < top.y + 0.8;
+      if (inside) continue;
+      const g = light[(q.k + (j0 < 0.35 ? 1 : 0)) % 3].clone().multiplyScalar(0.84 + j1 * 0.34);
+      if (j2 < 0.14) g.lerp(leaf('#b4a84a'), 0.4);     // (a yellowing one here and there)
+      pads.push({ c, r, way: a + (j2 - 0.5) * 1.6, long: 1.05 + j1 * 0.4, tip: 0.1 + 0.3 * j0, k: q.k, g, deep: Math.max(0, 1 - Math.hypot(c.x - mid.x, c.z - mid.z) / 3.2) * Math.max(0, Math.min(1, (hi - 1.2 - c.y) / 2.5)) });
+      if (coarse) continue;
+      const from = limb[Math.max(1, n - 1 - (i % 2))], fork = curve(from, from.clone().lerp(c, 0.5).addScaledVector(up, -0.16 * r), c.clone().addScaledVector(up, -0.12 * r), detail === 1 ? 1 : 3);
+      addLimb(b, fork, fork.map((_, k) => 0.062 * (1 - 0.7 * k / (fork.length - 1))), 3, bark, fork.map((_, k) => 0.4 + 0.1 * k / (fork.length - 1)));
+      // twigs out to the pad's rim, seen from below
+      if (detail === 2) for (let k = 0; k < 2; k++) {
+        const w = a + (k ? 0.9 : -0.8) * (0.6 + j0), e = c.clone().add(new THREE.Vector3(Math.cos(w) * r * 0.72, -0.05 * r, Math.sin(w) * r * 0.72));
+        addLimb(b, [fork[2], e], [0.026, 0.009], 3, bark, [0.46, 0.5]);
+      }
     }
-  }
-  if (!coarse) for (const p of sprays) {
-    if (detail === 1 && p.r < 1.1) continue;
-    addBough(b, p.q.c, p.c, 0.05, 0.018, bark, 0.4, 0.5);
-  }
+  });
   const P = new THREE.Vector3();
-  const card = (c: THREE.Vector3, face: THREE.Vector3, size: number, q: Spray, bright: number) => {
-    const side = new THREE.Vector3().crossVectors(Math.abs(face.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up, face).normalize().applyAxisAngle(face, rr() * Math.PI * 2);
-    const vert = new THREE.Vector3().crossVectors(face, side).normalize();
-    const g0 = dark[q.q.k], tone = bright * (0.88 + rr() * 0.24);
+  const card = (c: THREE.Vector3, face: THREE.Vector3, size: number, q: Pad, bright: number, vert0?: THREE.Vector3) => {
+    const side = new THREE.Vector3(), vert = new THREE.Vector3();
+    if (vert0) { vert.copy(vert0).addScaledVector(face, -vert0.dot(face)).normalize(); side.crossVectors(vert, face).normalize(); rr(); }
+    else { side.crossVectors(Math.abs(face.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up, face).normalize().applyAxisAngle(face, rr() * Math.PI * 2); vert.crossVectors(face, side).normalize(); }
+    const g0 = dark[q.k], tone = bright * (0.84 + rr() * 0.32);
     const v = (sx: number, sy: number, lift: number): Vtx => {
       P.copy(c).addScaledVector(side, sx * size * 0.5).addScaledVector(vert, sy * size * 0.5).addScaledVector(face, lift * size);
-      const p = P.clone();
-      // out of its own spray, out of the whole crown and a little up
-      const n = p.clone().sub(q.c).divideScalar(q.r); n.y += 0.25;
-      n.normalize().multiplyScalar(0.75).addScaledVector(p.clone().sub(mid).normalize(), 0.45).addScaledVector(up, 0.3).normalize();
-      // lighter on top of each spray and towards the top of the crown; dark under it, and where it hides behind others
-      const l = Math.max(0, Math.min(1, 0.4 * (p.y - lo) / (hi - lo) + 0.6 * ((p.y - q.c.y) / q.r * 0.55 + 0.5) - q.deep * 0.45));
-      return { p, n, c: g0.clone().lerp(q.g, 0.08 + 0.92 * l).multiplyScalar(tone * (0.62 + 0.86 * l)), s: 0.5, f: 0.4, uv: [(sx * 0.5 + 0.5) * 0.94, (sy * 0.5 + 0.5) * 0.94] };
+      const p = P.clone(), dy = (p.y - q.c.y) / (q.r * 0.5);
+      // out of its own pad (a flat dome), out of the whole crown and a little up
+      const n = p.clone().sub(q.c).divideScalar(q.r); n.y = n.y * 1.7 + 0.2;
+      n.normalize().multiplyScalar(0.8).addScaledVector(p.clone().sub(mid).normalize(), 0.4).addScaledVector(up, 0.28).normalize();
+      // light on top of each pad and towards the top of the crown, dark under it and deep inside
+      const l = Math.max(0, Math.min(1, 0.3 * (p.y - lo) / (hi - lo) + 0.7 * (dy * 0.42 + 0.5) - q.deep * 0.5));
+      return { p, n, c: g0.clone().lerp(q.g, 0.06 + 0.94 * l).multiplyScalar(tone * (0.5 + 0.92 * l)), s: 0.5, f: 0.4, uv: [(sx * 0.5 + 0.5) * 0.94, (sy * 0.5 + 0.5) * 0.94] };
     };
     const A = v(-1, -1, -0.1), B = v(1, -1, -0.1), C = v(1, 1, -0.1), D = v(-1, 1, -0.1);
     if (detail < 2) { b.quad(A, B, C, D); return; }
@@ -188,19 +255,22 @@ export function buildJungleTree(seed: number, detail: 0 | 1 | 2 = 2): THREE.Buff
     const M = v(0, 0, 0.09);
     b.tri(A, B, M); b.tri(B, C, M); b.tri(C, D, M); b.tri(D, A, M);
   };
-  const N = detail === 2 ? 6 : 2, size = detail === 2 ? 1.75 : detail === 1 ? 2.2 : 2.5;
-  for (const q of sprays) {
-    const spin = rr() * 6.28;
+  const N = detail === 2 ? 15 : detail === 1 ? 6 : 5, size = detail === 2 ? 0.98 : detail === 1 ? 1.3 : 1.45;
+  for (const q of pads) {
+    const spin = rr() * 6.28, cw = Math.cos(q.way), sw = Math.sin(q.way);
     for (let i = 0; i < N; i++) {
-      // the first over the top, the next round its sides, every third standing up through it
-      const stand = i % 3 === 1, a = spin + i * golden, y = i === 0 ? 0.75 : stand ? 0.1 : 0.45 - 0.9 * (i / N), r = Math.sqrt(1 - y * y);
-      const o = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), j0 = rr() - 0.5, j1 = rr() - 0.5;
-      const face = stand ? new THREE.Vector3(Math.cos(a) + j0 * 0.6, 0.25 + j1 * 0.5, Math.sin(a) + j1 * 0.6).normalize() : o.clone().add(new THREE.Vector3(j0 * 0.8, 0.35, j1 * 0.8)).normalize();
-      const at = q.c.clone().addScaledVector(o, q.r * (stand ? 0.15 : 0.42));
-      card(at, face, q.r * size * (0.72 + rr() * 0.56), q, i === 0 ? 1.06 : 1);
+      const a = spin + i * golden, d = i === 0 ? 0 : Math.sqrt((i + 0.3) / N) * 0.92, j0 = rr() - 0.5, j1 = rr() - 0.5, j2 = rr(), j3 = rr();
+      // (longer one way than the other, tipped down outwards, no two cards at quite the same height: a bough, not a parasol)
+      const x = Math.cos(a) * d * q.long, z = (Math.sin(a) * d) / q.long;
+      const o = new THREE.Vector3(x * cw - z * sw, 0.38 * (1 - d * d) - x * q.tip + (j3 - 0.5) * 0.42 - (d > 0.6 ? 0.14 * j2 : 0), x * sw + z * cw), h = new THREE.Vector3(o.x, 0, o.z).normalize();
+      const stand = i % 3 === 2;
+      // (most lie along their branch, the rim's with their tips hanging out, the standing ones show their face from the side)
+      const face = stand ? h.clone().multiplyScalar(0.9).add(new THREE.Vector3(j0 * 1.4, 0.3 + j1 * 0.7, j1 * 1.4)).normalize() : up.clone().addScaledVector(h, d * 1.05).add(new THREE.Vector3(j0 * 1.3, 0, j1 * 1.3)).normalize();
+      card(q.c.clone().addScaledVector(o, q.r), face, q.r * size * (0.66 + j2 * 0.62), q, 1);
     }
   }
   const g = b.build();
+  g.userData.oneSided = true;
   // (where a bird perches and how tall the tree is when it falls: as they always were, whatever the crown looks like)
   const old = new GeoBuilder();
   for (const q of clumps) addBlob(old, q.c, q.r, dark[0], light[0], { lump: q.lump, squash: SQ, seed: q.seed });
@@ -214,9 +284,9 @@ export function buildJungleTree(seed: number, detail: 0 | 1 | 2 = 2): THREE.Buff
 /** `far`: the far-away version of the same bush (same random draws, so the same shape and colours): no stems or sprigs, every
  *  other leaf cluster grown to fill the gap, one berry per bunch, about a third of the triangles */
 export function buildBush(seed: number, mode: 'plain' | 'berry' | 'bare' = 'plain', far = false): THREE.BufferGeometry {
-  // A leafy shrub: a few woody stems, a dark core, and a crown of leaf cards (crossed quads cut out with a texture of a
-  // sprig of leaves: render/leaves.ts), each turned outwards and lit as part of the round crown, so its outline is ragged
-  // with real leaves. Berries (or flowers) sit on the outside, where you can see them.
+  // A leafy shrub: a few woody stems, and two to four lumps of leaves of different sizes leaning out of each other, never one
+  // ball. Each lump is leaf cards (a sprig of leaves: render/leaves.ts): some lie over it facing out, others grow out of it
+  // like the shoots they are, so its outline is loose sprigs with gaps between. Berries (or flowers) sit on the outside.
   const rnd = mulberry32(seed);
   const b = new GeoBuilder();
   const W = 0.7 + rnd() * 0.25, Hc = 0.55 + rnd() * 0.15, cy = 0.62 + rnd() * 0.1;   // crown half-width, half-height, centre height
@@ -224,60 +294,67 @@ export function buildBush(seed: number, mode: 'plain' | 'berry' | 'bare' = 'plai
   //  them is not all one colour)
   const tint = rnd();
   const greens: [THREE.Color, THREE.Color][] = (tint < 0.33
-    ? [[leaf('#3e6e1a'), leaf('#a8cc4c')], [leaf('#46741c'), leaf('#b8d456')], [leaf('#386a20'), leaf('#98c248')], [leaf('#4c7a1e'), leaf('#c4d860')]]
+    ? [[leaf('#4a7a24'), leaf('#aacc58')], [leaf('#527f26'), leaf('#b6d060')], [leaf('#44752a'), leaf('#9cc254')], [leaf('#58842a'), leaf('#c0d46a')]]
     : tint < 0.58
-      ? [[leaf('#2a6430'), leaf('#78c070')], [leaf('#2e6a2c'), leaf('#86c868')], [leaf('#245e34'), leaf('#6cb878')], [leaf('#336e2a'), leaf('#94cc64')]]
-      : [[leaf('#346c22'), leaf('#8cc44c')], [leaf('#3a7220'), leaf('#9ccc48')], [leaf('#2e6628'), leaf('#80bc54')], [leaf('#42762a'), leaf('#acd058')]]);
-  const bark0 = hex('#4a3420'), bark1 = hex('#6a4a2c');
-  for (let i = 0; i < 4; i++) {
-    const a = rnd() * Math.PI * 2, lean = 0.25 + rnd() * 0.2;
-    if (!far) addTrunk(b, { H: cy + 0.1, r0: 0.035, r1: 0.015, lean, leanAng: a, rings: 2, radial: 3, c0: bark0, c1: bark1, bulge: 0, swayAmp: 0.2, band: 0.3 });
+      ? [[leaf('#36703c'), leaf('#80c078')], [leaf('#3a7638'), leaf('#8cc672')], [leaf('#306a40'), leaf('#76b680')], [leaf('#3f7a36'), leaf('#98ca70')]]
+      : [[leaf('#40782e'), leaf('#92c456')], [leaf('#467e2c'), leaf('#a0ca54')], [leaf('#3a7234'), leaf('#88bc60')], [leaf('#4e8236'), leaf('#aece5e')]]);
+  // the lumps: (middle, half-width, half-height); the first the biggest, the others off to its sides, lower and higher
+  const lr = mulberry32(seed * 57 + 3), nl = 3 + (lr() < 0.5 ? 1 : 0), a0 = lr() * 6.28;
+  const lumps = Array.from({ length: nl }, (_, i) => {
+    const a = a0 + i * 2.2 + lr() * 0.7, d = i === 0 ? 0.18 : 0.52 + lr() * 0.2, k = i === 0 ? 0.74 : 0.42 + lr() * 0.2;
+    return { c: new THREE.Vector3(Math.cos(a) * d * W, i === 0 ? cy + 0.06 : cy + (lr() - 0.95) * Hc * 0.7, Math.sin(a) * d * W), w: W * k, h: Hc * (k + 0.1) };
+  });
+  const bark0 = hex('#5a4632'), sway = (y: number) => 0.35 + 0.25 * Math.max(0, (y - cy) / Hc + 0.6);
+  if (!far) for (let i = 0; i < 5; i++) {
+    const q = lumps[i % nl], a = lr() * 6.28, e = q.c.clone().add(new THREE.Vector3(Math.cos(a) * q.w * 0.4, q.h * 0.2, Math.sin(a) * q.w * 0.4)), m = new THREE.Vector3(q.c.x * 0.3, e.y * 0.55, q.c.z * 0.3);
+    const v = (p: THREE.Vector3, r: number, j: number, s: number): Vtx => { const w = j * 2.0944, n = new THREE.Vector3(Math.cos(w), 0.1, Math.sin(w)); return { p: p.clone().addScaledVector(n, r), n, c: bark0, s, f: 0 }; };
+    const f = new THREE.Vector3(Math.cos(a) * 0.06, -0.1, Math.sin(a) * 0.06);
+    for (let j = 0; j < 3; j++) { b.quad(v(f, 0.026, j, 0), v(m, 0.02, j, 0.12), v(m, 0.02, j + 1, 0.12), v(f, 0.026, j + 1, 0)); b.quad(v(m, 0.02, j, 0.12), v(e, 0.008, j, 0.4), v(e, 0.008, j + 1, 0.4), v(m, 0.02, j + 1, 0.12)); }
   }
-  // the dark heart of the bush, leafy itself, so you hardly ever see through the gaps between the cards
-  addBlob(b, new THREE.Vector3(0, cy, 0), Math.min(W, Hc) * 0.62, leaf('#24481a'), leaf('#46722c'), { lump: 0.2, upBias: 0.2, sway: 0.35, flutter: 0.2, squash: Hc / W, seed, coarse: true, uv: [0.47, 0.44, 0.2] });
-  const centre = new THREE.Vector3(0, cy, 0);
-  // a leaf card: two crossed quads at c, facing out from the crown (normals point out from it, so the crown shades as a whole)
-  const card = (c: THREE.Vector3, size: number, g: [THREE.Color, THREE.Color], sway: number) => {
-    const out = c.clone().sub(centre); out.y *= W / Hc; out.normalize();
-    // (leant towards the sky: the crown reads as one soft rounded mass, lit on top, and the lower cards are not lost in black)
-    const n = out.clone().lerp(new THREE.Vector3(0, 1, 0), 0.42).normalize();
-    const tilt = new THREE.Vector3(0, 1, 0).addScaledVector(out, 0.6).normalize();
-    for (let k = 0; k < 2; k++) {
-      const ang = rnd() * Math.PI + k * Math.PI / 2;
-      const side = new THREE.Vector3().crossVectors(out, tilt).normalize().applyAxisAngle(out, ang);
-      const up = new THREE.Vector3().crossVectors(side, out).normalize();
-      const hs = side.multiplyScalar(size / 2), hu = up.multiplyScalar(size / 2);
-      const base = c.clone().addScaledVector(out, -size * 0.15);
-      const dark = g[0].clone().lerp(g[1], 0.25 + rnd() * 0.2), light = g[1].clone().lerp(g[0], rnd() * 0.25);
-      const v = (sx: number, sy: number, col: THREE.Color, u: number, vv: number): Vtx =>
-        ({ p: base.clone().addScaledVector(hs, sx).addScaledVector(hu, sy), n, c: col, s: sway, f: 0.55 + 0.4 * (sy * 0.5 + 0.5), uv: [u, vv] });
+  // the dark heart of each lump, leafy itself, so you hardly ever see through the gaps between the cards
+  for (const q of lumps) addBlob(b, q.c.clone().add(new THREE.Vector3(0, -0.06, 0)), q.w * 0.66, leaf('#2c5220'), leaf('#4a7630'), { lump: 0.25, upBias: 0.2, sway: 0.35, flutter: 0.2, squash: q.h / q.w, seed: seed + q.w, coarse: true, uv: [0.47, 0.44, 0.2] });
+  const up = new THREE.Vector3(0, 1, 0), area = lumps.reduce((t, q) => t + q.w * q.w, 0), lowY = cy - Hc, tall = 2 * Hc;
+  const cr = mulberry32(seed * 31 + 11);
+  for (const q of lumps) {
+    const N = Math.max(far ? 4 : 9, Math.round((far ? 21 : 62) * q.w * q.w / area)), spin = cr() * 6.28;
+    for (let i = 0; i < N; i++) {
+      const y = 1 - 1.62 * (i + 0.5) / N, r = Math.sqrt(Math.max(0, 1 - y * y)), a = spin + i * 2.39996 + cr() * 0.5, j0 = cr(), j1 = cr() - 0.5, j2 = cr() - 0.5, j3 = cr();
+      const out = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), at = q.c.clone().add(new THREE.Vector3(out.x * q.w, out.y * q.h, out.z * q.w).multiplyScalar(0.62 + 0.2 * j0));
+      // (none lost inside another lump)
+      if (lumps.some((o) => o !== q && ((at.x - o.c.x) / o.w) ** 2 + ((at.y - o.c.y) / o.h) ** 2 + ((at.z - o.c.z) / o.w) ** 2 < 0.4)) continue;
+      const shoot = i % 2 === 0, g = greens[Math.floor(j3 * greens.length)], size = (far ? 0.66 : 0.4) + j0 * 0.2 + (shoot && i % 6 === 0 ? 0.14 : 0);
+      // which way the sprig grows, and which way it faces: a shoot grows out of the bush and up, a covering one lies along it
+      const grow = shoot ? out.clone().addScaledVector(up, 0.45).add(new THREE.Vector3(j1 * 0.7, 0, j2 * 0.7)).normalize() : up.clone().addScaledVector(out, 0.3).add(new THREE.Vector3(j1 * 1.4, 0, j2 * 1.4)).normalize();
+      const face = shoot ? new THREE.Vector3(Math.cos(j3 * 6.28 + i), 0.2, Math.sin(j3 * 6.28 + i)) : out.clone();
+      const side = new THREE.Vector3().crossVectors(grow, face).normalize(), foot = at.clone().addScaledVector(grow, shoot ? -0.12 * size : -0.5 * size);
+      const n0 = out.clone().multiplyScalar(0.75).add(at.clone().sub(new THREE.Vector3(0, cy, 0)).multiplyScalar(0.5)).addScaledVector(up, 0.4).normalize();
+      const v = (sx: number, sy: number): Vtx => {
+        const p = foot.clone().addScaledVector(side, sx * size * 0.5).addScaledVector(grow, sy * size), l = Math.max(0, Math.min(1, 0.55 * (p.y - lowY) / tall + 0.3 * (out.y * 0.5 + 0.5) + 0.25 * sy));
+        return { p, n: n0, c: g[0].clone().lerp(g[1], l).multiplyScalar((0.55 + 0.6 * l) * (0.9 + 0.2 * j0)), s: sway(p.y), f: 0.55 + 0.4 * sy, uv: [(sx * 0.5 + 0.5) * 0.94, sy * 0.94] };
+      };
       // (the sprite's stem is at the bottom middle of its square: v = 0)
-      b.quad(v(-1, -1, dark, 0, 0), v(1, -1, dark, 0.94, 0), v(1, 1, light, 0.94, 0.94), v(-1, 1, light, 0, 0.94));
+      b.quad(v(-1, 0), v(1, 0), v(1, 1), v(-1, 1));
     }
-  };
-  const N = far ? 13 : 34 + Math.floor(rnd() * 6);
-  for (let i = 0; i < N; i++) {
-    const u = 1 - (1.7 * (i + 0.3 + 0.4 * rnd())) / N, th = i * 2.39996 + rnd() * 0.5, rr = Math.sqrt(1 - Math.min(1, u * u));
-    // (some sprigs shoot out past the rest, others sit deep: a wild shrub, not a clipped ball)
-    const out = 0.6 + 0.42 * rnd() + (i % 5 === 0 ? 0.16 : 0);
-    const c = new THREE.Vector3(Math.cos(th) * rr * W * out, cy + u * Hc * (out + 0.08), Math.sin(th) * rr * W * out);
-    const sway = 0.35 + 0.25 * (u + 0.6);
-    card(c, (far ? 0.75 : 0.5) + rnd() * 0.18, greens[Math.floor(rnd() * greens.length)], sway);
   }
   // berries / flowers on the outside of the crown, in the upper two thirds, where you see them
+  let at = 0;
   const onSurface = () => {
-    const th = rnd() * Math.PI * 2, u = rnd() * 0.9 - 0.15, rr = Math.sqrt(1 - u * u);
-    const p = new THREE.Vector3(Math.cos(th) * rr * W * 0.98, cy + u * Hc * 0.98, Math.sin(th) * rr * W * 0.98);
-    return { p, sway: 0.35 + 0.25 * (u + 0.6) };
+    // (all round, one after another; in from outside until it meets a lump, so none is buried where two run together)
+    const th = at++ * 2.39996 + rnd() * 0.6, u = rnd() * 0.85 - 0.12, rr = Math.sqrt(1 - u * u), d = new THREE.Vector3(Math.cos(th) * rr, u, Math.sin(th) * rr), p = new THREE.Vector3();
+    for (let r = 1.7; r > 0.3; r -= 0.04) {
+      p.set(d.x * r * W, cy + d.y * r * Hc, d.z * r * W);
+      if (lumps.some((o) => ((p.x - o.c.x) / o.w) ** 2 + ((p.y - o.c.y) / o.h) ** 2 + ((p.z - o.c.z) / o.w) ** 2 < 1.21 ** 2)) break;
+    }
+    return { p, sway: sway(p.y) };
   };
   if (mode === 'berry') {
     const reds = [hex('#e8202a'), hex('#ff3a2e'), hex('#d0102a')];
-    for (let i = 0; i < (far ? 8 : 15); i++) {
+    for (let i = 0; i < (far ? 9 : 18); i++) {
       // bunches of two to four, glossy (a bright side and a deep side)
       const s = onSurface();
       for (let j = 0; j < 2 + Math.floor(rnd() * 3); j++) {
         const c = reds[(i + j) % 3], o = new THREE.Vector3((rnd() - 0.5) * 0.11, (rnd() - 0.5) * 0.07, (rnd() - 0.5) * 0.11);
-        if (!far || j === 0) addBlob(b, s.p.clone().add(o), far ? 0.085 : 0.06, c.clone().multiplyScalar(0.55), c.clone().lerp(hex('#ffd0c8'), 0.3), { lump: 0, upBias: 0.7, sway: s.sway, flutter: 0.55, coarse: true, tiny: far });
+        if (!far || j === 0) addBlob(b, s.p.clone().add(o), far ? 0.08 : 0.052, c.clone().multiplyScalar(0.55), c.clone().lerp(hex('#ffd0c8'), 0.1), { lump: 0, upBias: 0.7, sway: s.sway, flutter: 0.55, coarse: true, tiny: far });
       }
     }
   } else if (mode === 'plain' && rnd() < 0.55) {
@@ -287,7 +364,9 @@ export function buildBush(seed: number, mode: 'plain' | 'berry' | 'bare' = 'plai
       if (!far || i % 2 === 0) addBlob(b, s.p, far ? 0.06 : 0.045, fc, fc.clone().lerp(hex('#ffffff'), 0.3), { lump: 0.1, upBias: 0.3, sway: s.sway, flutter: 0.55, squash: 0.6, coarse: true, tiny: far });
     }
   }
-  return b.build();
+  const g = b.build();
+  g.userData.oneSided = true;
+  return g;
 }
 
 /** One grass tuft: fan of tapered, bent blades. */

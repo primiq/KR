@@ -1780,11 +1780,11 @@ export class Game {
         if (n.kind === "palm" && Math.random() < 0.45) this.give("fiber", 1 + Math.floor(Math.random() * 3));
         const wasPlanted = n.pool !== undefined;
         const fx: HitFx = n.kind === "stone" ? "stone" : n.kind === "ore" ? "ore" : "wood";
-        this.resources.burst(t.point, fx, fx === "wood" ? 11 : 9);
+        if (fx !== "wood") this.resources.burst(t.point, fx, 9);   // (a trunk's chips fly from its notch: resources.take)
         if (n.kind === "palm" || n.kind === "tree") this.resources.burst(t.point.add(new Vector3(0, 1.8 + Math.random() * 1.5, 0)), "leaf", 5);
         this.player.shake(fx === "wood" ? 0.22 : 0.3);
         this.sfx.hit(fx);
-        const emptied = this.resources.take(n, fit, player.pos.x, player.pos.z);
+        const emptied = this.resources.take(n, fit, player.pos.x, player.pos.z, false, t.point);
         if (emptied && n.fall) this.sfx.creak();
         // felling a tree sometimes shakes a sapling loose
         if (emptied && (n.kind === "palm" || n.kind === "tree") && Math.random() < (wasPlanted ? 0.4 : 0.12)) { this.give("sapling", 1); this.hud.message("A sapling fell out of the tree!"); }

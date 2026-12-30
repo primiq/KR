@@ -17,7 +17,7 @@ const STOP: Record<LensKind, number> = { off: 0, light: 0, f8: 8, f4: 4, "f1.8":
 /** the lens itself: 45 mm on a 24 mm high sensor (longer than the view's own width, or nothing would ever blur) */
 const FOCAL = 45, SENSOR = 24;
 /** the meter's idea of a well lit picture (its average log brightness by day) */
-const KEY = 0.2;
+const KEY = 0.27;
 
 Effect.ShadersStore["lensMeterFragmentShader"] = `
 precision highp float;

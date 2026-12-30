@@ -16,7 +16,7 @@ import {
     type Scene, ShaderLanguage, ShaderMaterial, type SubMesh, type UniformBuffer, VertexBuffer, VertexData, type AbstractEngine,
 } from "@babylonjs/core";
 import * as THREE from "three";
-import { FOL_TINT } from "./foliage";
+import { FOL_GLOW, FOL_TINT, Wind } from "./foliage";
 import { LodFadePlugin } from "./lodFade";
 import { VELOCITY_FIX } from "./velocity";
 
@@ -93,7 +93,7 @@ export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile
     for (let k = 0; k < pos.count; k++) r = Math.max(r, Math.hypot(pos.getX(k) - c.x, pos.getY(k) - c.y, pos.getZ(k) - c.z));
     r *= 1.02;
     const n = pos.count, idx = geo.index ? geo.index.array : Uint32Array.from({ length: n }, (_, k) => k);
-    const V = IMP_N * IMP_N;
+    const V = IMP_N * IMP_N, one = !!geo.userData.oneSided;
     const P = new Float32Array(n * V * 3), C = new Float32Array(n * V * 4), O = new Float32Array(n * V * 3), F = new Float32Array(n * V * 3);
     const UV = uvA ? new Float32Array(n * V * 2) : null;
     const I = new Uint32Array(idx.length * V);
@@ -112,13 +112,14 @@ export async function bakeImpostor(scene: Scene, geo: THREE.BufferGeometry, tile
             P[o] = ((i + 0.5 + px * 0.5) / IMP_N) * 2 - 1;
             P[o + 1] = ((j + 0.5 + py * 0.5) / IMP_N) * 2 - 1;
             P[o + 2] = -pz * 0.9;
+            if (!one) { F[o] = d.x; F[o + 1] = d.y; F[o + 2] = d.z; }
+            // (a plant lit as one round crown keeps its directions as they are: turned to each view, its shaded side came out lit)
             if (nrm) { O[o] = nrm.getX(k); O[o + 1] = nrm.getY(k); O[o + 2] = nrm.getZ(k); } else O[o + 1] = 1;
-            F[o] = d.x; F[o + 1] = d.y; F[o + 2] = d.z;
             const oc = (base + k) * 4;
             if (col) {
-                // (the trunks: the brown parts, redder than green; the real trees darken them with bark in their shader,
+                // (the trunks, see BARK_UV in foliage.ts; the real trees darken them with bark in their shader,
                 //  about this much on average, which the bake does not run)
-                const rr = col.getX(k), gg = col.getY(k), bk = rr - gg > 0.02 ? 0.72 : 1;
+                const rr = col.getX(k), gg = col.getY(k), bk = uvA && uvA.getX(k) > 1.2 ? 0.88 : 1;
                 C[oc] = rr * bk; C[oc + 1] = gg * bk; C[oc + 2] = col.getZ(k) * bk;
             } else C[oc] = C[oc + 1] = C[oc + 2] = 1;
             C[oc + 3] = 1;
@@ -176,15 +177,18 @@ class ImpostorPlugin extends MaterialPluginBase {
     override getSamplers(samplers: string[]): void { samplers.push("impAlbedo", "impNormal"); }
     override getUniforms() {
         return {
-            ubo: [{ name: "impSphere", size: 4, type: "vec4" }, { name: "impTune", size: 4, type: "vec4" }],
+            ubo: [{ name: "impSphere", size: 4, type: "vec4" }, { name: "impTune", size: 4, type: "vec4" }, { name: "impSun", size: 4, type: "vec4" }, { name: "impSunC", size: 4, type: "vec4" }],
             vertex: "#ifdef IMPOSTOR\nuniform vec4 impSphere;\nuniform vec4 impTune;\n#endif\n",
-            fragment: "#ifdef IMPOSTOR\nuniform vec4 impSphere;\nuniform vec4 impTune;\n#endif\n",
+            fragment: "#ifdef IMPOSTOR\nuniform vec4 impSphere;\nuniform vec4 impTune;\nuniform vec4 impSun;\nuniform vec4 impSunC;\n#endif\n",
         };
     }
     override bindForSubMesh(ub: UniformBuffer, _scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
         const b = this.bake;
         ub.updateFloat4("impSphere", b.cx, b.cy, b.cz, b.r);
         ub.updateFloat4("impTune", this.gain, this.cut, this.tint, 0);
+        const d = Wind.sunDir, c = Wind.sunCol;
+        ub.updateFloat4("impSun", d.x, d.y, d.z, 0);
+        ub.updateFloat4("impSunC", c.x, c.y, c.z, 0);
         ub.setTexture("impAlbedo", b.albedo);
         ub.setTexture("impNormal", b.normal);
     }
@@ -251,6 +255,12 @@ varying vec2 vImpW;
 varying vec3 vImpAx;
 varying vec3 vImpAz;
 varying vec3 vImpTint;
+${FOL_GLOW}
+#endif
+`,
+            // (light through the leaves, as on the real ones)
+            CUSTOM_FRAGMENT_BEFORE_FOG: `#ifdef IMPOSTOR
+    finalColor.rgb += surfaceAlbedo * impSunC.rgb * folGlow(normalW, normalize(vEyePosition.xyz - vPositionW), impSun.xyz) * step(surfaceAlbedo.r, surfaceAlbedo.g);
 #endif
 `,
             CUSTOM_FRAGMENT_UPDATE_ALPHA: `#ifdef IMPOSTOR

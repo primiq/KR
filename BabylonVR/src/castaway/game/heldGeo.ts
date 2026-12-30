@@ -40,43 +40,71 @@ function outward(pos: number[], idx: number[]) {
   return idx;
 }
 
-/** a real-looking stone, `r` across its half: a lump with broken-off flats, softened edges, pits, grains and stains */
+/** a real-looking stone, `r` across its half: a lump of broken-off flats meeting in worn edges, chipped, pitted and stained */
 export function stoneGeo(r: number, seed: number, sq = 0.8, chips = 11, rust = 0): THREE.BufferGeometry {
-  const src = new THREE.IcosahedronGeometry(1, 9);
+  const src = new THREE.IcosahedronGeometry(1, 13);
   src.deleteAttribute('uv'); src.deleteAttribute('normal');
   const g = mergeVertices(src, 1e-4), p = g.getAttribute('position'), rnd = mulberry32(seed * 7919 + 13);
-  // the flats: planes that cut the lump, some deeper than others
-  const cut: [number, number, number, number][] = [];
-  for (let i = 0; i < chips; i++) {
-    const y = 1 - 2 * ((i + 0.5) / chips), a = i * 2.4 + rnd() * 0.9, s = Math.sqrt(1 - y * y);
-    cut.push([Math.cos(a) * s, y, Math.sin(a) * s, 0.76 + rnd() * 0.2]);
+  // the flats: planes that cut the lump, a few of them deep, and small chips knocked off between them
+  const cut: [number, number, number, number, number][] = [], many = chips + 9;
+  for (let i = 0; i < many; i++) {
+    const big = i < chips, y = 1 - 2 * (((big ? i : i - chips) + 0.5) / (big ? chips : 9)), a = i * 2.4 + rnd() * 1.1, s = Math.sqrt(1 - y * y);
+    cut.push([Math.cos(a) * s, y, Math.sin(a) * s, big ? (i % 3 ? 0.8 + rnd() * 0.13 : 0.68 + rnd() * 0.1) : 0.9 + rnd() * 0.05, big ? 0.022 + rnd() * 0.02 : 0.012]);
   }
   const shade = new Float32Array(p.count);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    let d = 1 + 0.07 * vnoise(x * 1.7 + seed, y * 1.7, z * 1.7), near = 9;
+    let d = 1 + 0.06 * vnoise(x * 1.7 + seed, y * 1.7, z * 1.7), near = 9;
     for (const c of cut) {
       const n = x * c[0] + y * c[1] + z * c[2];
       if (n <= 0.2) continue;
-      const q = c[3] / n - d;
-      // (cut, with the edge worn round)
-      const k = 0.05, h = clamp01(0.5 - q / (2 * k));
+      // (a break is never quite flat: it dips and ripples)
+      const q = (c[3] + 0.018 * vnoise(x * 4 + c[0] * 9, y * 4, z * 4 + seed)) / n - d;
+      // (cut, with the edge a little worn)
+      const k = c[4], h = clamp01(0.5 - q / (2 * k));
       d += q * h - k * h * (1 - h);
       near = Math.min(near, Math.abs(q));
     }
-    const fine = vnoise(x * 9 + seed, y * 9, z * 9), pit = vnoise(x * 5 + 40, y * 5 + seed, z * 5);
-    d += 0.012 * fine - 0.035 * clamp01(pit * 2.2 - 0.9);
+    const fine = vnoise(x * 9 + seed, y * 9, z * 9), pit = vnoise(x * 5 + 40, y * 5 + seed, z * 5), tiny = vnoise(x * 19, y * 19 + seed, z * 19);
+    d += 0.01 * fine + 0.006 * tiny - 0.04 * clamp01(pit * 2.2 - 0.9);
     // worn edges are paler, pits darker, and the whole mottled
-    shade[i] = 0.86 + 0.16 * clamp01(1 - near / 0.05) + 0.12 * vnoise(x * 2.3 + seed, y * 2.3, z * 2.3 + 5) + 0.12 * fine - 0.3 * clamp01(pit * 2.2 - 0.9) - 0.3 * clamp01(h3(x * 91, y * 57, z * 73) * 9 - 8);
+    shade[i] = 0.86 + 0.24 * clamp01(1 - near / 0.035) + 0.14 * vnoise(x * 2.3 + seed, y * 2.3, z * 2.3 + 5) + 0.08 * fine - 0.34 * clamp01(pit * 2.2 - 0.9);
     p.setXYZ(i, x * d * r, y * d * r * sq, z * d * r);
   }
   g.computeVertexNormals();
   return paint(g, (x, y, z, i) => {
     const s = shade[i], w = vnoise(x / r * 1.4 + 9, y / r * 1.4, z / r * 1.4 + seed), k = rust ? clamp01(0.5 + w) * rust : 0;
     // warm and cool patches, earth in the low ones, rust in an ore
-    return [s * (1.02 + 0.05 * w + 0.5 * k), s * (0.99 + 0.01 * w - 0.12 * k), s * (0.96 - 0.06 * w - 0.4 * k)];
+    return [s * (1.02 + 0.07 * w + 0.5 * k), s * (0.99 + 0.02 * w - 0.12 * k), s * (0.95 - 0.08 * w - 0.4 * k)];
   });
 }
+
+/** an axe's haft: a cut branch, a little crooked, thick at the butt so it cannot slip from the hand, swelling into a heavy head at
+ *  `head` that the stone is set through (`big`: the head's half width across and along the blade), its top cut round.
+ *  The part in the hand is `r` thick, as the grips expect */
+export function haftGeo(r: number, y0: number, y1: number, head: number, big: [number, number], seed: number): THREE.BufferGeometry {
+  const seg = 20, rows = 64, g = new THREE.CylinderGeometry(1, 1, 1, seg, rows, false).toNonIndexed(), src = mergeSeam(g), p = src.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), t = p.getY(i) + 0.5, y = y0 + (y1 - y0) * t, a = Math.atan2(z, x), on = Math.hypot(x, z) > 0.5 ? 1 : 0;
+    const h = Math.exp(-(((y - head) / (y > head ? 0.044 : 0.034)) ** 2) * 1.1), butt = Math.exp(-(((y - y0 - 0.012) / 0.02) ** 2));
+    // (rounded off at both ends, whittled in between: long flats left by the knife, and a knot)
+    const ends = Math.sqrt(clamp01((y - y0) / 0.013 + 0.16)) * Math.sqrt(clamp01((y1 - y) / 0.02 + 0.14)), knot = Math.exp(-(((y - (y0 + (head - y0) * 0.66)) / 0.012) ** 2) - ((Math.cos(a - seed) - 1) * 2.2) ** 2);
+    const flat = 1 + 0.045 * vnoise(Math.cos(a) * 2.1 + seed, y * 13, Math.sin(a) * 2.1) + 0.018 * vnoise(Math.cos(a) * 6, y * 46 + seed, Math.sin(a) * 6) + 0.2 * knot;
+    const rx = (r * (1 + 0.24 * butt) * (1 - h) + big[1] * h) * ends * flat, rz = (r * (1 + 0.24 * butt) * (1 - h) + big[0] * h) * ends * flat;
+    // (a slight bend, none of it where the hand holds it)
+    const bend = 0.007 * Math.sin(Math.max(0, y - 0.03) * 13 + seed) * clamp01((y - 0.03) * 8) * clamp01((head - y) * 9);
+    p.setXYZ(i, x * rx * on, y, z * rz * on + bend);
+  }
+  src.computeVertexNormals();
+  return paint(src, (x, y, z) => {
+    const a = Math.atan2(z, x), n = vnoise(Math.cos(a) * 2 + seed, y * 9, Math.sin(a) * 2), h = clamp01(1 - Math.abs(y - head) / 0.05), end = clamp01((y - y1 + 0.007) / 0.006) + clamp01((y0 + 0.005 - y) / 0.004);
+    // polished dark by the hand low down, greyer with weather above, pale where it was cut across, and soot-dark round the stone
+    const hand = Math.exp(-(((y - 0.01) / 0.09) ** 2)), s = 0.98 + 0.16 * n - 0.16 * hand - 0.12 * h + 0.3 * Math.min(1, end);
+    return [s * 1.0, s * (0.985 + 0.02 * h - 0.03 * hand), s * (0.95 + 0.06 * h - 0.08 * hand)];
+  });
+}
+/** a lathe's sheet closed up: no seam down its side */
+const mergeSeam = (g: THREE.BufferGeometry) => { g.deleteAttribute('uv'); g.deleteAttribute('normal'); return mergeVertices(g, 1e-5); };
 
 /** a turned or whittled stick along y from y0: not quite round or straight, long grain, a knot here and there */
 export function stickGeo(r0: number, r1: number, len: number, y0: number, seed: number, seg = 11, open = false, rough = 1): THREE.BufferGeometry {
@@ -124,26 +152,45 @@ export function ringsGeo(r: number, y: number, up: boolean, seed = 0): THREE.Buf
 }
 
 /** a flaked stone blade lying in the x y plane: an outline (drawn round its middle), thick there and thin at the edge, with
- *  the small scooped flats left by knapping */
+ *  the scooped, ridged flats left by knapping */
 export function flakedGeo(outline: [number, number][], thick: number, seed: number): THREE.BufferGeometry {
   const cx = outline.reduce((a, q) => a + q[0], 0) / outline.length, cy = outline.reduce((a, q) => a + q[1], 0) / outline.length;
   // the outline as an even row of points
-  const per: number[] = [0], N = 44, R = 6;
+  const per: number[] = [0], N = 72, R = 13;
   for (let i = 0; i < outline.length; i++) { const a = outline[i], b = outline[(i + 1) % outline.length]; per.push(per[i] + Math.hypot(b[0] - a[0], b[1] - a[1])); }
   const at = (s: number): [number, number] => {
     let i = 0; while (i < outline.length - 1 && per[i + 1] < s) i++;
     const a = outline[i], b = outline[(i + 1) % outline.length], t = (s - per[i]) / Math.max(1e-9, per[i + 1] - per[i]);
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   };
-  const pos: number[] = [], idx: number[] = [];
+  // each blow took a shell-shaped flake off the edge: a shallow scoop running in from it, and where two scoops meet, a ridge
+  const total = per[outline.length], half = thick / 2, pos: number[] = [], idx: number[] = [], shade: number[] = [];
+  const wide = Math.min(...outline.map((q) => Math.hypot(q[0] - cx, q[1] - cy))) * 0.95;
   for (const side of [1, -1]) {
-    const base = pos.length / 3;
+    const base = pos.length / 3, flakes: [number, number, number, number, number, number][] = [];
+    const add = (n: number, steep: number, off: number) => {
+      for (let i = 0; i < n; i++) {
+        const s0 = total * ((i + off + 0.55 * (h3(i, seed, side + n) - 0.5) + n) / n % 1), e = at(s0), l = Math.hypot(e[0] - cx, e[1] - cy) || 1;
+        flakes.push([e[0], e[1], (cx - e[0]) / l, (cy - e[1]) / l, steep * (0.75 + 0.5 * h3(i, seed + 4, side)), 1 + 0.8 * h3(i, seed + 8, side)]);
+      }
+    };
+    add(9, half * 0.98 / wide, side * 0.2); add(17, half * 1.75 / wide, 0.4); add(34, half * 3.4 / wide, 0.1);
     for (let k = 0; k <= R; k++) {
-      const q = k / R;
+      // (closer rows towards the edge, where the small flakes are)
+      const q = 1 - Math.pow(1 - k / R, 1.35);
       for (let i = 0; i < N; i++) {
-        const e = at(per[outline.length] * i / N), jag = k === R ? 1 + 0.05 * (h3(i, seed, 2) - 0.5) : 1 + 0.12 * (h3(i, k, seed) - 0.5) * (k ? 1 : 0);
-        const z = k === R ? 0 : thick / 2 * Math.pow(1 - q * q, 0.55) * (0.86 + 0.28 * h3(i >> 1, k, seed + side));
-        pos.push(cx + (e[0] - cx) * q * jag, cy + (e[1] - cy) * q * jag, z * side);
+        const e = at(total * i / N), jag = k === R ? 1 + 0.035 * (h3(i, seed, 2) - 0.5) : 1;
+        const x = cx + (e[0] - cx) * q * jag, y = cy + (e[1] - cy) * q * jag;
+        let z = half, two = half;
+        for (const f of flakes) {
+          const dx = x - f[0], dy = y - f[1], d = Math.max(0, dx * f[2] + dy * f[3]), w = dx * f[3] - dy * f[2];
+          const h = f[4] * d * (1 + 0.25 * Math.sin(d * 900) * 0.12) + f[5] * w * w * 9 - 0.0009;
+          if (h < z) { two = z; z = h; } else if (h < two) two = h;
+        }
+        z = k === R ? 0 : Math.max(0.0004, z);
+        pos.push(x, y, z * side);
+        // (pale along the ridges and the sharp edge, darker down in the scoops)
+        shade.push(0.8 + 0.26 * clamp01(1 - (two - z) / (half * 0.07)) + 0.2 * clamp01(q * 6 - 5) + 0.12 * vnoise(x * 34 + seed, y * 34, side));
       }
     }
     for (let k = 0; k < R; k++) for (let i = 0; i < N; i++) {
@@ -151,13 +198,10 @@ export function flakedGeo(outline: [number, number][], thick: number, seed: numb
       if (side > 0) { if (k) idx.push(a, c, b); idx.push(b, c, d); } else { if (k) idx.push(a, b, c); idx.push(b, d, c); }
     }
   }
-  const g0 = new THREE.BufferGeometry();
-  g0.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g0.setIndex(outward(pos, idx));
-  const g = g0.toNonIndexed(); g.computeVertexNormals();
-  return paint(g, (x, y, z, i) => {
-    const edge = 1 - Math.abs(z) / (thick / 2), s = 0.8 + 0.14 * h3(Math.floor(i / 3), seed, 3) + 0.1 * vnoise(x * 60, y * 60, z * 60 + seed) + 0.22 * clamp01(edge * 2.2 - 1.2);
-    return [s, s * 0.99, s * 0.965];
-  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(outward(pos, idx));
+  g.computeVertexNormals();
+  return paint(g, (_x, _y, _z, i) => { const s = shade[i]; return [s, s * 0.995, s * 0.97]; });
 }
 
 /** a pick's head: a long bar bent into a shallow arc along x, tapering to two points (metal: smooth; stone: flaked) */

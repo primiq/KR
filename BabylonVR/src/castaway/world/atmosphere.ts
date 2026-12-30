@@ -4,17 +4,18 @@ import { Wind } from "../render/foliage";
 import { seaEyes } from "../render/materials";
 import { type BaseTexture, Color3, HemisphericLight, Scene, CubeMapToSphericalPolynomialTools, DirectionalLight, HDRFiltering, Mesh, MeshBuilder, StandardMaterial, VertexData, type RenderTargetTexture, type ShaderMaterial, Vector3 } from "@babylonjs/core";
 import type { SkyMaterial } from "@babylonjs/materials";
-import { lerp, smoothstep } from "../core/noise";
+import { smoothstep } from "../core/noise";
 import { SPAWN_THETA } from "./island";
 import { SkyDeco } from "./skyDeco";
+import { skyAt, skyGlow } from "./skyLight";
 
 /**
  * Castaway's day: a 25-minute cycle (nights pass faster), the sun's path turned so it rises over the sea ahead of
  * the spawn beach, a cool moon opposite. The physically based sky follows the sun; the image-based lighting it
  * produces is re-captured whenever the sun has moved noticeably, so everything lit by the sky darkens at dusk.
  */
-/** the lowest the sky dome's own sun goes (sine of its elevation): see apply */
-const SKY_MIN = 0.2;
+/** how bright the sky dome is, over all (the sun is 6.5) */
+const SKY_LEVEL = 1;
 
 export class Atmosphere {
     hour = 7;
@@ -40,7 +41,6 @@ export class Atmosphere {
     /** 0..1: a storm out at sea, darker than any the island gets (weather sets it): black clouds, dim light, dark haze */
     gloom = 0;
     private lastOvercast = 0;
-    private lastDusk = 0;
     private clouds: Mesh;
     private cloudMat: StandardMaterial;
     private flashLight: HemisphericLight;
@@ -51,16 +51,17 @@ export class Atmosphere {
     private capturing = false;
     /** the clouds, the night sky with its stars and the Milky Way, and the moon */
     readonly deco: SkyDeco;
-    private low = 0;
-    /** 0..1: how much of the low sun's colours is in the sky (sunrise, sunset), less behind cloud */
-    private dusk = 0;
+    /** 0..1: how light it is outdoors, the long dusk with it (`day` goes by the sun alone) */
+    light = 1;
+    /** how bright the sky was when its light was last caught */
+    private caught = 1;
     /** 0..1 how far the eyes are under the sea (eased; set by main) */
     underwater = 0;
     /** 0..1: how deep down in the sea the eyes are (main sets it): the daylight dies away to black */
     deep = 0;
     /**
-     * A headset: two lights fewer for every lit pixel. The moon's light is the sun light turned round at night, the lightning
-     * is the sky fill light flaring; and the sky lighting is re-captured less often (a stall each time on a headset).
+     * A headset: a light fewer for every lit pixel, the lightning is the sky fill light flaring; and the sky lighting is
+     * re-captured less often (a stall each time on a headset).
      */
     private lean = false;
     /** re-capture the sky lighting less often (phones and headsets: each one is a short stall there) */
@@ -69,7 +70,6 @@ export class Atmosphere {
     beLean() {
         this.lean = true;
         this.slowSky = true;
-        this.moon.setEnabled(false);
         this.flashLight.setEnabled(false);
     }
     private hzAway = new Color3(0.7, 0.8, 0.92);
@@ -85,9 +85,11 @@ export class Atmosphere {
         lite = false,
     ) {
         this.moon = new DirectionalLight("moon", new Vector3(0, -1, 0), scene);
-        this.moon.diffuse = new Color3(0.62, 0.74, 1.0);
+        this.moon.diffuse = new Color3(0.52, 0.70, 1.0);
         this.moon.specular = new Color3(0.3, 0.35, 0.5);
         this.moon.intensity = 0;
+        // (never lit itself: the sun's light turns round and does the moon's work at night, shadows and all: see apply)
+        this.moon.setEnabled(false);
         // stars: a few thousand points on the sky sphere (they come out as the light goes)
         this.stars = new Mesh("stars", scene);
         const n = 2600, pos: number[] = [], col: number[] = [];
@@ -158,7 +160,7 @@ export class Atmosphere {
         // (the sky box leaves the depth at the far plane, where the horizon haze is drawn: it shows over the sky, never the land)
         if (sky.material) sky.material.disableDepthWrite = true;
         this.apply(true);
-        this.deco.update(0, this.hour, this.sunDir, this.day, this.low, this.overcast, this.dusk);
+        this.deco.update(0, this.hour, this.sunDir, this.day, this.overcast);
     }
 
     addHours(h: number) { this.hour = (this.hour + h + 24) % 24; this.apply(true); }
@@ -172,11 +174,13 @@ export class Atmosphere {
     dustDensity = 0.3;
 
     private skySun = new Vector3();
+    private bright = 1;
+    private readonly sunShine = Color3.White();
     update(dt: number) {
         const night = this.hour >= 19.5 || this.hour < 5.5;
         this.hour = (this.hour + (dt * 24 * (night ? 1.7 : 0.93)) / this.dayLength) % 24;
         this.apply(false);
-        if (!this.ug) this.deco.update(dt, this.hour, this.sunDir, this.day, this.low, this.overcast, this.dusk);
+        if (!this.ug) this.deco.update(dt, this.hour, this.sunDir, this.day, this.overcast);
     }
 
     private apply(force: boolean) {
@@ -184,60 +188,54 @@ export class Atmosphere {
         const sx = Math.cos(a), sz = -0.3 * Math.sin(a), tc = Math.cos(SPAWN_THETA), ts = Math.sin(SPAWN_THETA);
         this.sunDir.set(sx * tc - sz * ts, Math.sin(a), sx * ts + sz * tc).normalize();
         const sy = this.sunDir.y;
-        const day = smoothstep(-0.1, 0.2, sy), low = 1 - smoothstep(0.02, 0.5, sy);
+        const day = smoothstep(-0.1, 0.2, sy), low = 1 - smoothstep(0.02, 0.5, sy), glow = skyGlow(sy);
         this.day = day;
-        this.low = low;
-        // the light comes from the sun by day and from the moon by night (keeps shadows pointing the right way)
+        this.light = Math.max(day, 0.8 * glow);
+        // the light comes from the sun by day and from the moon by night, and from neither for a while in between, when only
+        // the sky lights the land (so the shadows are gone before they turn round)
         this.lightDir.copyFrom(this.sunDir).scaleInPlace(-1);
-        this.sun.direction.copyFrom(sy > -0.02 ? this.lightDir : this.lightDir.scale(-1));
-        const warm = new Color3(1.0, 0.42, 0.14), white = new Color3(1.0, 0.9, 0.76);
-        this.sun.diffuse = Color3.Lerp(white, warm, low * 0.9);
+        this.sun.direction.copyFrom(this.lightDir);
+        const warm = new Color3(1.0, 0.47, 0.19), white = new Color3(1.0, 0.92, 0.80);
+        this.sun.diffuse = Color3.Lerp(white, warm, low * 0.85);
+        this.sun.specular = this.sunShine;
         // a low sun is softer (the light comes through more air), so sunlit and shaded sides are closer together
         // (and golden to the last: it does not fade with the daylight until it touches the sea)
-        const gold = 0.42 * smoothstep(-0.02, 0.01, sy) * (1 - smoothstep(0.1, 0.4, sy));
-        this.sun.intensity = 6.5 * Math.max(day, gold) * (1 - 0.35 * low);
-        const my = -sy, up = smoothstep(-0.06, 0.22, my);
+        const gold = 0.42 * (1 - smoothstep(0.1, 0.4, sy));
+        this.sun.intensity = 6.5 * Math.max(day, gold) * (1 - 0.35 * low) * smoothstep(-0.035, 0.03, sy);
+        const up = smoothstep(0.05, 0.38, -sy);
         this.moon.direction.copyFrom(this.sunDir);
-        this.moon.intensity = 0.4 * (1 - day) * (0.25 + 0.75 * up);
-        // (the moon and the lightning stay switched on, at intensity 0 when idle: toggling a light recompiles every lit shader)
-        this.scene.environmentIntensity = lerp(0.12, 1, day);
-        // ---- the sky's own light, so places out of the sun never fall to black: a soft fill from the whole sky (blue by day,
-        //      a warm pink glow at dusk and dawn, a cool moonlit blue at night) with warm light bounced up off the sand and
-        //      grass. (The cave fill light does this job above ground: one light fewer for every material.)
-        const dusk = smoothstep(-0.16, 0.04, sy) * (1 - smoothstep(0.04, 0.32, sy));
-        const nightK = 1 - smoothstep(-0.16, 0.02, sy);
-        this.dusk = smoothstep(-0.17, 0.0, sy) * (1 - smoothstep(0.06, 0.42, sy)) * 0.94 * (1 - this.overcast) * (1 - this.gloom);
-        const fill = this.caveFill;
+        this.moon.intensity = 1.2 * up;
+        // ---- the sky's own light, so places out of the sun never fall to black: the sky dome lights everything as it is seen
+        //      (its light is caught now and then, and in between follows how bright the sky has become), and a soft fill adds
+        //      what bounces about between the leaves and off the sand and grass. (The cave fill light does this job above
+        //      ground: one light fewer for every material.)
+        const nightK = 1 - smoothstep(-0.36, -0.06, sy);
+        this.bright = glow * (0.6 + 0.4 * day) + 0.05;
+        this.scene.environmentIntensity = 1.1 * Math.min(4, Math.max(0.1, this.bright / this.caught));
+        const fill = this.caveFill, over = skyAt(0.45, 0, sy), top = Math.max(over.r, over.g, over.b);
         fill.direction.set(0, 1, 0);
-        const skyDay = new Color3(0.62, 0.76, 1.0), skyDusk = new Color3(0.95, 0.72, 0.66), skyNight = new Color3(0.42, 0.55, 0.95);
-        fill.diffuse = Color3.Lerp(Color3.Lerp(skyDay, skyNight, nightK), skyDusk, dusk);
-        fill.groundColor = Color3.Lerp(Color3.Lerp(new Color3(0.42, 0.33, 0.22), new Color3(0.12, 0.13, 0.2), nightK), new Color3(0.5, 0.38, 0.32), 0.6 * dusk);
-        fill.intensity = 0.5 * day + 0.7 * dusk + 0.16 * dusk * this.sun.intensity + 0.34 * nightK * (0.55 + 0.45 * up);
+        // (half way to white: the sky's blue is in the dome's light already. By night cooler)
+        const pale = 0.45 - 0.25 * nightK, tint = 1 - pale;
+        fill.diffuse.set(pale + (tint * over.r) / top, pale + (tint * over.g) / top, pale + (tint * over.b) / top);
+        fill.groundColor = Color3.Lerp(Color3.Lerp(new Color3(0.82, 0.77, 0.50), new Color3(0.80, 0.56, 0.42), low * day), new Color3(0.26, 0.34, 0.52), nightK);
+        fill.intensity = 1.25 * day + 1.25 * Math.sqrt(glow) * (1 - day) + 0.85 * nightK * (0.6 + 0.4 * up);
         // eyes adapt: the dark is lifted a little (not so much that night looks like day)
-        this.setExposure(1 + 0.22 * (1 - day) + 0.15 * dusk);
+        // (a headset has no light meter, so its days are held back here)
+        this.setExposure((1 + 0.45 * (1 - this.light)) * (this.lean ? 1 - 0.2 * this.light : 1));
         const sm = this.sky.material as SkyMaterial;
-        // (the scattering sky goes almost black as soon as its sun gets low, long before sunset, while the land is still
-        //  in full light. So its sun never sinks below SKY_MIN and its brightness (`luminance`, a plain scale) is turned up
-        //  to make up for the low sun: the dome stays lit through sunset. Then it fades to nothing as the real sun goes
-        //  under, and the night sky behind it shows)
-        const skyY = Math.max(sy, SKY_MIN);
-        this.skySun.set(this.sunDir.x, skyY, this.sunDir.z).normalize();
-        sm.sunPosition = this.skySun.scale(100);
-        sm.luminance = lerp(0.8, 0.165, smoothstep(SKY_MIN, 0.5, skyY)) * (1 - nightK);
-        // (the low sun's colours, painted over it in its own shader: see main)
-        const sl = Math.hypot(this.sunDir.x, this.sunDir.z) || 1;
-        sm.cameraOffset.set(this.dusk, this.sunDir.x / sl, this.sunDir.z / sl);
-        // (hazier, so warmer and paler at the horizon, as the sun comes down)
-        sm.turbidity = 5 + 9 * low * day;
+        // (its colours come from world/skyLight.ts, by where the sun is)
+        sm.sunPosition = this.skySun.copyFrom(this.sunDir).scaleInPlace(100);
+        sm.luminance = SKY_LEVEL;
         if (this.sunDisc) {
             this.sunDisc.position = this.sunDir.scale(120);
             this.sunDisc.setEnabled(sy > -0.05);
         }
         const om = this.ocean?.mesh.material as ShaderMaterial | undefined;
-        if (this.ocean) { this.ocean.daylight = (0.05 + 0.95 * day) * (1 - 0.6 * this.gloom); this.ocean.flash = this.ug ? 0 : this.flash; }
+        if (this.ocean) { this.ocean.daylight = (0.05 + 0.95 * Math.max(day, 0.5 * glow)) * (1 - 0.6 * this.gloom); this.ocean.flash = this.ug ? 0 : this.flash; }
         if (om) {
-            om.setVector3("sunDir", this.lightDir);
-            om.setColor3("sunColor", Color3.Lerp(new Color3(1, 0.86, 0.68), warm, low * 0.8).scale((5 * day + 0.3 * (1 - day) * up) * (1 - 0.85 * this.overcast)));
+            // (the glitter: the sun's, then the moon's)
+            om.setVector3("sunDir", sy > -0.045 ? this.lightDir : this.sunDir);
+            om.setColor3("sunColor", Color3.Lerp(new Color3(1, 0.86, 0.68), sy > -0.045 ? warm : this.moon.diffuse, sy > -0.045 ? low * 0.8 : 1).scale((sy > -0.045 ? 5 * day * smoothstep(-0.045, 0.02, sy) : 0.16 * up) * (1 - 0.85 * this.overcast)));
         }
         if (this.ug) {
             this.sun.intensity = 0;
@@ -297,17 +295,17 @@ export class Atmosphere {
             const k = 1 - 0.97 * this.deep;
             this.sun.intensity *= k; this.moon.intensity *= k; this.caveFill.intensity *= k; this.scene.environmentIntensity *= k;
         }
-        if (this.lean) {
-            if (this.moon.intensity > this.sun.intensity) {
-                this.sun.direction.copyFrom(this.moon.direction);
-                this.sun.diffuse = this.moon.diffuse;
-                this.sun.intensity = this.moon.intensity;
-            }
-            this.caveFill.intensity += this.flash * 1.6;
+        const byMoon = this.moon.intensity > this.sun.intensity;
+        if (byMoon) {
+            this.sun.direction.copyFrom(this.moon.direction);
+            this.sun.diffuse = this.moon.diffuse;
+            this.sun.specular = this.moon.specular;
+            this.sun.intensity = this.moon.intensity;
         }
+        if (this.lean) this.caveFill.intensity += this.flash * 1.6;
         // light through the leaves (FoliagePlugin): only the sun's, at a little over half its strength
         {
-            const d = this.sun.direction, c = this.sun.diffuse, k = (sy > -0.02 ? 0.6 : 0) * this.sun.intensity;
+            const d = this.sun.direction, c = this.sun.diffuse, k = (byMoon ? 0.25 : 0.6) * this.sun.intensity;
             Wind.sunDir.set(-d.x, -d.y, -d.z, 0);
             Wind.sunCol.set(c.r * k, c.g * k, c.b * k, 0);
         }
@@ -316,13 +314,8 @@ export class Atmosphere {
         {
             // (the storm's grey: the same as its cloud dome above, whose colour is given in gamma space)
             const g = (0.08 + 0.55 * day) * (1 - 0.35 * ov) * (1 - 0.62 * this.gloom), greyG = new Color3(g * 0.92, g * 0.95, g * 1.02), grey = greyG.toLinearSpace();
-            // (the sunset glow dies away as the sun sinks below the horizon: once it has gone, the haze is the night's dark blue)
-            // (and the daylight haze goes as fast as the sky darkens overhead, not when the sun is far below the horizon)
-            const glow = smoothstep(-0.13, 0.03, sy), dg = dusk * glow, hzNight = 1 - smoothstep(-0.08, 0.15, sy);
-            const away = Color3.Lerp(Color3.Lerp(new Color3(0.50, 0.72, 0.97), new Color3(0.07, 0.09, 0.17), hzNight), new Color3(0.42, 0.31, 0.42).scale(0.35 + 0.65 * glow), dg);
-            const toSun = Color3.Lerp(Color3.Lerp(new Color3(0.72, 0.84, 0.96), new Color3(0.07, 0.09, 0.17), hzNight), new Color3(1.3, 0.62, 0.24).scale(0.3 + 0.7 * glow), dg);
-            // (dimmed with the daylight: the night's exposure lift would otherwise make the band glow over a dark sky)
-            const dim = 0.45 + 0.55 * Math.max(day, dg);
+            // (the very colours the sky has down there: world/skyLight.ts)
+            const away = skyAt(0.03, 0, sy), toSun = skyAt(0.03, 1, sy), hzNight = 1 - this.light;
             // (in the desert: a warm dusty haze by day, the dunes melting into it a kilometre off)
             if (this.desert > 0) {
                 const k = this.desert * (1 - hzNight);
@@ -335,18 +328,20 @@ export class Atmosphere {
                 away.copyFrom(Color3.Lerp(away, new Color3(0.82, 0.89, 0.95), k));
                 toSun.copyFrom(Color3.Lerp(toSun, new Color3(0.92, 0.95, 0.98), k));
             }
-            this.hzAway = Color3.Lerp(away, grey, ov).scale(dim);
-            this.hzSun = Color3.Lerp(toSun, grey, ov).scale(dim);
+            this.hzAway = Color3.Lerp(away, grey, ov);
+            this.hzSun = Color3.Lerp(toSun, grey, ov);
             this.deco.setHorizon(this.hzAway, this.hzSun, this.sunDir);
             if (this.ocean) this.ocean.horizon = { away: this.hzAway, toSun: this.hzSun, sunX: this.sunDir.x, sunZ: this.sunDir.z, grey: ov };
             // the fog is never switched off (that would rebuild every lit shader: a freeze, just as a storm blows up)
             if (this.scene.fogMode !== Scene.FOGMODE_EXP2) this.scene.fogMode = Scene.FOGMODE_EXP2;
             this.scene.fogDensity = 0.0008 + 0.0017 * ov + 0.0012 * this.gloom + 0.0008 * this.desert + 0.0009 * this.cold
                 // (round the planet: the air thickens towards its close horizon, less and less so as you climb out of it)
-                + (PLANET.on ? 0.0038 * (1 - smoothstep(15, 90, this.scene.activeCamera?.globalPosition.y ?? 0)) : 0);
-            // (materials take the fog's colour in gamma space, so distant land comes out a deeper blue than the horizon: far islands
-            // stay visible against it)
-            this.scene.fogColor = Color3.Lerp(Color3.Lerp(away, toSun, 0.35), greyG, ov).scale(dim);
+                + (PLANET.on ? 0.0031 * (1 - smoothstep(15, 90, this.scene.activeCamera?.globalPosition.y ?? 0)) : 0);
+            // (materials take the fog's colour in gamma space. A shade darker and greyer than the horizon itself, so far trees and
+            //  hills stand out against the sky and keep some of their own green)
+            const air = Color3.Lerp(away, toSun, 0.3), mean = (air.r + air.g + air.b) / 3;
+            air.set(air.r + (mean - air.r) * 0.25, air.g + (mean - air.g) * 0.25, air.b + (mean - air.b) * 0.25).scaleToRef(0.80, air);
+            this.scene.fogColor = Color3.Lerp(air.toGammaSpace(), greyG, ov);
             // a sandstorm: thick ochre dust, lit by what daylight gets through it
             if (this.dust > 0.001) {
                 const lit = 0.12 + 0.88 * day, dc = new Color3(0.66 * lit, 0.53 * lit, 0.38 * lit);
@@ -359,13 +354,14 @@ export class Atmosphere {
             if (this.underwater > 0.001) {
                 const k = this.underwater, lit = (0.12 + 0.88 * day) * (1 - 0.97 * this.deep);
                 // (a sunlit lagoon: bright blue all round, not a dark hall; still gone to nothing by the water shell at 34 m)
-                const water = new Color3(0.02 + 0.09 * lit, 0.12 + 0.36 * lit, 0.17 + 0.43 * lit);
-                this.scene.fogDensity += (0.056 - 0.014 * this.deep - this.scene.fogDensity) * k;
+                const water = new Color3(0.02 + 0.12 * lit, 0.12 + 0.4 * lit, 0.17 + 0.46 * lit);
+                this.scene.fogDensity += (0.072 - 0.03 * this.deep - this.scene.fogDensity) * k;
                 this.scene.fogColor = Color3.Lerp(this.scene.fogColor, water, k);
             }
         }
         if (Math.abs(ov + this.gloom - this.lastOvercast) > (this.slowSky ? 0.35 : 0.15)) { this.lastOvercast = ov + this.gloom; force = true; }
-        if (Math.abs(this.dusk - this.lastDusk) > (this.slowSky ? 0.4 : 0.15)) { this.lastDusk = this.dusk; force = true; }
+        // (and as it grows dark or light: every so much brighter or darker)
+        if (Math.abs(Math.log(this.bright / this.caught)) > (this.slowSky ? 0.9 : 0.4)) force = true;
         // re-capture the sky lighting every ~20 game minutes (or straight away when time jumps)
         const step = Math.abs(this.hour - this.lastCapture);
         if ((force || step > (this.slowSky ? 1.5 : 0.33)) && !this.capturing) void this.capture();
@@ -384,6 +380,7 @@ export class Atmosphere {
     private async capture() {
         this.capturing = true;
         this.lastCapture = this.hour;
+        const bright = this.bright;
         try {
             const cube = this.env;
             cube.render();
@@ -399,6 +396,7 @@ export class Atmosphere {
         } catch (e) {
             console.warn("sky capture failed", e);
         }
+        this.caught = bright;
         this.capturing = false;
     }
 

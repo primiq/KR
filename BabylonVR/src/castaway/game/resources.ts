@@ -1,14 +1,18 @@
 import { inDesert, OASIS_WATER, wetAt } from "../world/desertField";
-import { Color3, Mesh, MeshBuilder, PBRMaterial, Quaternion, type Scene, StandardMaterial, Vector3 } from "@babylonjs/core";
+import { Color3, DynamicTexture, type Mesh, MeshBuilder, PBRMaterial, Quaternion, type Scene, StandardMaterial, Vector3 } from "@babylonjs/core";
 import type { Flowers, FlowerHit } from "../world/flowers";
 import * as THREE from "three";
 import { clamp, mulberry32 } from "../core/noise";
 import { shakeFoliage } from "../render/foliage";
 import { Inst, LodField, shadowCasters } from "../render/inst";
+import { meshFromThree } from "../render/geometry";
 import { rockMaterial, solid } from "../render/materials";
-import { onPlanet, PLANET, planetSpot, wrap } from "../world/planet";
+import { near, onPlanet, PLANET, planetSpot, wrap } from "../world/planet";
 import { findSpawn, heightAt, RIVER_SPRING, slopeAt } from "../world/island";
 import type { Vegetation, Zone } from "../world/vegetation";
+import { TreeCuts } from "./cuts";
+import { vnoise } from "./heldGeo";
+import { VM_LIGHT } from "./hands";
 import { type ItemId } from "./items";
 import type { ResNode } from "./nodes";
 import { creviceAt, ICE_R0, inland, poolAt, poolsNear } from "../world/arctic";
@@ -19,96 +23,236 @@ const _c = new THREE.Color(), _fv = new Vector3();
 const _n = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _qy = new THREE.Quaternion();
 
 // ---------------------------------------------------------------- particles
-/** Debris: chunks, splinters, leaves and embers that fall, bounce on the real terrain and settle. Plus soft dust puffs. */
-class Particles {
-    private readonly N = 420;
-    private mesh: Mesh;
-    private mat = new Float32Array(420 * 16);
-    private col = new Float32Array(420 * 4);
-    private pos = new Float32Array(420 * 3);
-    private vel = new Float32Array(420 * 3);
-    private rot = new Float32Array(420 * 3);
-    private spin = new Float32Array(420 * 3);
-    private scl = new Float32Array(420 * 3);
-    private life = new Float32Array(420);
-    private max = new Float32Array(420);
-    private grav = new Float32Array(420);
-    private drag = new Float32Array(420);
-    private bounce = new Float32Array(420);
-    private flutter = new Float32Array(420);
+/** a piece of something broken: a little block (-0.5 .. 0.5) with its corners knocked about and no two sides the same shade.
+ *  `taper`: how much it narrows to its ends along z (a splinter), or is hacked down at its top (a chip of stone) */
+function shard(seed: number, rough: number, taper: number): THREE.BufferGeometry {
+    const g = new THREE.BoxGeometry(1, 1, 1, 1, 1, 2).toNonIndexed(), p = g.getAttribute("position"), v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+        v.set(p.getX(i), p.getY(i), p.getZ(i));
+        const k = 1 - taper * Math.pow(Math.abs(v.z) * 2, 1.5) * (v.z > 0 ? 1 : 0.7), h = (q: number) => rough * vnoise(v.x * 5 + seed, v.y * 5 + q, v.z * 5 + 0.3 * q);
+        p.setXYZ(i, v.x * k + h(1.5) * 0.5, v.y * (0.4 + 0.6 * k) + h(4.5) * 0.5 + (taper > 0.5 ? 0.35 * (0.25 - v.z * v.z) : 0), v.z + h(7.5) * 0.4);
+    }
+    g.deleteAttribute("uv");
+    g.computeVertexNormals();
+    const c = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) { const t = 0.78 + 0.34 * Math.abs(vnoise(Math.floor(i / 3) * 1.7 + seed, 2.5, 8.5)); c[i * 3] = t; c[i * 3 + 1] = t; c[i * 3 + 2] = t; }
+    g.setAttribute("color", new THREE.BufferAttribute(c, 3));
+    return g;
+}
+/** a small leaf, folded a little down its middle, seen from both sides */
+function leafBit(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry(), L = [[-0.5, 0, 0], [-0.1, 0.5, -0.5], [0.5, 0, 0], [-0.1, 0.5, 0.5]], pos: number[] = [];
+    for (const [a, b, c] of [[0, 2, 1], [0, 3, 2], [0, 1, 2], [0, 2, 3]]) pos.push(...L[a], ...L[b], ...L[c]);
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    return g;
+}
+
+/** Loose bits of one shape that fall, bounce on the real terrain, settle flat and lie there for a while. */
+class Debris {
+    private readonly mesh: Mesh;
+    private readonly mat: Float32Array;
+    private readonly col: Float32Array;
+    private readonly pos: Float32Array;
+    private readonly vel: Float32Array;
+    private readonly rot: Float32Array;
+    private readonly spin: Float32Array;
+    private readonly scl: Float32Array;
+    private readonly life: Float32Array;
+    private readonly fade: Float32Array;
+    private readonly grav: Float32Array;
+    private readonly drag: Float32Array;
+    private readonly bounce: Float32Array;
+    private readonly flutter: Float32Array;
+    /** lying still: nothing to work out until it goes */
+    private readonly still: Uint8Array;
     private next = 0;
     private dummy = new THREE.Object3D();
     private any = false;
     private clock = 0;
     private colorsDirty = false;
 
-    private readonly D = 48;
-    private dust: Mesh;
-    private dmat = new Float32Array(48 * 16);
-    private dpos = new Float32Array(48 * 3);
-    private dvel = new Float32Array(48 * 3);
-    private dlife = new Float32Array(48);
-    private dmax = new Float32Array(48);
-    private dsize = new Float32Array(48);
-    private dnext = 0;
-    private dany = false;
-
     /** a hidden instance: scale 0, but w = 1 (an all-zero matrix would throw its vertices to infinity) */
-    private hide(a: Float32Array, i: number) {
-        a.fill(0, i * 16, i * 16 + 16);
-        a[i * 16 + 15] = 1;
+    private hide(i: number) {
+        this.mat.fill(0, i * 16, i * 16 + 16);
+        this.mat[i * 16 + 15] = 1;
     }
 
-    constructor(scene: Scene) {
-        for (let i = 0; i < this.N; i++) this.hide(this.mat, i);
-        for (let i = 0; i < this.D; i++) this.hide(this.dmat, i);
-        this.mesh = MeshBuilder.CreateBox("debris", { size: 1 }, scene);
-        const m = new PBRMaterial("debrisMat", scene);
-        m.metallic = 0;
-        m.roughness = 0.9;
-        m.albedoColor = Color3.White();
+    constructor(scene: Scene, name: string, geo: THREE.BufferGeometry, private readonly N: number, m: PBRMaterial) {
+        const f = (k: number) => new Float32Array(N * k);
+        this.mat = f(16); this.col = f(4); this.pos = f(3); this.vel = f(3); this.rot = f(3); this.spin = f(3); this.scl = f(3);
+        this.life = f(1); this.fade = f(1); this.grav = f(1); this.drag = f(1); this.bounce = f(1); this.flutter = f(1); this.still = new Uint8Array(N);
+        for (let i = 0; i < N; i++) this.hide(i);
+        this.mesh = meshFromThree(name, geo, scene);
         this.mesh.material = m;
         this.mesh.isPickable = false;
+        this.mesh.receiveShadows = true;
         this.col.fill(1);
         this.mesh.thinInstanceSetBuffer("matrix", this.mat, 16, false);
         this.mesh.thinInstanceSetBuffer("color", this.col, 4, false);
         this.mesh.alwaysSelectAsActiveMesh = true;
         this.mesh.metadata = { keepUnderground: true };
-
-        this.dust = MeshBuilder.CreateIcoSphere("dust", { radius: 1, subdivisions: 1 }, scene);
-        const dm = new StandardMaterial("dustMat", scene);
-        dm.disableLighting = true;
-        dm.emissiveColor = Color3.FromHexString("#e2d2ae").toLinearSpace();
-        dm.alpha = 0.32;
-        dm.disableDepthWrite = true;
-        this.dust.material = dm;
-        this.dust.isPickable = false;
-        this.dust.metadata = { keepUnderground: true };
-        this.dust.thinInstanceSetBuffer("matrix", this.dmat, 16, false);
-        this.dust.alwaysSelectAsActiveMesh = true;
-        // (drawn only while there are chips or dust in the air: 420 hidden boxes cost 5000 triangles every frame)
+        // (drawn only while there are bits in the air or lying about: 420 hidden ones cost 5000 triangles every frame)
         this.mesh.setEnabled(false);
-        this.dust.setEnabled(false);
     }
 
-    private add(x: number, y: number, z: number, vx: number, vy: number, vz: number, hex: number, sx: number, sy: number, sz: number, life: number, grav = 9, drag = 0.4, bounce = 0.35, flutter = 0) {
+    add(x: number, y: number, z: number, vx: number, vy: number, vz: number, hex: number, sx: number, sy: number, sz: number, life: number, grav = 9, drag = 0.4, bounce = 0.35, flutter = 0) {
         const i = this.next;
         this.next = (this.next + 1) % this.N;
         const o = i * 3;
         this.pos[o] = x; this.pos[o + 1] = y; this.pos[o + 2] = z;
         this.vel[o] = vx; this.vel[o + 1] = vy; this.vel[o + 2] = vz;
         this.rot[o] = Math.random() * 6.28; this.rot[o + 1] = Math.random() * 6.28; this.rot[o + 2] = Math.random() * 6.28;
-        const sp = 6 + Math.random() * 9;
+        const sp = 8 + Math.random() * 16;
         this.spin[o] = (Math.random() - 0.5) * sp; this.spin[o + 1] = (Math.random() - 0.5) * sp; this.spin[o + 2] = (Math.random() - 0.5) * sp;
         this.scl[o] = sx; this.scl[o + 1] = sy; this.scl[o + 2] = sz;
-        this.life[i] = this.max[i] = life;
-        this.grav[i] = grav; this.drag[i] = drag; this.bounce[i] = bounce; this.flutter[i] = flutter;
+        this.life[i] = life; this.fade[i] = Math.min(0.4, life * 0.2);
+        this.grav[i] = grav; this.drag[i] = drag; this.bounce[i] = bounce; this.flutter[i] = flutter; this.still[i] = 0;
         _c.setHex(hex);
-        const k = 0.85 + Math.random() * 0.3;
-        this.col.set([_c.r * k, _c.g * k, _c.b * k, 1], i * 4);
+        const k = 0.78 + Math.random() * 0.4;
+        this.col[i * 4] = _c.r * k; this.col[i * 4 + 1] = _c.g * k; this.col[i * 4 + 2] = _c.b * k; this.col[i * 4 + 3] = 1;
         this.colorsDirty = true;
         this.any = true;
         this.mesh.setEnabled(true);
+    }
+
+    update(dt: number) {
+        if (!this.any) return;
+        this.clock += dt;
+        const d = this.dummy;
+        let alive = false, moved = false;
+        for (let i = 0; i < this.N; i++) {
+            if (this.life[i] <= 0) continue;
+            this.life[i] -= dt;
+            const o = i * 3;
+            if (this.life[i] <= 0) { this.hide(i); moved = true; continue; }
+            alive = true;
+            if (this.still[i] && this.life[i] > this.fade[i]) continue;
+            moved = true;
+            const dg = Math.exp(-this.drag[i] * dt);
+            this.vel[o] *= dg;
+            this.vel[o + 2] *= dg;
+            this.vel[o + 1] -= this.grav[i] * dt;
+            if (this.flutter[i]) {
+                this.vel[o] += Math.sin(this.clock * 5 + i) * 1.6 * dt;
+                this.vel[o + 2] += Math.cos(this.clock * 4.3 + i * 1.7) * 1.6 * dt;
+                if (this.vel[o + 1] < -1.1) this.vel[o + 1] = -1.1;
+            }
+            if (!this.still[i]) { this.pos[o] += this.vel[o] * dt; this.pos[o + 1] += this.vel[o + 1] * dt; this.pos[o + 2] += this.vel[o + 2] * dt; }
+            const rest = this.scl[o + 1] * 0.5 + 0.004;
+            const g = heightAt(this.pos[o], this.pos[o + 2]);
+            let moving = !this.still[i];
+            if (this.bounce[i] < 0) { if (this.pos[o + 1] < 0.03) this.life[i] = Math.min(this.life[i], 0.04); }
+            else if (g < -0.05) { if (this.pos[o + 1] < 0) this.life[i] = Math.min(this.life[i], 0.08); }
+            else if (this.pos[o + 1] < g + rest) {
+                this.pos[o + 1] = g + rest;
+                if (this.vel[o + 1] < -0.8 && this.bounce[i] > 0) this.vel[o + 1] = -this.vel[o + 1] * this.bounce[i];
+                else this.vel[o + 1] = 0;
+                this.vel[o] *= 0.55; this.vel[o + 2] *= 0.55;
+                this.spin[o] *= 0.4; this.spin[o + 1] *= 0.5; this.spin[o + 2] *= 0.4;
+                // (over onto its flat side)
+                for (const a of [o, o + 2]) this.rot[a] += (Math.round(this.rot[a] / Math.PI) * Math.PI - this.rot[a]) * Math.min(1, dt * 22);
+                moving = Math.abs(this.vel[o + 1]) > 0.01 || Math.hypot(this.vel[o], this.vel[o + 2]) > 0.04;
+                if (!moving) this.still[i] = 1;
+            }
+            if (moving) { this.rot[o] += this.spin[o] * dt; this.rot[o + 1] += this.spin[o + 1] * dt; this.rot[o + 2] += this.spin[o + 2] * dt; }
+            d.position.set(this.pos[o], this.pos[o + 1], this.pos[o + 2]);
+            d.rotation.set(this.rot[o], this.rot[o + 1], this.rot[o + 2]);
+            const f = Math.min(1, this.life[i] / this.fade[i]);
+            d.scale.set(this.scl[o] * f, this.scl[o + 1] * f, this.scl[o + 2] * f);
+            d.updateMatrix();
+            this.mat.set(d.matrix.elements, i * 16);
+        }
+        if (moved) this.mesh.thinInstanceBufferUpdated("matrix");
+        if (this.colorsDirty) { this.mesh.thinInstanceBufferUpdated("color"); this.colorsDirty = false; }
+        this.any = alive;
+        if (!alive) this.mesh.setEnabled(false);
+    }
+}
+
+/** bark, as it flies off a trunk (a palm's is greyer, but these are small) */
+const BARK_BITS = [0x5a4330, 0x46331f, 0x6e543c, 0x3a2a1c];
+
+/** Debris: chips and splinters, stones, leaves and embers, plus soft puffs of dust. */
+class Particles {
+    private readonly chips: Debris;
+    private readonly stones: Debris;
+    private readonly leaves: Debris;
+    private readonly drops: Debris;
+
+    private readonly D = 48;
+    private dust: Mesh;
+    private readonly dustMat: StandardMaterial;
+    private dmat = new Float32Array(48 * 16);
+    private dcol = new Float32Array(48 * 4);
+    private dpos = new Float32Array(48 * 3);
+    private dvel = new Float32Array(48 * 3);
+    private dlife = new Float32Array(48);
+    private dmax = new Float32Array(48);
+    private dsize = new Float32Array(48);
+    private dturn = new Float32Array(48);
+    private dthick = new Float32Array(48);
+    private dnext = 0;
+    private dany = false;
+    private dummy = new THREE.Object3D();
+
+    constructor(private readonly scene: Scene) {
+        const mk = (name: string, rough: number) => {
+            const m = new PBRMaterial(name, scene);
+            m.metallic = 0; m.roughness = rough; m.albedoColor = Color3.White();
+            return m;
+        };
+        const solidBits = mk("debrisMat", 0.9);
+        this.chips = new Debris(scene, "debris", shard(3, 0.42, 0.72), 340, solidBits);
+        this.stones = new Debris(scene, "debrisStone", shard(9, 0.75, 0.3), 110, solidBits);
+        this.leaves = new Debris(scene, "debrisLeaf", leafBit(), 110, mk("debrisLeafMat", 0.7));
+        this.drops = new Debris(scene, "debrisDrop", new THREE.IcosahedronGeometry(0.5, 1), 130, mk("debrisDropMat", 0.45));
+        for (let i = 0; i < this.D; i++) this.dhide(i);
+
+        // dust: soft ragged clouds that always face you, lit by the day (they used to be pale balls)
+        const S = 64, tex = new DynamicTexture("dustTex", S, scene, true), c = tex.getContext() as CanvasRenderingContext2D, im = c.createImageData(S, S);
+        for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+            const u = x / S * 2 - 1, v = y / S * 2 - 1, n = 0.5 * vnoise(u * 2.2 + 3, v * 2.2, 1.5) + 0.3 * vnoise(u * 5, v * 5 + 7, 2.5) + 0.2 * vnoise(u * 11, v * 11, 5.5);
+            const a = clamp(1 - Math.hypot(u, v) * 1.02, 0, 1), k = (y * S + x) * 4;
+            im.data[k] = im.data[k + 1] = im.data[k + 2] = 255;
+            im.data[k + 3] = Math.round(255 * clamp(a * a * (3 - 2 * a) * (0.75 + 0.9 * n), 0, 1));
+        }
+        c.putImageData(im, 0, 0); tex.hasAlpha = true; tex.update();
+        const dm = this.dustMat = new StandardMaterial("dustMat", scene);
+        dm.disableLighting = true;
+        dm.emissiveColor = Color3.White();
+        dm.opacityTexture = tex;
+        dm.disableDepthWrite = true;
+        dm.backFaceCulling = false;
+        this.dust = MeshBuilder.CreatePlane("dust", { size: 2 }, scene);
+        this.dust.material = dm;
+        this.dust.hasVertexAlpha = true;
+        this.dust.isPickable = false;
+        this.dust.metadata = { keepUnderground: true };
+        this.dust.thinInstanceSetBuffer("matrix", this.dmat, 16, false);
+        this.dust.thinInstanceSetBuffer("color", this.dcol, 4, false);
+        this.dust.alwaysSelectAsActiveMesh = true;
+        this.dust.setEnabled(false);
+    }
+    private dhide(i: number) { this.dmat.fill(0, i * 16, i * 16 + 16); this.dmat[i * 16 + 15] = 1; }
+
+    /** An axe in a trunk at `p`, swung from (px, pz): pale chips and splinters thrown back out of the cut, flakes of bark, sawdust. */
+    chop(p: Vector3, px: number, pz: number, n: number) {
+        let dx = wrapNear(px, p.x) - p.x, dz = wrapNear(pz, p.z) - p.z;
+        const l = Math.hypot(dx, dz) || 1, C = this.chips, R = Math.random, W = FX_COLORS.wood;
+        dx /= l; dz /= l;
+        // (a hit seen from afar still flies off the near side of the tree; `s`: to one side, `o`: out of the cut)
+        const fly = (sp: number, up: number): [number, number, number] => { const s = (R() - 0.5) * 2.2 * sp, o = (0.25 + R() * 0.8) * sp; return [dx * o - dz * s, up * (0.2 + R()), dz * o + dx * s]; };
+        const x = p.x - dx * 0.03, z = p.z - dz * 0.03;
+        for (let k = 0; k < n; k++) {
+            const [a, b, c] = fly(1.9, 1.9), hex = W[Math.floor(R() * W.length)];
+            if (R() < 0.55) C.add(x, p.y + (R() - 0.5) * 0.06, z, a, b, c, hex, 0.004 + R() * 0.006, 0.003 + R() * 0.004, 0.03 + R() * 0.06, 5 + R() * 6, 9.5, 0.8, 0.25);
+            else C.add(x, p.y + (R() - 0.5) * 0.06, z, a, b, c, hex, 0.014 + R() * 0.02, 0.004 + R() * 0.004, 0.022 + R() * 0.036, 6 + R() * 7, 9.5, 1.1, 0.22);
+        }
+        for (let k = 0; k < n * 0.6; k++) { const [a, b, c] = fly(1.4, 1.3); C.add(x, p.y + (R() - 0.5) * 0.14, z, a, b, c, BARK_BITS[k % 4], 0.009 + R() * 0.02, 0.004 + R() * 0.006, 0.015 + R() * 0.035, 5 + R() * 6, 9.5, 0.9, 0.2); }
+        // (sawdust: crumbs that drop almost straight down, and a breath of it in the air)
+        for (let k = 0; k < n * 1.3; k++) { const [a, b, c] = fly(0.9, 0.9), s = 0.003 + R() * 0.004; C.add(x, p.y, z, a, b, c, W[k % W.length], s, s, s * 1.5, 0.8 + R() * 0.8, 8, 2.2, 0); }
+        this.puff(_pv.set(p.x + dx * 0.08, p.y - 0.05, p.z + dz * 0.08), 0.09, 2, 0.25, 0xe0c8a0, 0.3);
     }
 
     /** Material chips from a hit. */
@@ -118,123 +262,90 @@ class Particles {
             const a = Math.random() * 6.283, sp = speed * (0.35 + Math.random() * 0.75);
             const vx = Math.cos(a) * sp, vz = Math.sin(a) * sp, vy = 1.2 + Math.random() * speed * 0.8;
             if (kind === "wood") {
-                if (Math.random() < 0.55) this.add(p.x, p.y, p.z, vx, vy, vz, pick(), 0.018, 0.018, 0.1 + Math.random() * 0.1, 1.1 + Math.random() * 0.8);
-                else this.add(p.x, p.y, p.z, vx, vy, vz, pick(), 0.05 + Math.random() * 0.04, 0.025, 0.06 + Math.random() * 0.04, 1.2 + Math.random() * 0.8);
-            } else if (kind === "leaf") this.add(p.x, p.y, p.z, vx * 0.5, vy * 0.3, vz * 0.5, pick(), 0.1, 0.012, 0.06, 1.6 + Math.random() * 1.2, 1.4, 1.6, 0.0, 1);
-            else if (kind === "ember") this.add(p.x, p.y, p.z, vx * 0.4, vy * 0.9, vz * 0.4, pick(), 0.028, 0.028, 0.028, 0.5 + Math.random() * 0.5, 2.5, 0.8, 0, 0);
+                if (Math.random() < 0.6) this.chips.add(p.x, p.y, p.z, vx * 0.8, vy, vz * 0.8, pick(), 0.006 + Math.random() * 0.012, 0.005 + Math.random() * 0.006, 0.05 + Math.random() * 0.12, 3 + Math.random() * 5);
+                else this.chips.add(p.x, p.y, p.z, vx * 0.8, vy, vz * 0.8, pick(), 0.02 + Math.random() * 0.035, 0.006 + Math.random() * 0.008, 0.03 + Math.random() * 0.05, 3 + Math.random() * 5);
+            } else if (kind === "leaf") this.leaves.add(p.x, p.y, p.z, vx * 0.5, vy * 0.3, vz * 0.5, pick(), 0.07 + Math.random() * 0.06, 0.018, 0.04 + Math.random() * 0.03, 2.6 + Math.random() * 2.4, 1.4, 1.6, 0.0, 1);
+            else if (kind === "ember") this.drops.add(p.x, p.y, p.z, vx * 0.4, vy * 0.9, vz * 0.4, pick(), 0.022, 0.022, 0.022, 0.5 + Math.random() * 0.5, 2.5, 0.8, 0, 0);
             else if (kind === "water") {
                 const s = 0.02 + Math.random() * 0.03;
-                this.add(p.x, p.y, p.z, vx * 0.5, 1.5 + Math.random() * speed * 0.9, vz * 0.5, pick(), s, s * 1.6, s, 0.5 + Math.random() * 0.5, 9, 0.2, -1);
+                this.drops.add(p.x, p.y, p.z, vx * 0.5, 1.5 + Math.random() * speed * 0.9, vz * 0.5, pick(), s, s * 1.6, s, 0.5 + Math.random() * 0.5, 9, 0.2, -1);
             } else if (kind === "sand") {
-                const s = 0.015 + Math.random() * 0.025;
-                this.add(p.x, p.y, p.z, vx * 0.6, vy * 0.7, vz * 0.6, pick(), s, s * 0.8, s, 0.6 + Math.random() * 0.5, 9, 0.3, 0.1);
+                const s = 0.012 + Math.random() * 0.022;
+                this.drops.add(p.x, p.y, p.z, vx * 0.6, vy * 0.7, vz * 0.6, pick(), s, s * 0.8, s, 0.6 + Math.random() * 0.5, 9, 0.3, 0.1);
             } else if (kind === "flesh") {
                 const s = 0.025 + Math.random() * 0.03;
-                this.add(p.x, p.y, p.z, vx * 0.8, vy * 0.8, vz * 0.8, pick(), s, s, s, 0.7 + Math.random() * 0.6, 9, 0.3, 0.2);
+                this.drops.add(p.x, p.y, p.z, vx * 0.8, vy * 0.8, vz * 0.8, pick(), s, s, s, 0.7 + Math.random() * 0.6, 9, 0.3, 0.2);
             } else {
-                const s = 0.035 + Math.random() * 0.06;
-                const ore = kind === "ore" && Math.random() < 0.35;
-                this.add(p.x, p.y, p.z, vx, vy, vz, pick(), s * (0.8 + Math.random() * 0.6), s * (0.6 + Math.random() * 0.6), s * (0.8 + Math.random() * 0.6), (ore ? 0.9 : 1.4) + Math.random() * 1.0, 10, 0.3, 0.38);
+                // (a few lumps and many small flakes)
+                const s = Math.random() < 0.3 ? 0.035 + Math.random() * 0.045 : 0.01 + Math.random() * 0.02;
+                this.stones.add(p.x, p.y, p.z, vx, vy, vz, pick(), s * (0.8 + Math.random() * 0.6), s * (0.5 + Math.random() * 0.5), s * (0.8 + Math.random() * 0.6), 2.5 + Math.random() * 4, 10, 0.3, 0.38);
             }
         }
-        if (kind === "stone" || kind === "ore") this.puff(p, 0.28, 2, 0.6);
+        if (kind === "stone" || kind === "ore") this.puff(p, 0.2, 2, 0.6, 0xc9c4b8, 0.4);
     }
 
     scatterLeaves(c: Vector3, colors: number[], n: number, spread: number) {
         for (let k = 0; k < n; k++) {
             const a = Math.random() * 6.283, d = Math.random() * spread;
-            this.add(c.x + Math.cos(a) * d, c.y + Math.random() * 0.8, c.z + Math.sin(a) * d, (Math.random() - 0.5) * 2, 1 + Math.random() * 2.5, (Math.random() - 0.5) * 2, colors[Math.floor(Math.random() * colors.length)], 0.18, 0.015, 0.1, 2.2 + Math.random() * 1.6, 1.8, 1.2, 0, 1);
+            this.leaves.add(c.x + Math.cos(a) * d, c.y + Math.random() * 0.8, c.z + Math.sin(a) * d, (Math.random() - 0.5) * 2, 1 + Math.random() * 2.5, (Math.random() - 0.5) * 2, colors[Math.floor(Math.random() * colors.length)], 0.12 + Math.random() * 0.08, 0.03, 0.07 + Math.random() * 0.05, 3 + Math.random() * 3, 1.8, 1.2, 0, 1);
         }
     }
 
-    puff(p: Vector3, size: number, n: number, rise: number) {
+    puff(p: Vector3, size: number, n: number, rise: number, hex = 0xcdbb98, thick = 0.5) {
+        _c.setHex(hex);
+        const go = Math.min(1, size * 2.2 + 0.1);
         for (let k = 0; k < n; k++) {
             const i = this.dnext;
             this.dnext = (this.dnext + 1) % this.D;
             const a = Math.random() * 6.283, o = i * 3;
             this.dpos[o] = p.x + Math.cos(a) * size * 0.3; this.dpos[o + 1] = p.y + 0.05; this.dpos[o + 2] = p.z + Math.sin(a) * size * 0.3;
-            this.dvel[o] = Math.cos(a) * (0.4 + Math.random() * 0.8); this.dvel[o + 1] = rise * (0.5 + Math.random() * 0.8); this.dvel[o + 2] = Math.sin(a) * (0.4 + Math.random() * 0.8);
-            this.dlife[i] = this.dmax[i] = 0.7 + Math.random() * 0.6;
-            this.dsize[i] = size * (0.7 + Math.random() * 0.7);
+            this.dvel[o] = Math.cos(a) * (0.4 + Math.random() * 0.8) * go; this.dvel[o + 1] = rise * (0.5 + Math.random() * 0.8); this.dvel[o + 2] = Math.sin(a) * (0.4 + Math.random() * 0.8) * go;
+            this.dlife[i] = this.dmax[i] = 0.9 + Math.random() * 0.9;
+            this.dsize[i] = size * (0.8 + Math.random() * 0.8);
+            this.dturn[i] = Math.random() * 6.283; this.dthick[i] = thick;
+            const t = 0.9 + Math.random() * 0.2;
+            this.dcol[i * 4] = _c.r * t; this.dcol[i * 4 + 1] = _c.g * t; this.dcol[i * 4 + 2] = _c.b * t; this.dcol[i * 4 + 3] = 0;
         }
         this.dany = true; this.dust.setEnabled(true);
     }
 
     update(dt: number) {
-        this.clock += dt;
-        const d = this.dummy;
-        if (this.any) {
-            let alive = false;
-            for (let i = 0; i < this.N; i++) {
-                if (this.life[i] <= 0) continue;
-                this.life[i] -= dt;
-                const o = i * 3;
-                if (this.life[i] <= 0) { this.hide(this.mat, i); continue; }
-                alive = true;
-                const dg = Math.exp(-this.drag[i] * dt);
-                this.vel[o] *= dg;
-                this.vel[o + 2] *= dg;
-                this.vel[o + 1] -= this.grav[i] * dt;
-                if (this.flutter[i]) {
-                    this.vel[o] += Math.sin(this.clock * 5 + i) * 1.6 * dt;
-                    this.vel[o + 2] += Math.cos(this.clock * 4.3 + i * 1.7) * 1.6 * dt;
-                    if (this.vel[o + 1] < -1.1) this.vel[o + 1] = -1.1;
-                }
-                this.pos[o] += this.vel[o] * dt; this.pos[o + 1] += this.vel[o + 1] * dt; this.pos[o + 2] += this.vel[o + 2] * dt;
-                const rest = Math.max(this.scl[o], this.scl[o + 1], this.scl[o + 2]) * 0.4;
-                const g = heightAt(this.pos[o], this.pos[o + 2]);
-                let moving = true;
-                if (this.bounce[i] < 0) { if (this.pos[o + 1] < 0.03) this.life[i] = Math.min(this.life[i], 0.04); }
-                else if (g < -0.05) this.life[i] = Math.min(this.life[i], 0.08);
-                else if (this.pos[o + 1] < g + rest) {
-                    this.pos[o + 1] = g + rest;
-                    if (this.vel[o + 1] < -0.8 && this.bounce[i] > 0) this.vel[o + 1] = -this.vel[o + 1] * this.bounce[i];
-                    else this.vel[o + 1] = 0;
-                    this.vel[o] *= 0.55; this.vel[o + 2] *= 0.55;
-                    this.spin[o] *= 0.5; this.spin[o + 1] *= 0.5; this.spin[o + 2] *= 0.5;
-                    moving = Math.abs(this.vel[o + 1]) > 0.01 || Math.hypot(this.vel[o], this.vel[o + 2]) > 0.05;
-                }
-                if (moving) { this.rot[o] += this.spin[o] * dt; this.rot[o + 1] += this.spin[o + 1] * dt; this.rot[o + 2] += this.spin[o + 2] * dt; }
-                d.position.set(this.pos[o], this.pos[o + 1], this.pos[o + 2]);
-                d.rotation.set(this.rot[o], this.rot[o + 1], this.rot[o + 2]);
-                const f = Math.min(1, (this.life[i] / this.max[i]) * 5);
-                d.scale.set(this.scl[o] * f, this.scl[o + 1] * f, this.scl[o + 2] * f);
-                d.updateMatrix();
-                this.mat.set(d.matrix.elements, i * 16);
-            }
-            this.mesh.thinInstanceBufferUpdated("matrix");
-            if (this.colorsDirty) { this.mesh.thinInstanceBufferUpdated("color"); this.colorsDirty = false; }
-            this.any = alive;
-            if (!alive) this.mesh.setEnabled(false);
+        this.chips.update(dt); this.stones.update(dt); this.leaves.update(dt); this.drops.update(dt);
+        if (!this.dany) return;
+        let alive = false;
+        const d = this.dummy, cam = this.scene.activeCamera?.globalPosition;
+        const day = 0.06 + 0.8 * VM_LIGHT.value;
+        this.dustMat.emissiveColor.set(day, day, day);
+        for (let i = 0; i < this.D; i++) {
+            if (this.dlife[i] <= 0) continue;
+            this.dlife[i] -= dt;
+            const o = i * 3;
+            if (this.dlife[i] <= 0) { this.dhide(i); continue; }
+            alive = true;
+            const u = 1 - this.dlife[i] / this.dmax[i];
+            const dg = Math.exp(-2.2 * dt);
+            this.dvel[o] *= dg; this.dvel[o + 1] *= dg; this.dvel[o + 2] *= dg;
+            this.dpos[o] += this.dvel[o] * dt; this.dpos[o + 1] += this.dvel[o + 1] * dt; this.dpos[o + 2] += this.dvel[o + 2] * dt;
+            d.position.set(this.dpos[o], this.dpos[o + 1], this.dpos[o + 2]);
+            if (cam) d.lookAt(wrapNear(cam.x, d.position.x), cam.y, wrapNear(cam.z, d.position.z));
+            d.rotateZ(this.dturn[i] + u * 0.5);
+            d.scale.setScalar(this.dsize[i] * (0.5 + 1.6 * Math.sqrt(u)));
+            this.dcol[i * 4 + 3] = this.dthick[i] * Math.min(1, u * 9) * (1 - u) * (1 - u);
+            d.updateMatrix();
+            this.dmat.set(d.matrix.elements, i * 16);
         }
-        if (this.dany) {
-            let alive = false;
-            d.rotation.set(0, 0, 0);
-            for (let i = 0; i < this.D; i++) {
-                if (this.dlife[i] <= 0) continue;
-                this.dlife[i] -= dt;
-                const o = i * 3;
-                if (this.dlife[i] <= 0) { this.hide(this.dmat, i); continue; }
-                alive = true;
-                const u = 1 - this.dlife[i] / this.dmax[i];
-                const dg = Math.exp(-2.2 * dt);
-                this.dvel[o] *= dg; this.dvel[o + 1] *= dg; this.dvel[o + 2] *= dg;
-                this.dpos[o] += this.dvel[o] * dt; this.dpos[o + 1] += this.dvel[o + 1] * dt; this.dpos[o + 2] += this.dvel[o + 2] * dt;
-                d.position.set(this.dpos[o], this.dpos[o + 1], this.dpos[o + 2]);
-                d.scale.setScalar(this.dsize[i] * (0.35 + 1.5 * Math.sqrt(u)) * (1 - u * u * u));
-                d.updateMatrix();
-                this.dmat.set(d.matrix.elements, i * 16);
-            }
-            this.dust.thinInstanceBufferUpdated("matrix");
-            this.dany = alive;
-            if (!alive) this.dust.setEnabled(false);
-        }
+        this.dust.thinInstanceBufferUpdated("matrix"); this.dust.thinInstanceBufferUpdated("color");
+        this.dany = alive;
+        if (!alive) this.dust.setEnabled(false);
     }
 }
+const _pv = new Vector3(), _pm = new Vector3();
+/** the copy of a place nearest to another, where the world joins up with itself */
+const wrapNear = (v: number, to: number) => (PLANET.on ? near(v, to) : v);
 
 const FX_COLORS: Record<HitFx, number[]> = {
-    wood: [0xcfa468, 0xe2c08a, 0x8a5e34, 0x6b4426],
-    leaf: [0x5f9a2e, 0x8cc43c, 0x3f7a22, 0xb5c94a],
+    wood: [0xd8b27c, 0xe6c896, 0xc79c62],
+    leaf: [0x4f7a2a, 0x6d9436, 0x3a6322, 0x92993f],
     stone: [0xb8b4aa, 0x8f8b84, 0xd0ccc2, 0x6f6b64],
     ore: [0xe0893f, 0x8f8b84, 0xf0b070, 0x5b5249],
     ember: [0xff9a2e, 0xffd25a, 0xff6a1a],
@@ -242,7 +353,7 @@ const FX_COLORS: Record<HitFx, number[]> = {
     water: [0xcfeaf5, 0xffffff, 0x8fd0e6],
     sand: [0xf0d9a0, 0xe2c48a, 0xc9ab72, 0xa08358],
 };
-const DRY_LEAF = [0x6f9a2a, 0x8fb83a, 0xa8b84a, 0x7a6a2a, 0x5a8a24];
+const DRY_LEAF = [0x5b7d2a, 0x739436, 0x8a9440, 0x7a6a2a, 0x4c7226];
 
 // ---------------------------------------------------------------- ground pickups
 /** a tag for this run of the game, so ids made now never match ids saved earlier */
@@ -515,7 +626,7 @@ export function raySphere(ox: number, oy: number, oz: number, dx: number, dy: nu
 }
 
 interface Faller {
-    mesh: Mesh; t: number; base: THREE.Quaternion; scale: THREE.Vector3;
+    mesh: Mesh; /** its broken end */ end: Mesh | null; /** how far it settles upwards as it comes down: its middle was at the ground's level, half in the earth */ lift: number; y0: number; t: number; base: THREE.Quaternion; scale: THREE.Vector3;
     axis: THREE.Vector3; dx: number; dz: number; x: number; y: number; z: number;
     H: number; final: number; fall: number; impacted: boolean; leafT: number; palm: boolean;
     /** felled here (a palm drops its coconuts only for the one who felled it, so they are not doubled) */
@@ -544,8 +655,11 @@ export class Resources {
     /** network: a node was hit or emptied by the local player */
     onNode: ((node: ResNode, hitter: { x: number; z: number }) => void) | null = null;
     private tmp = new Vector3();
+    /** notches, stumps and the ends of felled trunks */
+    readonly cuts: TreeCuts;
 
     constructor(scene: Scene, private readonly veg: Vegetation, springSpots: Zone[], shadows: boolean) {
+        this.cuts = new TreeCuts(scene, veg, shadows, veg.q.name === "low");
         this.fx = new Particles(scene);
         this.pickups = new PickupField(scene);
         this.springs = new SpringField(scene, springSpots, shadows);
@@ -671,11 +785,19 @@ export class Resources {
         return best;
     }
 
-    burst(point: Vector3, kind: HitFx, n = 9, speed?: number) { this.fx.burst(point, FX_COLORS[kind], kind, n, speed ?? (kind === "ore" ? 4.5 : 3.5)); }
+    burst(point: Vector3, kind: HitFx, n = 9, speed?: number) {
+        if (kind === "wood" && speed === undefined) { this.fx.chop(point, this.px, this.pz, n); return; }
+        this.fx.burst(point, FX_COLORS[kind], kind, n, speed ?? (kind === "ore" ? 4.5 : 3.5));
+    }
+    /** where you are (chips fly back towards you) */
+    private px = 0; private pz = 0;
 
-    /** Takes `amount` from a node. Returns true if that emptied it. */
-    take(node: ResNode, amount: number, playerX: number, playerZ: number, remote = false): boolean {
+    /** Takes `amount` from a node (`at`: where the blow landed, when it was yours). Returns true if that emptied it. */
+    take(node: ResNode, amount: number, playerX: number, playerZ: number, remote = false, at?: Vector3): boolean {
+        if (node.fall) this.cuts.hit(node, amount, playerX, playerZ, at?.y);
         node.left -= amount;
+        // (your own blow: the chips come out of the notch it just made)
+        if (node.fall && at && this.cuts.mouth(node, _pm)) this.fx.chop(_pm, playerX, playerZ, 14);
         let dx = node.x - playerX, dz = node.z - playerZ;
         const l = Math.hypot(dx, dz) || 1;
         dx /= l;
@@ -759,7 +881,8 @@ export class Resources {
             this.depleted.add(node);
             // its felled tree, still lying where it fell
             if (logWood > 0 && node.fall) this.fell(node, node.x - Math.sin(logDir), node.z - Math.cos(logDir), false, logWood);
-        } else if (node.kind === "stone" || node.kind === "ore") node.pose?.(0, 0, 0, 0.58 + 0.42 * (node.left / node.total));
+        } else if (node.fall) this.cuts.worn(node);
+        else if (node.kind === "stone" || node.kind === "ore") node.pose?.(0, 0, 0, 0.58 + 0.42 * (node.left / node.total));
     }
 
     respawnIn(node: ResNode) { return Math.max(1, node.respawnAt - this.grow); }
@@ -768,9 +891,14 @@ export class Resources {
     private fell(node: ResNode, px: number, pz: number, local = true, lying = -1) {
         this.logOf(node)?.let();
         const f = node.fall!;
-        const mesh = this.veg.template(f.geo).clone("felled")!;
-        mesh.setEnabled(true);
-        mesh.material = f.mat;
+        // (it breaks off at the notch: the stump stays, the trunk above it goes over)
+        const cut = this.cuts.felled(node);
+        let mesh: Mesh, end: Mesh | null = null;
+        if (cut) { const g = this.cuts.log(node, cut.h, px - node.x, pz - node.z); mesh = g.bark; end = g.wood; } else {
+            mesh = this.veg.template(f.geo).clone("felled")!;
+            mesh.setEnabled(true);
+            mesh.material = f.mat;
+        }
         const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3();
         f.base.decompose(pos, quat, scl);
         mesh.position.set(pos.x, pos.y, pos.z);
@@ -790,7 +918,7 @@ export class Resources {
         const final = clamp(Math.acos(clamp((gy - node.y + 0.25) / H, -1, 1)), 1.05, 1.62);
         const fall = 1.25 + H * 0.045, woodTotal = Math.round(node.total * 0.5);
         const lg: Faller = {
-            mesh, t: lying >= 0 ? fall + 2 : 0, base: quat.clone(), scale: scl.clone(), axis: new THREE.Vector3(dz, 0, -dx), dx, dz,
+            mesh, end, lift: cut ? 0.25 + (node.kind === "palm" ? 0.12 : 0.2) * scl.y : 0, y0: pos.y, t: lying >= 0 ? fall + 2 : 0, base: quat.clone(), scale: scl.clone(), axis: new THREE.Vector3(dz, 0, -dx), dx, dz,
             x: node.x, y: node.y, z: node.z, H, final, fall, impacted: lying >= 0, leafT: 0, palm: node.kind === "palm", local,
             node, wood: lying >= 0 ? Math.min(lying, woodTotal) : woodTotal, woodTotal, jolt: 9, gone: -1,
         };
@@ -803,6 +931,7 @@ export class Resources {
 
     private pose(f: Faller, ang: number) {
         _fq.setFromAxisAngle(f.axis, ang).multiply(f.base);
+        f.mesh.position.y = f.y0 + f.lift * Math.sin(Math.min(1.57, ang));
         f.mesh.rotationQuaternion!.set(_fq.x, _fq.y, _fq.z, _fq.w);
     }
 
@@ -850,7 +979,7 @@ export class Resources {
         const sn = Math.sin(f.final), cs = Math.cos(f.final);
         for (const s of [0.2, 0.5, 0.8]) {
             const p = new Vector3(f.x + f.dx * sn * s * f.H, f.y + cs * s * f.H + 0.3, f.z + f.dz * sn * s * f.H);
-            this.fx.burst(p, [0x8a5e34, 0x6b4426, 0xb08a5a], "wood", 10, 3);
+            this.fx.burst(p, [0x8a5e34, 0x6b4426, 0xb08a5a], "wood", 22, 3);
             this.fx.puff(p, 0.9, 4, 0.9);
         }
         this.fx.scatterLeaves(new Vector3(f.x + f.dx * sn * f.H * 0.8, f.y + 1, f.z + f.dz * sn * f.H * 0.8), DRY_LEAF, 16, 1.8);
@@ -909,12 +1038,15 @@ export class Resources {
     update(dt: number, px: number, pz: number) {
         this.arcticLoot(dt, px, pz);
         if (this.regrowing()) this.grow += dt;
+        this.px = px; this.pz = pz;
         this.fx.update(dt);
+        this.cuts.update(dt, px, pz);
 
         for (const [n, w] of this.wobbles) {
             w.t += dt;
             const ang = w.amp * Math.exp(-8 * w.t) * Math.sin(w.t * 36);
             const kk = w.k * (1 + 0.035 * Math.exp(-9 * w.t) * Math.sin(w.t * 42));
+            if (this.cuts.pose(n, w.t > 0.7 ? 0 : ang, w.ax, w.az)) { if (w.t > 0.7) this.wobbles.delete(n); continue; }
             if (w.t > 0.7) { n.pose?.(0, w.ax, w.az, w.k); this.wobbles.delete(n); continue; }
             n.pose?.(ang, w.ax, w.az, kk);
         }
@@ -964,6 +1096,7 @@ export class Resources {
                 f.gone += dt;
                 const s = Math.max(0, 1 - f.gone / 0.9);
                 f.mesh.visibility = s;
+                if (f.end) f.end.visibility = s;
                 if (s < 0.98) shadowCasters.delete(f.mesh);
                 if (s <= 0) {
                     shadowCasters.delete(f.mesh);
@@ -995,6 +1128,7 @@ export class Resources {
     respawnNode(n: ResNode) {
         if (!n.depleted) return;
         this.logOf(n)?.let();
+        if (n.fall) this.cuts.whole(n);
         n.depleted = false;
         n.left = n.total;
         n.setDepleted(false);

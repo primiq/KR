@@ -51,8 +51,7 @@ import { createSun } from "../environment";
 import { Ocean } from "../island/ocean";
 import { POOL_VS, setPoolWater } from "./game/building";
 import { createSky } from "../island/sky";
-import { DUSK_GLSL } from "../island/tileNoise";
-import type { SkyMaterial } from "@babylonjs/materials";
+import { paintSky } from "./world/skyLight";
 import { Input } from "./core/input";
 import { Chat } from "./net/chat";
 import * as THREE from "three";
@@ -110,7 +109,7 @@ import { planSprings } from "./game/resources";
 import { driveWind, Wind } from "./render/foliage";
 import { shades, shadowCasters, shadowEpoch } from "./render/inst";
 import { cullRenderTarget } from "../island/cull";
-import { ridgeFrame } from "./render/ridge";
+import { drawnGround, ridgeFrame } from "./render/ridge";
 import { shadowTurns } from "./render/shadowTurns";
 import { CLASSIC, cutBounds, findSpawn, heightAt, setPlanet, SPAWN_THETA, TERRAIN_SIZE } from "./world/island";
 import { onPlanet, PLANET, wrap } from "./world/planet";
@@ -169,26 +168,8 @@ function sunDirection(): Vector3 {
     return new Vector3(-Math.cos(az) * Math.cos(el), -Math.sin(el), -Math.sin(az) * Math.cos(el)).normalize();
 }
 
-// The scattering sky draws its own sun disc 19000 times brighter than the sky round it: the bloom smeared that into a glowing
-// square, with a second sun beside it. world/skyDeco.ts draws a round sun instead, so the sky's disc is taken out here, before
-// the sky shader is first compiled. (The sun's glow, the scattering round it, stays.)
-{
-    const k = "skyPixelShader", src = Effect.ShadersStore[k];
-    // (and the bright scattering right round the sun is capped: a few hundred times the sky's brightness there made the bloom
-    //  smear a square plateau of white over it)
-    // (and at sunrise and sunset the low sun's colours go over it, which the scattering does not reach: gold, rose and violet,
-    //  so that the light the sky gives and what the sea reflects are warm too. `cameraOffset`, which the game has no other use
-    //  for, carries how much of them, and where the sun is: world/atmosphere.ts)
-    if (src) Effect.ShadersStore[k] = src.replace("19000.0", "0.0").replace("vPositionW-cameraPosition+cameraOffset", "vPositionW-cameraPosition")
-        .replace("void main(void)", `${DUSK_GLSL}\nvoid main(void)`)
-        .replace("gl_FragColor=color;", `
-color.rgb=min(color.rgb,vec3(4.0-3.0*cameraOffset.x));
-if (cameraOffset.x>0.002) {
-    vec4 dk=duskSky(direction,cameraOffset.yz,cameraOffset.x);
-    color.rgb=mix(color.rgb,dk.rgb,dk.a);
-}
-gl_FragColor=vec4(color.rgb,color.a);`);
-}
+// (the sky's own colours, before its shader is first compiled)
+paintSky();
 
 // The sharpening on High darkens what lies round anything bright: a star, a glint or a sunlit leaf got a black rim, and with the
 // edge smoothing after it a small star became a black cross. Sharpened colours now stay between those round them.
@@ -454,13 +435,7 @@ async function main() {
     const SUN = sunDirection();
     const { skybox, env } = await createSky(scene, SUN, q.tier, false);
     {
-        // Castaway's clear tropical sky: little haze and glare, so the blue overhead is deep and the clouds stand out against it
         planetFlat(skybox);
-        const sm = skybox.material as SkyMaterial;
-        sm.turbidity = 2.2;
-        sm.rayleigh = 1.6;
-        sm.mieCoefficient = 0.0032;
-        sm.mieDirectionalG = 0.82;
     }
     const { sun, shadows, sunMesh } = createSun(scene, SUN.clone(), 6.5, q.tier, q.name === "high" ? 90 : 60);
     sun.diffuse = new Color3(1, 0.9, 0.76);
@@ -486,14 +461,15 @@ async function main() {
     ip.toneMappingEnabled = true;
     ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
     ip.exposure = 1.0;
-    ip.contrast = 1.12;
+    ip.contrast = 1.08;       // (more of it crushed the shade under the trees to black)
     // (hardly any extra colour: the light and the pigments are lifelike already, and more of it made the greens and the sky neon)
     ip.colorCurvesEnabled = true;
     const curves = new ColorCurves();
     curves.globalSaturation = 6;
     ip.colorCurves = curves;
     /** under the sea: the picture goes blue-green and a little less saturated (eased in and out with `uwK`) */
-    let uwK = 0;
+    let uwK = 0, nightEyes = 0;
+    const daySat = () => (lavaLook ? 6 + 14 * uwK : 6 - 4 * uwK);
     // (a shell of water round the eyes: nothing past ~34 m shows, not the sky, not the far empty sea floor; the fog fades
     //  everything nearer into the same colour, so there is no edge to see)
     const uwShell = MeshBuilder.CreateSphere("uwShell", { diameter: 68, segments: 12, sideOrientation: Mesh.BACKSIDE }, scene);
@@ -578,7 +554,7 @@ async function main() {
         if (Math.abs(uwK - was) < 1e-4 && (uwK < 1e-3 || uwK > 0.999)) return;
         curves.globalHue = lavaLook ? 34 : 192;
         curves.globalDensity = (lavaLook ? 38 : 16) * uwK;
-        curves.globalSaturation = lavaLook ? 6 + 14 * uwK : 6 - 4 * uwK;
+        curves.globalSaturation = daySat() - nightEyes * (1 - uwK);
         clock.underwater = lavaLook ? 0 : uwK;
     };
 
@@ -589,9 +565,11 @@ async function main() {
 
     progress(0.35, "Filling the lagoon…");
     await nextFrame();
+    const bedSeat = new Float64Array(3);
     const ocean = new Ocean(scene, {
         quality: q.tier,
         seabedAt: heightAt,
+        drawnBed: (x, z) => (drawnGround(x, z, bedSeat) ? bedSeat[0] : heightAt(x, z)),
         ball: PLANET.on ? planetCurve : undefined,
         seabed: { minX: -TERRAIN_SIZE / 2, minZ: -TERRAIN_SIZE / 2, size: TERRAIN_SIZE },
         sunDirection: SUN,
@@ -1503,7 +1481,11 @@ async function main() {
         pawRig.matrixWorldNeedsUpdate = true;
         pawMirror.sync();
         vegetation.update(player.pos.x, player.pos.z);
-        vegetation.setGrassLight(clock.day);
+        vegetation.setGrassLight(0.35 + 0.65 * clock.light);
+        // (by moonlight the eye sees little colour)
+        nightEyes = player.cave || game.under.active || sky.active || clock.underground ? 0 : 27 * Math.max(0, Math.min(1, (0.6 - clock.light) / 0.45));
+        const want = daySat() - nightEyes * (1 - uwK);
+        if (Math.abs(curves.globalSaturation - want) > 0.2) curves.globalSaturation = want;
         syncCasters();
     });
     // ---- behind the open menu (the board on a flat screen: solid, over most of the screen) the world is a still picture,

@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-09 (small plants stand on the ground as drawn, trees and bushes dissolve between levels)
+Last updated: 2027-01-10 (the realism round: trees, sky, ground, sea, hands and chopping)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-09): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-10): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -81,6 +81,38 @@ screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, 
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
+
+- **The realism round (2027-01-10).** Five pieces made side by side and merged. Tuned after the merge: warmer sand, `ip.contrast`
+  1.08, moonlight 1.2, thinner high wisps, rougher wet sand (the sun and moon lay on it in white blotches), a smaller noon glint on
+  the sea on Low, and the reef visible from further off.
+  - **Trees, bark, bushes.** `plants.ts`: `addBole` (uneven trunk, ribbed foot), `addLimb` (limbs, roots); a jungle crown is pads on
+    limbs, a bush is lumps with shoots, and every level is built from the same ones. Bark is marked by its texture coordinates
+    (`BARK_UV`, `BARK_SCALE` in foliage.ts), not by colour. `barkTexture` in leaves.ts: r and g slope, b height, a blotches;
+    `FOLIAGE_LEAN` (Low, phones, headsets) reads it once. `folGlow` is the light through leaves. In a plugin, `normalW` can be
+    changed in CUSTOM_FRAGMENT_UPDATE_ALPHA, not in UPDATE_ALBEDO.
+  - **Chopping.** `game/cuts.ts` (`TreeCuts`) slices the tree's own mesh, so any trunk shape works. Notch depth comes from
+    left/total and its side from the hitter's position: no network or save change (the height is local only). Up to 6 notched trees
+    are live within 42 m. Stumps are instanced per tree geometry. `render/grain.ts` gives wood, stone, cord and cut timber in
+    object space with no textures. The idle hand is `REST` in `game/hands.ts`: keep `roll` negative, or the thumb goes outside.
+  - **Sky, clouds, night.** `world/skyLight.ts` holds the clear sky's colour twice (GLSL `skyColour`, TS `skyAt`): change both
+    together. `world/clouds.ts` (`CloudMaker`) ray-marches clouds into a round picture of the sky (2048 High, 1024 Low and
+    headset), a strip a frame, three pictures in turn; `skyDeco.ts` reads it shifted by walk and wind, so clouds stay over the
+    land. `Atmosphere.light` includes the long dusk; `day` goes by the sun alone and gameplay uses it. The `moon` light is never
+    enabled: the `sun` light turns round at night and does its work, with shadows. ShaderMaterial keeps a reference to vectors
+    you set: never reuse one Vector2 for two uniforms.
+  - **Ground.** `scripts/build-ground.py` paints three tiles (`ground_detail`, `ground_relief`, `ground_litter`). `render/litter.ts`
+    maps where leaves lie; ground shader and grass share its numbers (`litterAt`). `bedrockGLSL` (materials.ts) is the one rock
+    colour for ground, ledges and boulders. `Vegetation.floor()` places ledges, stones and leaves: scenery, not nodes, no
+    collision. Boulders and ore now dissolve between levels. Trap: a texture read with a bias that changes per pixel is slow
+    (`sharp` in terrain.ts and `textureLod` instead).
+  - **Sea.** `island/ocean.ts`: per-pixel depth from `drawnBed`. `SOAK` must match the `below` line in terrain.ts and the albedo
+    line in seabed.ts. `own` (1 to 5 m of stray): the surface draws the bottom below it itself, so no shelf edge is outlined.
+    `hem` / `lip`: the waterline and its foam. The 4.5 cm shore swell is drawn only, `surfaceAt` does not know it.
+  - **Measured (software renderer):** walking flicker on Low, planet 0.33 to 0.13, island 0.08 to 0.03, no pops; tree switches as
+    before. Forest frame once the sky has settled: headset 406 to 410 ms, Low 352 to 365, High about 1515 to 1708 (9 to 16% dearer). For the
+    first second or so and after a time jump the cloud picture adds 50 ms on Low and more on High. Not tried on a real phone or headset.
+  - **Still not right:** only two jungle tree shapes, berries are plain balls up close, big rock humps are smooth in outline, cloud
+    shadows on the planet do not match the clouds, High wisps fan out a little.
 
 - **Trees and bushes dissolve between levels (2027-01-09).** `render/lodFade.ts` (LodFadePlugin on palm, jungle, bush and their
   pictures): near a hand-over a copy is in both levels, and each pixel shows one or the other by the real distance, every frame (last
@@ -710,6 +742,15 @@ Plan and state:
    on the controller rig, so the existing finger curl (grip/trigger) and held items carry over; its forearm folds into
    the wrist. Your own body in VR (`fpSelf`) tucks its hands away (`firstPerson(head, arms, hands)`). Other players: the
    puppet's VR arms reach the controllers and Bora follows; his fingers close when the puppet's hand is a fist.
+
+## Next: the planet's little villagers (planned with the owner, not started)
+- Small original creatures live on the planet. **They cannot build**: when you talk to one it gives you a building quest ("build me
+  a foundation"), and by finishing the quests the players build the village for them.
+- Uses the pieces the game has: `game/building.ts` (foundation, wall, doorway, window, roof/floor, stairs) and the workbench items
+  (campfire, bed, table, lantern, box, rug). A quest checks what stands on the marked plot, however it was built.
+- First step: one creature, one plot, one house in about five quests, the creature moves in, saved, shared by all players.
+- Then more creatures with a plot each, trades, thanks and gifts. No real AI chat (cost, delay, safety): routines and short lines.
+- Hosts run them like Bob (`world/druids.ts`); about six at most for phones and Quest.
 
 ## Known issues and open ideas
 
