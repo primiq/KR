@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-10 (the realism round: trees, sky, ground, sea, hands and chopping)
+Last updated: 2027-01-11 (the planet's little villagers: characters, shelter, building requests)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-10): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-11): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,18 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The little villagers (2027-01-11, planet only).** Made from the owner's two pictures. `world/villagerModel.ts`: `Clay` sculpts
+  soft bodies (blobs melted together, meshed with surface nets) and stands thousands of small solid tufts on them (`fur`), all
+  vertex colours on `bodyMaterial()`, no pictures and no special shader. `buildMossling(look, lod)` (three looks), `buildBarkbeard(lod)`.
+  Low: about 22k triangles a Mossling, 31k Barkbeard. High and Medium: 98k and 143k. Drawn within 85 m, made one a frame.
+  `world/villagers.ts`: the clearing (`findClearing`, same for everybody), the shelter (`buildShelter`), routines by the clock,
+  and `survey()`, which reads what stands within 45 m of the shelter and says what is needed next: floor, walls, door, roof, bed,
+  light. **Nothing is saved or sent for them**: the pieces are saved and shared already. A house is a room of foundations with
+  every side closed, a doorway and a roof; then they live in it, and go back to the shelter if it is opened up again.
+  `building.keepOut` keeps foundations off the shelter. Tests: `tests/unit/villagers.test.ts`.
+  Cost in software drawing, all four filling the view: Low 198 to 232 ms, headset 251 to 330 (noisy), High 1411 to 1622; nothing
+  when they are out of view. Each player's villagers follow the shared clock, but stop and turn for that player only, so two players
+  can see them a few steps apart. Not tried on a real phone or Quest.
 - **The realism round (2027-01-10).** Five pieces made side by side and merged. Tuned after the merge: warmer sand, `ip.contrast`
   1.08, moonlight 1.2, thinner high wisps, rougher wet sand (the sun and moon lay on it in white blotches), a smaller noon glint on
   the sea on Low, and the reef visible from further off.
@@ -743,14 +755,10 @@ Plan and state:
    the wrist. Your own body in VR (`fpSelf`) tucks its hands away (`firstPerson(head, arms, hands)`). Other players: the
    puppet's VR arms reach the controllers and Bora follows; his fingers close when the puppet's hand is a fist.
 
-## Next: the planet's little villagers (planned with the owner, not started)
-- Small original creatures live on the planet. **They cannot build**: when you talk to one it gives you a building quest ("build me
-  a foundation"), and by finishing the quests the players build the village for them.
-- Uses the pieces the game has: `game/building.ts` (foundation, wall, doorway, window, roof/floor, stairs) and the workbench items
-  (campfire, bed, table, lantern, box, rug). A quest checks what stands on the marked plot, however it was built.
-- First step: one creature, one plot, one house in about five quests, the creature moves in, saved, shared by all players.
-- Then more creatures with a plot each, trades, thanks and gifts. No real AI chat (cost, delay, safety): routines and short lines.
-- Hosts run them like Bob (`world/druids.ts`); about six at most for phones and Quest.
+## Next: more for the little villagers (planned with the owner)
+- Done: four villagers, the shelter, building requests for one house, moving in (see Recent work).
+- Next ideas: a house each (a village), trades, thanks and gifts (these need saving), more kinds of creature. No real AI chat
+  (cost, delay, safety): routines and short lines.
 
 ## Known issues and open ideas
 

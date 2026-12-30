@@ -10,6 +10,7 @@ import { clothPlane, CLOTH_H, CLOTH_W } from "./flag";
 import { ICE_R0, inSeaWorld } from "../world/arctic";
 import { Gulls } from "../world/gulls";
 import { Penguins } from "../world/penguins";
+import { type Seen, Villagers } from "../world/villagers";
 import type { Desert } from "../world/desert";
 import { groundAt } from "../world/desertField";
 import type { Player } from "../world/player";
@@ -118,6 +119,8 @@ export class Game {
     readonly offshore: Offshore;
     /** the stone circle on the hilltop, and Mario */
     readonly druids: Druids;
+    /** the planet's little villagers (null on the island) */
+    readonly villagers: Villagers | null = null;
     /** Mario's warp pipe and the secret level */
     readonly warp: Warp;
     private pipeHinted = false;
@@ -343,6 +346,14 @@ export class Game {
         this.offshore = new Offshore(this.natureRoot);
         this.druids = new Druids(this.natureRoot, o.vegetation.colliders, o.shadows);
         this.druids.say = (t) => this.hud.message(t);
+        if (PLANET.on) {
+            const vl = this.villagers = new Villagers(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
+            vl.say = (name, text) => this.hud.message(name === "The villagers" ? `${name} ${text}` : `${name}: ${text}`);
+            vl.voice = (x, y, z, high, glad) => this.sfx.at(x, y, z, () => this.sfx.mumble(high, glad));
+            vl.pieces = () => { const out: Seen[] = []; for (const p of this.building.pieces) { const g = p.group.position; out.push({ kind: p.kind, x: g.x, z: g.z, H: p.H, L: p.L, axis: p.axis }); } return out; };
+            vl.things = () => this.structures.list;
+            this.building.keepOut = { x: vl.place.x, z: vl.place.z, r: 4.2, why: "This is the villagers' shelter: build a little further away" };
+        }
         this.warp = new Warp(this.natureRoot, o.vegetation.colliders, !!o.shadows);
         this.warp.say = (t) => this.hud.message(t);
         this.warp.sfx = this.sfx;
@@ -1246,6 +1257,8 @@ export class Game {
         this.paintings.showGhost(this.frameAim);
         // the standing stones on the hilltop
         const dz = ug.active ? null : this.druids.target(eye, dir, 3.2);
+        const vt = ug.active ? null : this.villagers?.target(eye, dir, 3) ?? null;
+        const useVill = !!vt && !useDoor && (!t || vt.dist < t.dist + 0.3) && (!st || vt.dist < st.dist);
         const useStone = !!dz && !useDoor && (!t || dz.dist < t.dist + 0.3) && (!st || dz.dist < st.dist);
         // holding a boat: show where it would go in the water
         if (def?.boat && input.rotateQueued) { this.boatTurn += (Math.PI / 4) * input.rotateQueued; input.rotateQueued = 0; }
@@ -1277,6 +1290,10 @@ export class Game {
                 hud.setPrompt(b.raft ? "Oar" : "Wheel", busy ? "Somebody else is steering" : `${E} take the ${b.raft ? "oar" : "wheel"}`, !busy);
                 this.runHold(dt, b, () => { if (!busy) this.takeHelm(b); }, () => {});
             }
+        } else if (useVill && vt) {
+            hud.setPrompt(vt.name, `${this.keyLabel("E")} ${vt.asleep ? "listen" : "talk"}`, true);
+            this.runHold(dt, null, () => {}, () => {});
+            if (input.interactQueued) { input.interactQueued = false; this.villagers!.talkTo(vt.i); this.vr.haptic?.(0.4); }
         } else if (useStone && dz) {
             const pr = this.druids.prompt(dz.i);
             hud.setPrompt(pr.name, pr.hint.replace(/^E /, `${this.keyLabel("E")} `), this.druids.phase === "idle");
@@ -2172,6 +2189,7 @@ export class Game {
             wx.update(dt, this.vr.active ? this.vr.eye : p.eye, local, this.roofed, p.underwater);
             this.structures.wind = wx.wind;
             this.druids.update(dt, me, onIsland && !p.cave);
+            this.villagers?.update(dt, me, hour, !onIsland || !!p.cave);
             this.updateWarp(dt);
             // the water slide: walk into its ladder or its chute to get on
             if (onIsland && !p.ride && !this.stats.dead && !this.sleeping) {

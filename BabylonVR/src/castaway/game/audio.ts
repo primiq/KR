@@ -269,6 +269,8 @@ export class Sfx {
   splash(strength = 1) { this.burst(0.35, 1300, 0.7, 0.2 * strength); this.burst(0.18, 3200, 1.5, 0.08 * strength); }
   /** Bob: a cartoon bonk when hit, a springy hop, a puff of smoke, and the stone's hum when touched */
   bonk() { this.tone(520, 0.12, 'square', 0.12, 0.45); this.burst(0.08, 900, 1.2, 0.35, 'lowpass'); }
+  /** a villager's small voice: a few soft syllables (high 0: the elder's, 1: a Mossling's), going up when it is glad */
+  mumble(high = 1, glad = false) { const f = high ? 520 : 150, n = 3 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) setTimeout(() => this.tone(f * (0.85 + Math.random() * 0.4 + (glad ? i * 0.12 : 0)), high ? 0.11 : 0.17, 'triangle', high ? 0.09 : 0.16, glad ? 1.35 : 0.8 + Math.random() * 0.5), i * (high ? 115 : 170)); }
   hop(v = 1) { this.tone(260, 0.2, 'square', 0.07 * v, 3.2); }
   poof(v = 1) { this.burst(0.7, 700, 0.6, 0.5 * v, 'lowpass'); this.tone(90, 0.6, 'sine', 0.25 * v, 0.5); }
   hum(v = 1) { this.tone(110, 1.6, 'sine', 0.18 * v, 1.0); this.tone(165, 1.4, 'sine', 0.1 * v, 1.0); this.tone(220, 1.2, 'triangle', 0.05 * v, 1.0); }

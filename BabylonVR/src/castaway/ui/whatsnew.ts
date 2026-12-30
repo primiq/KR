@@ -6,6 +6,15 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-11", title: "Meet the little villagers",
+        items: [
+            "On the planet, four small creatures live under a shelter of sticks and leaves, a short walk from where you wake up: three Mosslings with moss and flowers on their heads, and Barkbeard, their old one with driftwood antlers and a braided beard.",
+            "They cannot build. Talk to them and they ask for a house, one piece at a time: a foundation, walls, a doorway, a roof, then a bed and a lantern. The picture over their heads shows what they would like next.",
+            "Once a house near the shelter is closed all round and has a roof, they move in. Friends playing with you can build it together.",
+            "They wander, forage and wave at you by day, sit round their stones in the evening and sleep at night.",
+        ],
+    },
+    {
         date: "2027-01-10", title: "A world that looks much more real",
         items: [
             "Trees have rough, cracked bark with lichen and moss, roots that grip the ground, and airy crowns with the sky showing through. Bushes grow wild instead of round.",

@@ -1,0 +1,306 @@
+// The little villagers of the planet (its shapes: world/villagerModel.ts). Three Mosslings and Barkbeard, their elder, live
+// under a small shelter of sticks and leaves in a clearing not far from where you wake up. Their paws are too small to build:
+// talk to them (E) and they ask for a house, a piece at a time. What they ask for is worked out from what stands near the
+// shelter, whoever built it, so there is nothing to save or send: the pieces themselves are saved and shared already. Once a
+// house is closed (a floor, walls all round, a way in, a roof) they move in; pull it down and they go back to their leaves.
+// By day they wander, sit about and forage, in the evening they sit round their ring of stones, at night they sleep. What each
+// does goes by the game's clock, so everybody playing together sees about the same.
+import * as THREE from 'three';
+import { heightAt, slopeAt } from './island';
+import { near, PLANET } from './planet';
+import type { Collider, ColliderGrid } from './vegetation';
+import { buildBarkbeard, buildMossling, Clay, dice, MOSSLINGS, type VillagerRig } from './villagerModel';
+
+type V = [number, number, number];
+/** a building piece as the villagers see it (kind, middle, how high its floor is) */
+export interface Seen { kind: string; x: number; z: number; H: number; L: number; axis: string }
+export interface Furniture { kind: string; x: number; y: number; z: number }
+export type Need = 'floor' | 'walls' | 'door' | 'roof' | 'bed' | 'light' | 'none';
+
+const CELL = 3, REACH = 45;
+const NAMES = ['Fern', 'Pip', 'Tuft', 'Barkbeard'];
+const ASK: Record<Need, [string, string]> = {
+  floor: ['The ground is so wet under these leaves! Could you build us a Foundation close by? Our paws are too small.', 'My beard is damp and my knees creak. Build us a Foundation near here, big one, and we will never forget it.'],
+  walls: ['A real floor! But the wind goes right through. Could it have walls all the way round?', 'A fine floor. Now walls, all the way round. The wind is no friend of old bones.'],
+  door: ['Lovely walls! Um... how do we get in? Could one be a Doorway?', 'Hm. Good walls. A house also wants a Doorway, unless you mean to post us through the window.'],
+  roof: ['It rains on my nose! Could you put a roof on?', 'Walls, door... and sky. Put a roof over it before the next rain, will you?'],
+  bed: ['We live in a HOUSE! Could we have a bed in it? I have never slept in one.', 'A house, at my age! A bed would make it a home.'],
+  light: ['It is dark in here at night... Could you bring us a lantern?', 'One lantern, so an old fellow can find his stick at night. That is all I ask.'],
+  none: ['Thank you, thank you! This is the best house on the whole planet!', 'You have kind hands, friend. The Mosslings sleep dry, and so do I.'],
+};
+
+/** what stands near the shelter, and what the house still needs */
+export function survey(pieces: Seen[], things: Furniture[], sx: number, sz: number, wrapTo: (v: number, to: number) => number = (v) => v): { need: Need; home: { cells: { x: number; z: number; H: number }[]; door: { x: number; z: number; nx: number; nz: number } | null } | null; left: number } {
+  const cells = new Map<string, { x: number; z: number; H: number }>(), walls: Seen[] = [], roofs: Seen[] = [], key = (x: number, z: number) => `${Math.round(x * 2)},${Math.round(z * 2)}`;
+  for (const p0 of pieces) {
+    const p = { ...p0, x: wrapTo(p0.x, sx), z: wrapTo(p0.z, sz) };
+    if (Math.hypot(p.x - sx, p.z - sz) > REACH) continue;
+    if (p.kind === 'foundation') cells.set(key(p.x, p.z), { x: p.x, z: p.z, H: p.H });
+    else if ((p.kind === 'wall' || p.kind === 'doorway' || p.kind === 'window') && p.L === 0) walls.push(p);
+    else if (p.kind === 'roof' || p.kind === 'floor') roofs.push(p);
+  }
+  const wallAt = new Map(walls.map((w) => [key(w.x, w.z), w])), roofAt = new Set(roofs.map((r) => key(r.x, r.z))), seen = new Set<string>();
+  let best: { score: number; need: Need; left: number; cells: { x: number; z: number; H: number }[]; door: { x: number; z: number; nx: number; nz: number } | null } | null = null;
+  for (const [k0, c0] of cells) {
+    if (seen.has(k0)) continue;
+    // one room: the floors you can walk between without a wall in the way
+    const room: { x: number; z: number; H: number }[] = [], todo = [c0]; seen.add(k0); let gaps = 0, door: { x: number; z: number; nx: number; nz: number } | null = null, sides = 0;
+    while (todo.length) {
+      const c = todo.pop()!; room.push(c);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const w = wallAt.get(key(c.x + dx * CELL / 2, c.z + dz * CELL / 2)), n = cells.get(key(c.x + dx * CELL, c.z + dz * CELL));
+        if (w) { sides++; if (w.kind === 'doorway' && !n && !door) door = { x: w.x, z: w.z, nx: dx, nz: dz }; else if (w.kind === 'doorway' && !door) door = { x: w.x, z: w.z, nx: dx, nz: dz }; continue; }
+        if (n) { const k = key(n.x, n.z); if (!seen.has(k)) { seen.add(k); todo.push(n); } } else gaps++;
+      }
+    }
+    const open = room.filter((c) => !roofAt.has(key(c.x, c.z))).length, done = gaps === 0 && !!door && open === 0;
+    // (a last gap with no doorway yet: that is where the doorway goes)
+    const need: Need = !door && gaps <= 1 ? 'door' : gaps > 0 ? 'walls' : open > 0 ? 'roof' : 'none', score = (done ? 1000 : 0) + (sides - gaps) + (door ? 2 : 0) - open;
+    if (!best || score > best.score) best = { score, need, left: need === 'walls' ? gaps : need === 'roof' ? open : 1, cells: room, door };
+  }
+  if (!best) return { need: 'floor', home: null, left: 1 };
+  if (best.need !== 'none') return { need: best.need, home: null, left: best.left };
+  const inside = (k: (kind: string) => boolean) => things.some((t) => k(t.kind) && best!.cells.some((c) => Math.abs(wrapTo(t.x, sx) - c.x) < CELL / 2 + 0.2 && Math.abs(wrapTo(t.z, sz) - c.z) < CELL / 2 + 0.2 && Math.abs(t.y - c.H) < 2.6));
+  const need: Need = !inside((k) => k === 'bed' || k === 'sleeping_bag' || k === 'cat_bed') ? 'bed' : !inside((k) => k === 'lantern' || k === 'torch') ? 'light' : 'none';
+  return { need, home: { cells: best.cells, door: best.door }, left: 1 };
+}
+
+/** the clearing they live in: level ground in reach of the spawn, clear of trees and rocks (the same for everybody) */
+function findClearing(sx: number, sz: number, nodes: { x: number; z: number }[], taken: { x: number; z: number; r: number }[]): { x: number; z: number; yaw: number } {
+  let best = { x: sx + 40, z: sz + 40, yaw: 0 }, top = -1e9;
+  for (let r = 34; r < 130; r += 6) for (let a = 0; a < 6.28; a += 5 / r) {
+    const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
+    if (PLANET.on && (Math.abs(x) > 390 || Math.abs(z) > 390)) continue;
+    const h = heightAt(x, z); if (h < 2.6 || h > 24) continue;
+    let bump = 0; for (let k = 0; k < 8; k++) bump = Math.max(bump, Math.abs(heightAt(x + Math.cos(k * 0.785) * 2.2, z + Math.sin(k * 0.785) * 2.2) - h));
+    let far = 0; for (let k = 0; k < 6; k++) far = Math.max(far, Math.abs(heightAt(x + Math.cos(k * 1.047) * 8, z + Math.sin(k * 1.047) * 8) - h));
+    const s = 30 - bump * 60 - far * 5 - r * 0.1 - slopeAt(x, z) * 10; if (s <= top) continue;
+    if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + 9)) continue;
+    let close = 0; for (const n of nodes) { const d = Math.hypot(n.x - x, n.z - z); if (d < 3.6) { close = 9; break; } if (d < 8) close += 0.5; }
+    if (close > 5 || s - close * 2 <= top) continue;
+    top = s - close * 2; best = { x, z, yaw: Math.atan2(x - sx, z - sz) };
+  }
+  return best;
+}
+
+/** the shelter: an A of forked sticks, open to the front (-Z), low at the back, thatched with big leaves; beds of dry ones */
+function buildShelter(ground: (x: number, z: number) => number, fine: boolean): THREE.Mesh {
+  const C = new Clay(), rnd = dice(77), g3 = (hex: string): V => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; }, k3 = (c: V, k: number): V => [c[0] * k, c[1] * k, c[2] * k];
+  const barks = ['#6b5038', '#7d6247', '#5a4630', '#8a7256'].map(g3), greens = ['#48602a', '#5a7032', '#3c5426', '#6e7a3a'].map(g3), browns = ['#77592f', '#8c6c3a', '#5c4326', '#9a7f4a'].map(g3);
+  const st = (pts: V[], r: number, seg = 7) => { const b = barks[Math.floor(rnd() * 4)], q = rnd() * 9; C.stick(pts, [r, r * 0.92, r * 0.7], (t, a) => k3(b, 0.66 + 0.4 * Math.abs(Math.sin(a * 2 + t * 11 + q)) + 0.14 * Math.sin(a * 5 + t * 40)), fine ? seg : 5, fine ? 4 : 2, 0.1); };
+  const D = 1.3, ridge = (z: number) => 1.5 - (0.52 * (z + D)) / (2 * D), half = (z: number) => 1.32 - (0.14 * (z + D)) / (2 * D), j = (k: number) => (rnd() - 0.5) * k;
+  // the frame: two crossed pairs, the ridge pole, ribs and laths
+  for (const z of [-D, D]) for (const s of [-1, 1]) { const x = half(z) * s, y = ground(x, z); st([[x, y - 0.25, z], [x * 0.5 + j(0.05), (y + ridge(z)) / 2, z + j(0.05)], [-s * 0.16, ridge(z) + 0.24, z + s * 0.03]], 0.038); }
+  st([[0.02, ridge(-D) + 0.05, -D - 0.32], [-0.02, ridge(0) + 0.05, 0], [0.01, ridge(D) + 0.03, D + 0.25]], 0.035);
+  for (const s of [-1, 1]) {
+    for (let i = 1; i < 6; i++) { const z = -D + (i / 6) * 2 * D, x = half(z) * s, y = ground(x, z); st([[x + j(0.1), y - 0.2, z + j(0.1)], [x * 0.52 + j(0.06), (y + ridge(z)) / 2, z + j(0.08)], [-s * 0.05, ridge(z) + 0.1, z + j(0.05)]], 0.021); }
+    for (const t of [0.22, 0.5, 0.78]) st([[half(-D) * s * (1 - t) + s * 0.02, ridge(-D) * t, -D - 0.12], [half(0) * s * (1 - t) + s * 0.03, ridge(0) * t + j(0.04), 0], [half(D) * s * (1 - t) + s * 0.02, ridge(D) * t, D + 0.1]], 0.017);
+    // the thatch: big leaves in rows, the lowest first, each row lying over the one below
+    const rows = 6, per = fine ? 21 : 13;
+    for (let r = 0; r < rows; r++) for (let i = 0; i < per; i++) {
+      const z = -D - 0.1 + ((i + 0.5 + j(0.7)) / per) * (2 * D + 0.2), t1 = Math.min(1.04, (r + 1.35) / rows + j(0.05)), t0 = r / rows - 0.1 + j(0.07), H = ridge(z), W = half(z), P = (t: number, o: number): V => [s * (W * (1 - t) + 0.045 + o + r * 0.006), Math.max(ground(s * W, z) + 0.03, H * t + o * 0.8), z + j(0.03)];
+      const old = rnd() < 0.42, c = old ? browns[Math.floor(rnd() * 4)] : greens[Math.floor(rnd() * 4)], w = 0.12 + rnd() * 0.06, br = 0.62 + rnd() * 0.55, lean = j(0.4), a = P(t1, 0.02), m = P((t0 + t1) / 2, 0.05 + rnd() * 0.04), b = P(t0, 0.03 + rnd() * 0.09);
+      C.leaf([a, [m[0], m[1], m[2] + lean * 0.4], [b[0], b[1], b[2] + lean]], [s, 0.8, 0], (t) => w * Math.pow(Math.sin(0.25 + t * 2.75), 0.7), -0.22, (t, q) => k3(c, br * (q === 0 ? 1.12 : 0.8 + 0.25 * t)), fine ? 6 : 4);
+    }
+  }
+  // the back, closed with sticks and leaves
+  for (let i = 1; i < 6; i++) { const x = -half(D) + (i / 6) * 2 * half(D), h = ridge(D) * (1 - Math.abs(x) / half(D)); st([[x, ground(x, D) - 0.2, D + j(0.05)], [x + j(0.05), h * 0.5, D + 0.03], [x + j(0.05), h + 0.08, D]], 0.019); }
+  for (let r = 0; r < 5; r++) for (let i = 0; i < (fine ? 13 : 9); i++) { const y = 0.05 + r * 0.21, x = ((i + 0.5 + j(0.5)) / (fine ? 13 : 9) - 0.5) * 2 * half(D) * (1 - y / (ridge(D) + 0.2)), c = rnd() < 0.4 ? browns[Math.floor(rnd() * 4)] : greens[Math.floor(rnd() * 4)], z = D + 0.07 + r * 0.012, br = 0.6 + rnd() * 0.5; C.leaf([[x, y + 0.34, z], [x + j(0.05), y + 0.17, z + 0.05], [x + j(0.14), y - 0.02, z + 0.03 + rnd() * 0.04]], [0, 0.2, 1], (t) => 0.13 * Math.pow(Math.sin(0.25 + t * 2.75), 0.7), -0.2, (t, q) => k3(c, (q === 0 ? 1.1 : 0.8) * br * (0.85 + 0.2 * t)), 4); }
+  // (creepers tied round the crossings)
+  for (const z of [-D, D]) for (let k = 0; k < 4; k++) C.add(new THREE.TorusGeometry(0.062, 0.009, 5, 12), k3(g3('#77683c'), 0.7 + rnd() * 0.5), [0, ridge(z) + 0.05 + j(0.05), z + j(0.03)], [0.4 + rnd() * 0.8, rnd() * 3, 0]);
+  // a floor of dry leaves, and four nests in it
+  const flat = (x: number, z: number, lift: number, len: number, c: V) => { const a = rnd() * 6.28, y = ground(x, z) + lift, dx = Math.cos(a) * len / 2, dz = Math.sin(a) * len / 2, w = len * 0.24; C.leaf([[x - dx, y + rnd() * 0.02, z - dz], [x, y + 0.018 + rnd() * 0.02, z], [x + dx, y + rnd() * 0.035, z + dz]], [0, 1, 0.01], (t) => w * Math.sin(0.2 + t * 2.7), 0.3, (t, q) => k3(c, (q === 0 ? 0.75 : 1) * (0.75 + 0.3 * t)), 3); };
+  // (a mat of straw over the grass, leaves on it)
+  { const bs = [-0.6, -0.1, 0.4, 0.85].flatMap((z) => [-0.5, 0.5].map((x) => ({ c: [x, ground(x, z) - 0.05, z] as V, r: [0.72, MAT + 0.05, 0.62] as V }))), dry = g3('#8d7443'), from = C.idx.length; C.sculpt(bs, 0.1, fine ? 0.055 : 0.08, (p) => k3(dry, 0.62 + 0.3 * Math.abs(Math.sin(p[0] * 47 + Math.sin(p[2] * 31) * 2)) + 0.2 * Math.sin(p[2] * 83 + p[0] * 21)));
+    C.fur(from, C.idx.length, fine ? 3600 : 950, fine ? 0.013 : 0.026, rnd, false, (p, n) => (n[1] < 0 ? null : { len: 0.17, dir: [Math.sin(p[0] * 9 + p[2] * 4) + p[0] * 0.5, 0, Math.cos(p[2] * 7 + p[0] * 5) + p[2] * 0.5], col: k3(dry, 0.75 + rnd() * 0.75), lift: 0.22 })); }
+  for (let i = 0; i < (fine ? 260 : 120); i++) { const z = -D - 0.35 + rnd() * (2 * D + 0.3), x = (rnd() * 2 - 1) * half(0) * (z < -D ? 0.7 : 0.88); flat(x, z, (Math.abs(z) < 1.4 ? MAT : 0.02) + rnd() * 0.03, 0.15 + rnd() * 0.14, browns[Math.floor(rnd() * 4)]); }
+  for (const [nx, nz] of BEDS) for (let i = 0; i < (fine ? 46 : 22); i++) { const a = rnd() * 6.28, r = 0.24 + rnd() * 0.13; flat(nx + Math.cos(a) * r, nz + Math.sin(a) * r, MAT + 0.02 + rnd() * 0.09, 0.15 + rnd() * 0.08, rnd() < 0.3 ? greens[3] : browns[Math.floor(rnd() * 4)]); }
+  // their ring of stones, with burnt sticks in it
+  for (let i = 0; i < 9; i++) { const a = (i / 9) * 6.283, x = RING[0] + Math.cos(a) * 0.34, z = RING[1] + Math.sin(a) * 0.34, r = 0.062 + rnd() * 0.034, c = k3(g3('#7d7567'), 0.75 + rnd() * 0.4), b = { c: [x, ground(x, z) + r * 0.35, z] as V, r: [r * (0.95 + rnd() * 0.5), r * (0.65 + rnd() * 0.3), r * (0.8 + rnd() * 0.4)] as V }; C.sculpt([b, { c: [x + j(0.05), b.c[1] + 0.02, z + j(0.05)], r: [r * 0.8, r * 0.7, r * 0.85] }], 0.02, fine ? 0.026 : 0.045, (p) => k3(c, 0.8 + 0.3 * Math.sin(p[0] * 90 + p[1] * 60) * Math.sin(p[2] * 80))); }
+  for (let i = 0; i < 5; i++) { const a = i * 1.26 + 0.3, y = ground(RING[0], RING[1]); C.stick([[RING[0] + Math.cos(a) * 0.24, y + 0.015, RING[1] + Math.sin(a) * 0.24], [RING[0] + Math.cos(a) * 0.1, y + 0.09, RING[1] + Math.sin(a) * 0.1], [RING[0] - Math.cos(a) * 0.05, y + 0.18, RING[1] - Math.sin(a) * 0.05]], [0.02, 0.017, 0.012], (t) => k3(g3('#3a2c22'), 0.35 + 0.9 * (1 - t)), 6, 2, 0.1); }
+  const m = C.build(); m.receiveShadow = true; return m;
+}
+/** where the nests are in the shelter, and the ring of stones in front of it */
+const MAT = 0.13, BEDS: [number, number][] = [[-0.62, 0.55], [0.1, 0.72], [-0.6, -0.5], [0.6, -0.12]], RING: [number, number] = [0.3, -3.1];
+
+/** a round bubble over a head, with a picture of what they would like */
+function bubble(): { s: THREE.Sprite; draw: (n: Need) => void } {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const t = new THREE.CanvasTexture(c), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false })); s.scale.set(0.36, 0.36, 1);
+  return { s, draw: (n) => {
+    const g = c.getContext('2d')!; g.clearRect(0, 0, 128, 128); g.fillStyle = 'rgba(255,252,240,0.94)'; g.strokeStyle = '#6b5236'; g.lineWidth = 4;
+    g.beginPath(); g.arc(64, 54, 46, 0.42 * Math.PI, 0.58 * Math.PI, true); g.lineTo(64, 122); g.closePath(); g.fill(); g.stroke();
+    g.lineJoin = 'round'; g.lineWidth = 5; g.strokeStyle = '#5a3f24'; const wood = '#c89a5e', poly = (p: number[], f: string) => { g.fillStyle = f; g.beginPath(); for (let i = 0; i < p.length; i += 2) if (i) g.lineTo(p[i], p[i + 1]); else g.moveTo(p[i], p[i + 1]); g.closePath(); g.fill(); g.stroke(); };
+    if (n === 'floor') { poly([64, 36, 94, 52, 64, 68, 34, 52], wood); poly([34, 52, 64, 68, 64, 80, 34, 64], '#a87840'); poly([94, 52, 64, 68, 64, 80, 94, 64], '#8d6232'); }
+    else if (n === 'walls') { poly([36, 30, 92, 30, 92, 78, 36, 78], wood); for (const y of [46, 62]) { g.beginPath(); g.moveTo(36, y); g.lineTo(92, y); g.stroke(); } }
+    else if (n === 'door') { poly([34, 28, 94, 28, 94, 80, 34, 80], wood); poly([53, 42, 75, 42, 75, 80, 53, 80], '#3a2a1c'); }
+    else if (n === 'roof') { poly([64, 22, 100, 54, 28, 54], '#b5573a'); poly([40, 54, 88, 54, 88, 80, 40, 80], wood); }
+    else if (n === 'bed') { poly([30, 56, 98, 56, 98, 74, 30, 74], '#6f9fc8'); poly([30, 42, 52, 42, 52, 56, 30, 56], '#f4f1e8'); g.beginPath(); g.moveTo(30, 34); g.lineTo(30, 84); g.moveTo(98, 50); g.lineTo(98, 84); g.stroke(); }
+    else if (n === 'light') { poly([48, 40, 80, 40, 84, 76, 44, 76], '#ffd873'); g.beginPath(); g.arc(64, 38, 14, Math.PI, 0); g.stroke(); }
+    else { g.fillStyle = '#d9534f'; g.beginPath(); g.moveTo(64, 80); g.bezierCurveTo(20, 50, 40, 24, 64, 42); g.bezierCurveTo(88, 24, 108, 50, 64, 80); g.fill(); }
+    t.needsUpdate = true;
+  } };
+}
+
+type Doing = 'walk' | 'stand' | 'sit' | 'sleep' | 'forage' | 'wave';
+interface Folk { i: number; R: VillagerRig; x: number; y: number; z: number; yaw: number; path: [number, number][]; goal: string; then: Doing; yawTo: number | null; doing: Doing; v: number; step: number; ph: number; blink: number; look: number; sit: number; lie: number; wave: number; glad: number }
+
+const turn = (a: number, b: number, k: number) => { let d = b - a; d = Math.atan2(Math.sin(d), Math.cos(d)); return a + Math.max(-k, Math.min(k, d)); };
+
+export class Villagers {
+  readonly group = new THREE.Group();
+  /** the shelter: where, and which way it faces */
+  readonly place: { x: number; z: number; yaw: number };
+  private folk: Folk[] = [];
+  private shelter: THREE.Mesh | null = null;
+  private cols: Collider[] = [];
+  private t = 0; private lookT = 0; private made = 0;
+  private state: ReturnType<typeof survey> = { need: 'floor', home: null, left: 1 };
+  private known = false;
+  private bub = bubble();
+  private drawn: Need | '' = '';
+  private spoke = 0;
+  say: ((name: string, text: string) => void) | null = null;
+  /** a small voice at a place (0 the elder's, 1 a Mossling's) */
+  voice: ((x: number, y: number, z: number, high: number, glad: boolean) => void) | null = null;
+  pieces: () => Iterable<Seen> = () => [];
+  things: () => Iterable<Furniture> = () => [];
+
+  constructor(root: THREE.Object3D, private readonly colliders: ColliderGrid, spawn: { x: number; z: number }, nodes: { x: number; z: number }[], taken: { x: number; z: number; r: number }[], private readonly fine: boolean) {
+    this.place = findClearing(spawn.x, spawn.z, nodes, taken);
+    this.group.visible = false; this.bub.s.visible = false; this.group.add(this.bub.s); root.add(this.group);
+    for (const [x, z] of [[-1.25, -0.8], [-1.25, 0], [-1.2, 0.8], [1.25, -0.8], [1.25, 0], [1.2, 0.8], [-0.7, 1.35], [0, 1.35], [0.7, 1.35]]) { const p = this.out(x, z), c = { x: p[0], z: p[1], r: 0.24 } as Collider; this.cols.push(c); colliders.add(c); }
+  }
+  /** a place in the shelter's own frame, out on the map */
+  private out(x: number, z: number): [number, number] { const { yaw } = this.place, c = Math.cos(yaw), s = Math.sin(yaw); return [this.place.x + x * c + z * s, this.place.z - x * s + z * c]; }
+
+  private spawnOne(i: number) {
+    const R = i < 3 ? buildMossling(MOSSLINGS[i], this.fine ? 1 : 0) : buildBarkbeard(this.fine ? 1 : 0), p = this.out(...BEDS[i]);
+    if (i < 3) R.root.scale.setScalar([1, 0.86, 0.94][i]);
+    this.group.add(R.root);
+    this.folk.push({ i, R, x: p[0], y: heightAt(...p), z: p[1], yaw: this.place.yaw + i, path: [], goal: '', then: 'stand', yawTo: null, doing: 'stand', v: 0, step: 0, ph: i * 2.1, blink: 2 + i, look: 0, sit: 0, lie: 0, wave: 0, glad: 0 });
+  }
+
+  /** `hour`: the game's clock. `me`: your feet */
+  update(dt: number, me: { x: number; y: number; z: number }, hour: number, away: boolean) {
+    const gx = PLANET.on ? near(this.place.x, me.x) - this.place.x : 0, gz = PLANET.on ? near(this.place.z, me.z) - this.place.z : 0, mx = me.x - gx, mz = me.z - gz, far = Math.hypot(mx - this.place.x, mz - this.place.z);
+    const on = !away && far < 190; this.group.visible = on; if (!on) return;
+    this.group.position.set(gx, 0, gz); this.t += dt;
+    // (made when you first come this way, one a frame)
+    if (!this.shelter) {
+      const y0 = heightAt(this.place.x, this.place.z); this.shelter = buildShelter((x, z) => heightAt(...this.out(x, z)) - y0, this.fine); this.shelter.position.set(this.place.x, y0, this.place.z); this.shelter.rotation.y = this.place.yaw; this.group.add(this.shelter); return;
+    }
+    if (this.made < 4) { this.spawnOne(this.made++); return; }
+    this.lookT -= dt;
+    if (this.lookT <= 0) {
+      this.lookT = 1; const was = this.state; this.state = survey([...this.pieces()], [...this.things()], this.place.x, this.place.z, PLANET.on ? near : undefined);
+      const order: Need[] = ['floor', 'walls', 'door', 'roof', 'bed', 'light', 'none'];
+      if (this.known && order.indexOf(this.state.need) > order.indexOf(was.need)) {
+        for (const f of this.folk) f.glad = 3.2;
+        const f = this.folk[order.indexOf(this.state.need) % 4]; if (far < 60) { this.talk(f); if (this.state.home && !was.home) this.say?.('The villagers', 'are moving into their new house!'); }
+      }
+      this.known = true;
+      if (this.drawn !== this.state.need) { this.drawn = this.state.need; this.bub.draw(this.state.need); }
+    }
+    let who: Folk | null = null, wd = 7;
+    for (const f of this.folk) { f.R.root.visible = Math.hypot(f.x - mx, f.z - mz) < 85; this.live(f, Math.min(dt, 0.06), hour, mx, me.y, mz); const d = Math.hypot(f.x - mx, f.z - mz); if (f.doing !== 'sleep' && d < wd) { wd = d; who = f; } }
+    const b = this.bub.s; b.visible = !!who; if (who) b.position.set(who.x, who.y + who.R.tall * who.R.root.scale.y + (who.R.elder ? 0.46 : 0.36) + 0.015 * Math.sin(this.t * 2), who.z);
+  }
+
+  /** what one of them is up to at this hour */
+  private plan(f: Folk, hour: number): { goal: string; to: [number, number]; then: Doing; yaw: number | null; inside: boolean } {
+    const home = this.state.home, night = hour >= 20 || hour < 6, slot = Math.floor(hour * 5 + f.i * 0.37), r = dice(slot * 31 + f.i * 101 + 7); r();
+    if (night) {
+      if (home) { const c = home.cells[f.i % home.cells.length], n = Math.ceil(4 / home.cells.length), k = Math.floor(f.i / home.cells.length), a = n > 1 ? (k / n) * 6.283 + 0.785 : 0, d = n > 1 ? 0.85 : 0; return { goal: `bed${c.x},${c.z}`, to: [c.x + Math.cos(a) * d, c.z + Math.sin(a) * d], then: 'sleep', yaw: a, inside: true }; }
+      return { goal: 'nest', to: this.out(...BEDS[f.i]), then: 'sleep', yaw: this.place.yaw + f.i * 1.3, inside: false };
+    }
+    if (hour >= 18) { const a = f.i * 1.4 + 0.4, p = this.out(RING[0] + Math.cos(a) * 0.95, RING[1] + Math.sin(a) * 0.95), c = this.out(...RING); return { goal: 'fire', to: p, then: 'sit', yaw: Math.atan2(p[0] - c[0], p[1] - c[1]), inside: false }; }
+    const pick = r(), base: [number, number] = home && r() < 0.6 ? [home.door!.x + home.door!.nx * 3, home.door!.z + home.door!.nz * 3] : this.out(0, -3);
+    if (home && pick < 0.25) { const c = home.cells[Math.floor(r() * home.cells.length)]; return { goal: `in${slot}`, to: [c.x + (r() - 0.5) * 1.6, c.z + (r() - 0.5) * 1.6], then: r() < 0.5 ? 'sit' : 'stand', yaw: null, inside: true }; }
+    for (let k = 0; k < 12; k++) {
+      const a = r() * 6.283, d = 1.2 + r() * 5.5, x = base[0] + Math.cos(a) * d, z = base[1] + Math.sin(a) * d;
+      if (heightAt(x, z) < 1 || this.colliders.anyIn(x, z, x, z, 0.35) || this.floorAt(x, z) !== null) continue;
+      return { goal: `out${slot}`, to: [x, z], then: pick < 0.5 ? 'forage' : pick < 0.75 ? 'sit' : 'stand', yaw: null, inside: false };
+    }
+    return { goal: `out${slot}`, to: base, then: 'stand', yaw: null, inside: false };
+  }
+  /** the floor of the house at a place (null: not on it) */
+  private floorAt(x: number, z: number): number | null { for (const c of this.state.home?.cells ?? []) if (Math.abs(x - c.x) < CELL / 2 + 0.1 && Math.abs(z - c.z) < CELL / 2 + 0.1) return c.H; return null; }
+
+  private live(f: Folk, dt: number, hour: number, mx: number, my: number, mz: number) {
+    const want = this.plan(f, hour), dme = Math.hypot(mx - f.x, mz - f.z), close = dme < 3.4 && Math.abs(my - f.y) < 2.5 && want.then !== 'sleep';
+    if (want.goal !== f.goal) {
+      f.goal = want.goal; f.then = want.then; f.yawTo = want.yaw; f.path = []; f.doing = 'walk';
+      // (in and out of the house by its door; out of the shelter by its open end)
+      const D = this.state.home?.door, was = this.floorAt(f.x, f.z) !== null, din = (k: number): [number, number] => [D!.x + D!.nx * k, D!.z + D!.nz * k];
+      const [lx, lz] = [f.x - this.place.x, f.z - this.place.z], c = Math.cos(this.place.yaw), s = Math.sin(this.place.yaw), under = (x: number, z: number) => { const X = x * c - z * s, Z = x * s + z * c; return Math.abs(X) < 1.35 && Z > -1.4 && Z < 1.4; };
+      if (D && was && !want.inside) f.path.push(din(-0.8), din(1.6));
+      else if (under(lx, lz) && want.goal !== 'nest') f.path.push(this.out(0, -1.9));
+      if (D && want.inside && !was) f.path.push(din(1.6), din(-0.8));
+      if (want.goal === 'nest' && !under(lx, lz)) f.path.push(this.out(0, -1.9));
+      f.path.push(want.to);
+    }
+    // ---- walking (they stop for you, turn round and wave)
+    let v = 0;
+    if (f.path.length && !close) {
+      const [tx, tz] = f.path[0], dx = tx - f.x, dz = tz - f.z, d = Math.hypot(dx, dz);
+      if (d < 0.12) { f.path.shift(); if (!f.path.length) f.doing = f.then; }
+      else {
+        f.doing = 'walk'; f.yaw = turn(f.yaw, Math.atan2(-dx, -dz), dt * 5); const facing = Math.max(0, Math.cos(Math.atan2(-dx, -dz) - f.yaw)); v = (f.R.elder ? 0.6 : 0.85) * facing * Math.min(1, d * 3 + 0.3);
+        let nx = f.x + (dx / d) * v * dt, nz = f.z + (dz / d) * v * dt;
+        // (round a tree or a rock in the way)
+        if (d > 0.7 && f.path.length === 1 && this.colliders.anyIn(nx, nz, nx, nz, 0.22) && this.floorAt(nx, nz) === null) { nx = f.x + (-dz / d) * 0.6 * dt; nz = f.z + (dx / d) * 0.6 * dt; }
+        f.x = nx; f.z = nz;
+      }
+    } else if (close) { f.yaw = turn(f.yaw, Math.atan2(f.x - mx, f.z - mz), dt * 3.5); if (f.look < 0.05 && f.wave <= 0) { f.wave = 2.2; this.voice?.(f.x, f.y + 0.6, f.z, f.R.elder ? 0 : 1, false); } }
+    else if (f.yawTo !== null) f.yaw = turn(f.yaw, f.yawTo, dt * 3);
+    f.look += ((close ? 1 : 0) - f.look) * Math.min(1, dt * 3);
+    const c = Math.cos(this.place.yaw), s = Math.sin(this.place.yaw), rx = f.x - this.place.x, rz = f.z - this.place.z, gy = this.floorAt(f.x, f.z) ?? heightAt(f.x, f.z) + (Math.abs(rx * c - rz * s) < 1.1 && Math.abs(rx * s + rz * c) < 1.3 ? MAT - 0.02 : 0); f.y += (gy - f.y) * Math.min(1, dt * 9);
+    this.pose(f, dt, v, close, dme, my);
+  }
+
+  private pose(f: Folk, dt: number, v: number, close: boolean, dme: number, my: number) {
+    const R = f.R, t = this.t + f.ph, e = R.elder, k = Math.min(1, dt * 7);
+    f.v += (v - f.v) * k; f.step += dt * (e ? 6.5 : 10) * Math.min(1, f.v / 0.5);
+    f.sit += ((f.doing === 'sit' && !close ? 1 : 0) - f.sit) * Math.min(1, dt * 3.5); f.lie += ((f.doing === 'sleep' ? 1 : 0) - f.lie) * Math.min(1, dt * 2.5);
+    f.wave = Math.max(0, f.wave - dt); f.glad = Math.max(0, f.glad - dt);
+    const go = Math.min(1, f.v / 0.5), s = Math.sin(f.step), breathe = Math.sin(t * (f.lie > 0.5 ? 1.3 : 2.1)), down = Math.max(f.sit, f.lie), forage = f.doing === 'forage' && !close ? 0.5 + 0.5 * Math.sin(t * 1.1) : 0, hop = f.glad > 0 ? Math.abs(Math.sin(f.glad * 7)) : 0;
+    R.root.position.set(f.x, f.y + hop * (e ? 0.05 : 0.16) - down * R.hip * 0.62 * R.root.scale.y, f.z); R.root.rotation.set(0, f.yaw, 0);
+    R.body.position.y = R.hip + Math.abs(s) * 0.014 * go; R.body.scale.set(1 + 0.012 * breathe, 1 + 0.008 * breathe, 1 + 0.016 * breathe);
+    R.body.rotation.set(-0.06 * go - 0.42 * forage - 0.62 * f.lie, 0, (e ? 0.07 : 0.1) * s * go);
+    // the head: looks up at you, about, at the ground when foraging; on the chest asleep
+    const up = close ? Math.atan2(my + 1.6 - (f.y + R.tall * 0.8), Math.max(0.8, dme)) * 0.6 : 0;
+    R.head.rotation.set(up * f.look - 0.25 * forage - 0.4 * f.lie + 0.03 * breathe, (1 - f.look) * (1 - f.lie) * 0.45 * Math.sin(t * 0.43) * Math.sin(t * 0.17 + 1), -R.body.rotation.z * 0.7 + 0.12 * f.look * Math.sin(t * 0.9));
+    for (let i = 0; i < 2; i++) {
+      const sd = i ? 1 : -1, l = i ? -s : s;
+      R.legs[i].rotation.set(l * 0.55 * go + down * 1.35, 0, down * sd * 0.22); R.legs[i].position.y = R.hip + Math.max(0, l) * 0.02 * go;
+      const wv = (sd < 0 && f.wave > 0) || f.glad > 0 ? Math.min(1, Math.max(f.wave, f.glad) * 3) : 0, held = e && sd > 0;
+      // (arms swing against the legs, reach down when foraging, go up to wave; the elder's right hand keeps to his stick)
+      const rx = held ? 0.72 + 0.1 * s * go - 0.35 * f.lie : (-l * 0.5 * go + 0.25 + 0.7 * forage) * (1 - wv) + 0.5 * wv, rz = held ? 0.12 : sd * (0.1 + 0.05 * breathe) * (1 - wv) + sd * (2.35 + 0.35 * Math.sin(this.t * 11)) * wv, a = R.arms[i].rotation;
+      a.x += (rx - a.x) * Math.min(1, dt * 12); a.z += (rz - a.z) * Math.min(1, dt * 14);
+      const E = R.ears[i].rotation; E.z = sd * (0.02 + 0.05 * Math.sin(t * 1.7 + i) - 0.12 * Math.abs(s) * go - 0.18 * f.lie + (e ? 0 : 0.16 * f.look) + 0.25 * hop + (Math.sin(t * 0.9 + i * 2) > 0.97 ? 0.2 : 0)); E.y = sd * 0.06 * Math.sin(t * 1.1);
+    }
+    // blinking; shut asleep
+    f.blink -= dt; if (f.blink < -0.13) f.blink = 1.6 + ((f.ph * 7.3 + this.t * 3.1) % 3.5); const lid = Math.max(f.blink < 0 ? 1 : 0, f.lie > 0.7 ? 1 : 0), ey = R.eyes[0].scale.y + ((lid ? 0.08 : 1) - R.eyes[0].scale.y) * Math.min(1, dt * 26); for (const q of R.eyes) q.scale.y = ey;
+    if (R.stick) {
+      // (under his right hand: worked out from the arm, so that the hand is on it whatever he does)
+      const A = R.arms[1], p = new THREE.Vector3(0.05, -0.345, -0.05).applyEuler(A.rotation).add(A.position).multiply(R.body.scale).applyEuler(R.body.rotation).add(R.body.position), y0 = down * R.hip * 0.62;
+      R.stick.position.set(p.x, y0, p.z - 0.01); R.stick.scale.y = Math.max(0.3, (p.y - y0 + 0.02) / 0.5); R.stick.rotation.y = 0.4; R.stick.visible = f.lie < 0.6;
+    }
+  }
+
+  private talk(f: Folk) {
+    const n = this.state.need, more = n === 'walls' && this.state.left > 1 ? ` (${this.state.left} sides are still open)` : n === 'roof' && this.state.left > 1 ? ` (${this.state.left} tiles to go)` : '';
+    this.say?.(NAMES[f.i], ASK[n][f.R.elder ? 1 : 0] + more); f.wave = 1.6; this.spoke = this.t; this.voice?.(f.x, f.y + 0.6, f.z, f.R.elder ? 0 : 1, n === 'none');
+  }
+  /** the one you are looking at, within reach */
+  target(eye: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, reach = 3): { i: number; dist: number; name: string; asleep: boolean } | null {
+    if (!this.group.visible) return null; let best: { i: number; dist: number; name: string; asleep: boolean } | null = null;
+    for (const f of this.folk) {
+      const x = f.x + this.group.position.x - eye.x, y = f.y + f.R.tall * 0.6 - eye.y, z = f.z + this.group.position.z - eye.z, t = x * dir.x + y * dir.y + z * dir.z; if (t < 0.1 || t > reach) continue;
+      if (Math.hypot(x - dir.x * t, (y - dir.y * t) * 0.8, z - dir.z * t) < 0.5 && (!best || t < best.dist)) best = { i: f.i, dist: t, name: NAMES[f.i], asleep: f.doing === 'sleep' };
+    }
+    return best;
+  }
+  talkTo(i: number) { const f = this.folk[i]; if (!f || this.t - this.spoke < 0.4) return; if (f.doing === 'sleep') { this.spoke = this.t; this.say?.(NAMES[i], f.R.elder ? 'Hrrrrm... five more minutes...' : 'Zzz... leaves... so many leaves...'); return; } this.talk(f); }
+  get need() { return this.state.need; }
+}

@@ -1,5 +1,5 @@
 import { Constants, Mesh, type Material, RawTexture, type Scene, Texture, TransformNode } from "@babylonjs/core";
-import { nearSeam, SEAM_WHY } from "../world/planet";
+import { near, nearSeam, PLANET, SEAM_WHY } from "../world/planet";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { PBRCustomMaterial } from "@babylonjs/materials";
@@ -584,6 +584,8 @@ export class BuildingSystem {
   /** the ground under a foundation was cut / restored: refresh the terrain mesh + grass in this rectangle */
   onTerrain: ((x0: number, z0: number, x1: number, z1: number) => void) | null = null;
   /** set by the structure manager so foundations don't swallow campfires etc. */
+  /** ground nobody may put a foundation on (the villagers' shelter) */
+  keepOut: { x: number; z: number; r: number; why: string } | null = null;
   blockedByStructures: ((x0: number, z0: number, x1: number, z1: number) => boolean) | null = null;
 
   constructor(scene: Scene, private colliders: ColliderGrid, private shadows: boolean) {
@@ -777,6 +779,7 @@ export class BuildingSystem {
     a.y = a.H;
     if (a.ok && soft && this.slabSpan(i, j, 0, false) < 0) { a.ok = false; a.reason = `${soft}: a block can only stick out ${MAX_OUT} blocks from solid ground`; }
     if (a.ok && Math.hypot(a.x - eye.x, a.z - eye.z) > 9) { a.ok = false; a.reason = 'Too far away'; }
+    const ko = this.keepOut; if (a.ok && ko && Math.hypot(a.x - (PLANET.on ? near(ko.x, a.x) : ko.x), a.z - (PLANET.on ? near(ko.z, a.z) : ko.z)) < ko.r) { a.ok = false; a.reason = ko.why; }
     if (a.ok && !soft && (this.colliders.anyIn(x0, z0, x0 + CELL, z0 + CELL, 0.12) || this.blockedByStructures?.(x0, z0, x0 + CELL, z0 + CELL))) {
       a.ok = false; a.reason = 'Something is in the way';
     }
