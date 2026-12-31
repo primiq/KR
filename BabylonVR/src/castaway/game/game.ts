@@ -360,6 +360,7 @@ export class Game {
                 flowers: () => this.flowers.planted, flowerOk: (x, z) => !this.flowers.check(x, z),
                 flower: (k, x, z) => { this.flowers.plant(k, x, heightAt(x, z), z); },
             };
+            vl.flute = this.sfx.flutist();
             vl.onTake = () => this.sfx.pickup();
             vl.onGive = () => { this.sfx.craft(); this.vr.haptic?.(0.6); };
             this.building.keepOut = { x: vl.place.x, z: vl.place.z, r: 4.2, why: "This is the villagers' shelter: build a little further away" };

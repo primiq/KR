@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ITEMS } from "../../src/castaway/game/items";
 import { type Bed, berthAt, berths, comeUp, findShore, JOBS, jobAt, passed, plantSpot } from "../../src/castaway/world/villagerChores";
+import { notesOf, TUNES } from "../../src/castaway/game/tunes";
 import { type Furniture, GIFTS, type Seen, survey, SWAPS } from "../../src/castaway/world/villagers";
 
 const slab = (i: number, j: number, kind = "foundation", L = 0): Seen => ({ kind, x: i * 3 + 1.5, z: j * 3 + 1.5, H: 1, L, axis: "" });
@@ -88,5 +89,17 @@ describe("the villagers' jobs", () => {
         expect(ground(t!.water[0])).toBeLessThan(0); expect(ground(t!.path.at(-1)![0])).toBeGreaterThan(0.1);
         for (let i = 1; i < t!.path.length; i++) for (let k = 0; k <= 10; k++) { const [a, b] = t!.path[i - 1], [c, d] = t!.path[i]; expect(wall(a + ((c - a) * k) / 10, b + ((d - b) * k) / 10)).toBe(false); }
         expect(run(findShore(0, 0, () => 5, () => false, 40)).value).toBeNull();
+    });
+});
+
+describe("Pip's tunes", () => {
+    it("can all be played from the recorded notes, at a sensible length, one note at a time", () => {
+        for (const t of TUNES) {
+            const n = notesOf(t), end = n[n.length - 1];
+            expect(n.length, t.name).toBeGreaterThan(20);
+            for (const q of n) { expect(q.m).toBeGreaterThanOrEqual(69); expect(q.m).toBeLessThanOrEqual(88); expect(q.d).toBeGreaterThan(0.08); expect(q.d).toBeLessThan(3.9); expect(q.v).toBeGreaterThan(0.4); expect(q.v).toBeLessThanOrEqual(1); }
+            for (let i = 1; i < n.length; i++) expect(n[i].t, t.name).toBeGreaterThanOrEqual(n[i - 1].t + n[i - 1].d - 1e-6);
+            expect(end.t + end.d, t.name).toBeGreaterThan(18); expect(end.t + end.d, t.name).toBeLessThan(50);
+        }
     });
 });

@@ -449,6 +449,14 @@ export function buildLine(): { line: THREE.Mesh; float: THREE.Mesh } {
   F.egg([0.026, 0.034, 0.026], (p) => (p[1] > 0.004 ? rgb('#c8402c') : rgb('#efe9d8')), [0, 0, 0], [0, 0, 0], 12); F.stick([[0, 0.03, 0], [0, 0.075, 0]], [0.004, 0.003], () => rgb('#3b2c1e'), 4, 1);
   return { line, float: F.build() };
 }
+/** the flute: its mouth end at the origin, the rest along -Y */
+export function buildFlute(fine: boolean): THREE.Mesh {
+  const C = new Clay(), wood = rgb('#b07a42'), dark = rgb('#4a2d18'), n = fine ? 14 : 8;
+  C.stick([[0, 0, 0], [0, -0.03, 0], [0, -0.16, 0], [0, -0.3, 0]], [0.0095, 0.0135, 0.0125, 0.0135], (t, a) => mul(wood, 0.86 + 0.16 * Math.sin(a * 3 + t * 9)), n, fine ? 8 : 5);
+  for (const [y, h, r] of [[-0.05, 0.014, 0.0158], [-0.235, 0.01, 0.0155], [-0.294, 0.02, 0.0175]]) C.add(new THREE.CylinderGeometry(r, r, h, n), rgb(h > 0.012 ? '#7a4a24' : '#c9b06a'), [0, y, 0], [0, 0, 0]);
+  for (let k = 0; k < 6; k++) C.egg([0.0042, 0.0042, 0.0025], dark, [0, -0.09 - k * 0.026, -0.0125], [0, 0, 0], 6);
+  return C.build();
+}
 /** the catch: two fish on a loop of string, hanging from the hand */
 export function buildCatch(fine: boolean): THREE.Mesh {
   const C = new Clay(), s = rgb('#b59a66'); C.stick([[0, 0.01, 0], [0.03, -0.04, 0], [0.04, -0.08, -0.01]], [0.003, 0.003], () => s, 4, 2); C.stick([[0, 0.01, 0], [-0.025, -0.03, 0.01], [-0.034, -0.06, 0.01]], [0.003, 0.003], () => s, 4, 2);

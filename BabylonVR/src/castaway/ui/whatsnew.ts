@@ -6,6 +6,10 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-19", title: "Pip plays the flute",
+        items: ["On the planet, one of the little villagers has a flute. Some afternoons, and in the evening by the fire, Pip sits down and plays a tune you know: Ode to Joy, Greensleeves, Swan Lake, Twinkle Twinkle and seven more. It is a real recorded flute, and you hear it from where Pip is. Stand close to be told what it is called."],
+    },
+    {
         date: "2027-01-18", title: "Villagers talk in speech bubbles",
         items: ["What a villager says now stands in a bubble above its head, out in the world: look at it to read it. If it has more to say, press E to read on."],
     },

@@ -256,6 +256,8 @@ colliders, and held objects each have their own Havok collision filter. This mea
   repository (CC BY 4.0).
 - **Water bump map** from the [Babylon.js Assets](https://github.com/BabylonJS/Assets)
   repository (CC BY 4.0).
+- **Flute notes** (`public/sounds/flute`) from [tonejs-instruments](https://github.com/nbrosowsky/tonejs-instruments)
+  by Nicholaus P. Brosowsky (CC BY 3.0), shortened and set to one loudness.
 - **Draco glTF decoder** from [google/draco](https://github.com/google/draco) (Apache-2.0),
   bundled in `public/draco`.
 - The default WebXR hand meshes are loaded at runtime from the Babylon.js CDN.

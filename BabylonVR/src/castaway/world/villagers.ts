@@ -17,9 +17,11 @@ import { heightAt, slopeAt } from './island';
 import { near, PLANET } from './planet';
 import type { ItemId } from '../game/items';
 import type { Line } from '../ui/speech';
+import { type Note, notesOf, TUNES } from '../game/tunes';
+import type { Sfx } from '../game/audio';
 import type { Collider, ColliderGrid } from './vegetation';
 import { type Bed, type Berth, berthAt, berths, CATCH, comeUp, findShore, FISH_MAX, FLOWERS_MAX, JOBS, jobAt, passed, plantSpot, type Trail, TREES } from './villagerChores';
-import { buildBarkbeard, buildBucket, buildCatch, buildLine, buildMossling, buildPosy, buildRod, buildSprig, Clay, dice, MOSSLINGS, ROD_TIP, type VillagerRig } from './villagerModel';
+import { buildBarkbeard, buildBucket, buildCatch, buildLine, buildMossling, buildFlute, buildPosy, buildRod, buildSprig, Clay, dice, MOSSLINGS, ROD_TIP, type VillagerRig } from './villagerModel';
 
 type V = [number, number, number];
 /** a building piece as the villagers see it (kind, middle, how high its floor is) */
@@ -211,6 +213,19 @@ interface Folk { i: number; R: VillagerRig; x: number; y: number; z: number; yaw
 
 /** how fast the fishers walk (m/s) */
 const TRIP = 1.15;
+/** Pip plays the flute: which of them, and when he takes it up (hours: free afternoons, and by the fire) */
+const PIPER = 1, CONCERTS = [13.2, 15.2, 17, 18.5, 19.2];
+/** a little note that floats up from the flute */
+function puff(k: number): THREE.Sprite {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!; g.lineJoin = g.lineCap = 'round';
+  for (const [w, f] of [[13, '#6b5236'], [6, '#fff6d8']] as [number, string][]) {
+    g.strokeStyle = g.fillStyle = f; g.lineWidth = w; g.beginPath(); for (const x of k % 2 ? [18, 42] : [26]) { g.moveTo(x + 7, 48); g.lineTo(x + 7, 16); } if (k % 2) { g.moveTo(25, 16); g.lineTo(49, 16); } else { g.moveTo(33, 16); g.quadraticCurveTo(48, 20, 46, 34); } g.stroke();
+    for (const x of k % 2 ? [18, 42] : [26]) { g.beginPath(); g.ellipse(x, 48, 7, 5, -0.3, 0, 7); g.fill(); g.lineWidth = w - 5; if (w > 6) g.stroke(); }
+  }
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); s.userData.solid = true; s.visible = false; return s;
+}
+/** an arm's shoulder: brought forward for the flute, back again after */
+const shoulder = (g: THREE.Group, on: boolean, dt: number) => { const k = Math.min(1, dt * 8), h = (g.userData.home ??= g.position.toArray()) as number[]; g.position.z += (h[2] - (on ? 0.045 : 0) - g.position.z) * k; };
 const turn = (a: number, b: number, k: number) => { let d = b - a; d = Math.atan2(Math.sin(d), Math.cos(d)); return a + Math.max(-k, Math.min(k, d)); };
 
 export class Villagers {
@@ -237,11 +252,17 @@ export class Villagers {
   remote = false;
   /** the bucket gained or lost some (for the others in the game) */
   onFish: ((by: number) => void) | null = null;
+  /** the flute: its sound, the tune being played (`i`: the next note, `t`: seconds into it, `over`: when to give up on it) */
+  flute: ReturnType<Sfx['flutist']> | null = null;
+  /** a tune begins (for the others in the game) */
+  onTune: ((song: number) => void) | null = null;
+  private tune: { song: number; notes: Note[]; i: number; t: number; over: number; said: boolean; on: boolean } | null = null;
+  private lately: number[] = []; private puffs = [0, 1, 2].map((k) => ({ s: puff(k), t: 9 })); private puffK = 0;
   garden: Garden | null = null;
   private done = JOBS.map(() => false);
   private trail: Trail | null = null; private seek: ReturnType<typeof findShore> | null = null; private seekFor = -1;
   private bucket: ReturnType<typeof buildBucket> | null = null;
-  private props: { rod: THREE.Mesh; line: THREE.Mesh; float: THREE.Mesh; fish: THREE.Mesh; sprig: THREE.Mesh; posy: THREE.Mesh } | null = null;
+  private props: { rod: THREE.Mesh; line: THREE.Mesh; float: THREE.Mesh; fish: THREE.Mesh; sprig: THREE.Mesh; posy: THREE.Mesh; flute: THREE.Mesh } | null = null;
   private toldFish = false;
   bag: Bag | null = null;
   onGive: ((swap: boolean) => void) | null = null;
@@ -256,7 +277,7 @@ export class Villagers {
 
   constructor(root: THREE.Object3D, private readonly colliders: ColliderGrid, spawn: { x: number; z: number }, nodes: { x: number; z: number }[], taken: { x: number; z: number; r: number }[], private readonly fine: boolean) {
     this.place = findClearing(spawn.x, spawn.z, nodes, taken);
-    this.group.visible = false; this.bub.s.visible = false; this.group.add(this.bub.s); root.add(this.group);
+    this.group.visible = false; this.bub.s.visible = false; this.group.add(this.bub.s); for (const p of this.puffs) this.group.add(p.s); root.add(this.group);
     for (const [x, z] of [[-1.25, -0.8], [-1.25, 0], [-1.2, 0.8], [1.25, -0.8], [1.25, 0], [1.2, 0.8], [-0.7, 1.35], [0, 1.35], [0.7, 1.35]]) { const p = this.out(x, z), c = { x: p[0], z: p[1], r: 0.24 } as Collider; this.cols.push(c); colliders.add(c); }
   }
   /** a place in the shelter's own frame, out on the map */
@@ -275,7 +296,7 @@ export class Villagers {
     if (this.hour >= 0) { const h = (hour - this.hour + 24) % 24; if (h < 20) for (let i = 0; i < 4; i++) this.wait[i] = Math.max(0, this.wait[i] - h); }
     if (this.hour >= 0 && this.hour !== hour) this.clockJobs(this.hour, hour); this.hour = hour;
     const gx = PLANET.on ? near(this.place.x, me.x) - this.place.x : 0, gz = PLANET.on ? near(this.place.z, me.z) - this.place.z : 0, mx = me.x - gx, mz = me.z - gz, my0 = me.y, far = Math.hypot(mx - this.place.x, mz - this.place.z);
-    const on = !away && far < 190; if (this.group.visible && !on) this.onTalk?.([]); this.group.visible = on; if (!on) return;
+    const on = !away && far < 190; if (this.group.visible && !on) { this.onTalk?.([]); this.flute?.hush(); } this.group.visible = on; if (!on) return;
     this.group.position.set(gx, 0, gz); this.t += dt;
     // (made when you first come this way, one a frame)
     if (!this.shelter) {
@@ -301,11 +322,12 @@ export class Villagers {
     let who: Folk | null = null, wd = 7; const P = this.props!; for (const m of Object.values(P)) m.visible = false;
     if (this.bucket) this.bucket.fish.forEach((m, i) => { m.visible = i < this.fish; });
     for (const f of this.folk) { f.R.root.visible = Math.hypot(f.x - mx, f.z - mz) < 85; this.live(f, Math.min(dt, 0.06), hour, mx, me.y, mz); const d = Math.hypot(f.x - mx, f.z - mz); if (f.doing !== 'sleep' && d < wd) { wd = d; who = f; } }
-    const b = this.bub.s; b.visible = !!who && !who.lines.length; this.onTalk?.(this.talking(dt, mx, mz)); if (who) b.position.set(who.x, who.y + who.R.tall * who.R.root.scale.y + (who.R.elder ? 0.46 : 0.36) + 0.015 * Math.sin(this.t * 2), who.z);
+    const b = this.bub.s; b.visible = !!who && !who.lines.length && !(this.tune?.on && who.i === PIPER); this.onTalk?.(this.talking(dt, mx, mz)); if (who) b.position.set(who.x, who.y + who.R.tall * who.R.root.scale.y + (who.R.elder ? 0.46 : 0.36) + 0.015 * Math.sin(this.t * 2), who.z);
   }
 
   /** what one of them is up to at this hour */
   private plan(f: Folk, hour: number): { goal: string; to: [number, number]; then: Doing; yaw: number | null; inside: boolean; via?: [number, number][] } {
+    if (this.tune && f.i === PIPER) { const p = this.out(RING[0] - 0.62, RING[1] - 0.85), c = this.out(...RING); return { goal: 'flute', to: p, then: 'sit', yaw: Math.atan2(p[0] - c[0], p[1] - c[1]) + Math.PI * 0.75, inside: false }; }
     const w = this.workPlan(f, hour); if (w) return w;
     const hs = this.state.homes, n = hs.length, home = n ? hs[f.i % n] : null, night = hour >= 20 || hour < 6, slot = Math.floor(hour * 5 + f.i * 0.37), r = dice(slot * 31 + f.i * 101 + 7); r();
     if (night) {
@@ -333,11 +355,14 @@ export class Villagers {
   /** the shelter's bucket and what they carry, made with it */
   private makeThings() {
     const [x, z] = this.out(...BUCKET), b = this.bucket = buildBucket(FISH_MAX, this.fine); b.root.position.set(x, heightAt(x, z), z); b.root.rotation.y = this.place.yaw + 0.5; this.group.add(b.root);
-    const { line, float } = buildLine(); this.props = { rod: buildRod(this.fine), line, float, fish: buildCatch(this.fine), sprig: buildSprig(this.fine), posy: buildPosy(this.fine) };
+    const { line, float } = buildLine(); this.props = { rod: buildRod(this.fine), line, float, fish: buildCatch(this.fine), sprig: buildSprig(this.fine), posy: buildPosy(this.fine), flute: buildFlute(this.fine) };
     for (const m of Object.values(this.props)) { m.visible = false; m.rotation.order = 'YXZ'; this.group.add(m); }
   }
   /** a job starts, or its time is up: whatever nobody was there to see gets done all the same */
   private clockJobs(was: number, now: number) {
+    // (left off when nobody came near enough to hear it for minutes, and at bedtime)
+    if (this.tune && (performance.now() > this.tune.over || now > 20.2 || now < 6)) this.endTune();
+    if (!this.remote && !this.tune && (now - was + 24) % 24 < 0.3 && CONCERTS.some((h) => passed(was, now, h))) { let s = 0; do s = Math.floor(Math.random() * TUNES.length); while (this.lately.includes(s)); this.playTune(s); this.onTune?.(s); }
     JOBS.forEach((j, i) => {
       if (passed(was, now, j.from)) this.done[i] = false;
       if (passed(was, now, j.to)) { if (!this.done[i] && this.known) this.finish(i, this.folk[j.who]?.work?.spot ?? null); this.done[i] = true; }
@@ -394,6 +419,37 @@ export class Villagers {
       else if (w.t > 2.2) { w.leg = 'over'; f.glad = 1.2; this.finish(w.job, w.spot); }
     } else if (w.t > (job === 'tree' ? 8 : 6)) { w.leg = 'over'; f.glad = 1; this.finish(w.job, w.spot); }
   }
+  // ---------------------------------------------------------------- Pip's flute
+  /** he takes up the flute and plays this one */
+  playTune(song: number) {
+    if (!TUNES[song]) return; this.flute?.hush(); this.lately = [song, ...this.lately].slice(0, 5);
+    this.tune = { song, notes: notesOf(TUNES[song]), i: 0, t: -0.6, over: performance.now() + 150000, said: false, on: false }; const f = this.folk[PIPER]; if (f) f.visit = null;
+  }
+  private endTune() { this.tune = null; this.flute?.hush(); }
+  private perform(f: Folk, dt: number, dme: number) {
+    const T = this.tune, F = this.flute; if (dme < 45) F?.load(); if (!T) return;
+    // (at his place by the fire; not while he is talking)
+    const there = f.goal === 'flute' && !f.path.length; if (there && !T.said) { T.said = true; if (dme < 12 && !f.lines.length) this.speak(f, `This one is called ${TUNES[T.song].name}.`); }
+    const on = there && !f.lines.length && !!F?.loaded(); if (T.on && !on) F?.hush(); T.on = on; if (!on) return;
+    F!.move(f.x + this.group.position.x, f.y + 0.55, f.z + this.group.position.z); T.t += dt;
+    for (; T.i < T.notes.length && T.notes[T.i].t < T.t + 0.1; T.i++) {
+      const n = T.notes[T.i], late = n.t - T.t; if (late > -0.25 && dme < 60) F!.play(n.m, n.d, n.v, n.slur, late + 0.02);
+      if (n.d > 0.4 && this.t - this.puffK > 0.55) { this.puffK = this.t; const p = this.puffs.reduce((a, b) => (a.t > b.t ? a : b)); if (p.t > 1.7) p.t = 0; }
+    }
+    const e = T.notes[T.notes.length - 1]; if (T.t < e.t + e.d + 0.9) return;
+    // (the last note has died away: he is pleased, and so is everybody near)
+    this.endTune(); f.glad = 1.2; for (const q of this.folk) if (q !== f && q.doing !== 'sleep' && !q.work && Math.hypot(q.x - f.x, q.z - f.z) < 6) q.glad = 1 + q.i * 0.12;
+  }
+  /** the flute from his mouth down to his paws, and the notes that float up from it */
+  private holdFlute(f: Folk, dt: number) {
+    const m = this.props?.flute; if (!m) return; const T = this.tune, R = f.R, B = R.body, sc = R.root.scale.y;
+    if (T?.on && R.root.visible) {
+      m.visible = true; const q = new THREE.Quaternion().setFromEuler(R.root.rotation).multiply(new THREE.Quaternion().setFromEuler(B.rotation));
+      m.position.set(0, 0.076, -0.196).applyEuler(R.head.rotation).add(R.head.position).multiply(B.scale).applyEuler(B.rotation).add(B.position).multiplyScalar(sc).applyEuler(R.root.rotation).add(R.root.position);
+      m.quaternion.copy(q).multiply(new THREE.Quaternion().setFromEuler(R.head.rotation)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.5)); m.scale.setScalar(sc * 0.86);
+    }
+    this.puffs.forEach((p, k) => { p.t += dt; const u = p.t / 1.7; p.s.visible = u < 1; if (u >= 1) return; const a = f.yaw + (k - 1) * 0.9; p.s.position.set(f.x - Math.sin(a) * (0.3 + 0.12 * u) + 0.05 * Math.sin(p.t * 4 + k), f.y + 0.62 * sc + 0.55 * u, f.z - Math.cos(a) * (0.3 + 0.12 * u)); p.s.scale.setScalar(0.13 * Math.min(1, u * 6, (1 - u) * 4)); });
+  }
   /** what is in their paws: put where the hand is */
   private carry(f: Folk) {
     const w = f.work, P = this.props; if (!w || !P || w.leg === 'over' || !f.R.root.visible) return;
@@ -431,7 +487,7 @@ export class Villagers {
     if (hour < 6.2 || hour > 19.5 || !this.known) return;
     this.visitT -= dt * (this.t - this.saw.t < 20 ? 2 : 1); if (this.visitT > 0) return;
     this.visitT = 4; if (this.folk.some((f) => f.visit) || Math.abs(my - heightAt(mx, mz)) > 5 || Math.hypot(mx - this.place.x, mz - this.place.z) > 70) return;
-    const l = this.folk.filter((f) => f.doing !== 'sleep' && !(f.work && f.work.leg !== 'over')).map((f) => ({ f, d: Math.hypot(f.x - mx, f.z - mz) })).filter((q) => q.d < 28).sort((a, b) => a.d - b.d); if (!l.length) return;
+    const l = this.folk.filter((f) => f.doing !== 'sleep' && !(this.tune && f.i === PIPER) && !(f.work && f.work.leg !== 'over')).map((f) => ({ f, d: Math.hypot(f.x - mx, f.z - mz) })).filter((q) => q.d < 28).sort((a, b) => a.d - b.d); if (!l.length) return;
     // (one of the two nearest; sometimes both come)
     if (l.length > 1 && Math.random() < 0.4) l.reverse().splice(0, l.length - 2); const both = l.length > 1 && Math.random() < 0.3; let came = false;
     for (const { f } of l.slice(0, both ? 2 : 1)) { const to = this.upTo(f, mx, mz); if (Math.hypot(to[0] - mx, to[1] - mz) < 11) { f.visit = { to, t: 0, until: 45, px: mx, pz: mz, at: 0, n: 0, said: false }; came = true; } }
@@ -454,7 +510,7 @@ export class Villagers {
     const want = this.visitPlan(f, dt, hour, mx, mz) ?? this.plan(f, hour), dme = Math.hypot(mx - f.x, mz - f.z), busy = !!f.work && f.work.leg !== 'over';
     // (at work they stop for you too, but not for ever)
     f.patience = !busy || dme > 7 ? 0 : dme < 3.4 && f.path.length ? f.patience + dt : f.patience;
-    const close = dme < 3.4 && Math.abs(my - f.y) < 2.5 && want.then !== 'sleep' && f.patience < 5, vis = f.visit;
+    const close = dme < 3.4 && Math.abs(my - f.y) < 2.5 && want.then !== 'sleep' && f.patience < 5 && !(want.goal === 'flute' && (f.goal !== 'flute' || f.path.length)), vis = f.visit;
     if (want.goal !== f.goal) {
       f.goal = want.goal; f.then = want.then; f.yawTo = want.yaw; f.path = []; f.doing = 'walk';
       // (in and out of the house by its door; out of the shelter by its open end)
@@ -484,11 +540,11 @@ export class Villagers {
         if (d > 0.7 && f.path.length === 1 && this.colliders.anyIn(nx, nz, nx, nz, 0.22) && this.floorAt(nx, nz) === null) { nx = f.x + (-dz / d) * 0.6 * dt; nz = f.z + (dx / d) * 0.6 * dt; }
         f.x = nx; f.z = nz;
       }
-    } else if (close) { if (f.doing !== 'fish') f.yaw = turn(f.yaw, Math.atan2(f.x - mx, f.z - mz), dt * 3.5); if (!vis && f.look < 0.05 && f.wave <= 0) { f.wave = 2.2; } }
+    } else if (close) { if (f.doing !== 'fish') f.yaw = turn(f.yaw, Math.atan2(f.x - mx, f.z - mz), dt * 3.5); if (!vis && f.look < 0.05 && f.wave <= 0 && !(this.tune && f.i === PIPER)) { f.wave = 2.2; } }
     else if (f.yawTo !== null) f.yaw = turn(f.yaw, f.yawTo, dt * 3);
     f.look += ((close || vis?.said ? 1 : 0) - f.look) * Math.min(1, dt * 3);
     const c = Math.cos(this.place.yaw), s = Math.sin(this.place.yaw), rx = f.x - this.place.x, rz = f.z - this.place.z, gy = this.floorAt(f.x, f.z) ?? heightAt(f.x, f.z) + (Math.abs(rx * c - rz * s) < 1.1 && Math.abs(rx * s + rz * c) < 1.3 ? MAT - 0.02 : 0); f.y += (gy - f.y) * Math.min(1, dt * 9);
-    this.workOn(f, dt, hour); this.pose(f, dt, v, close, dme, my); this.carry(f);
+    this.workOn(f, dt, hour); if (f.i === PIPER) this.perform(f, dt, dme); this.pose(f, dt, v, close, dme, my); this.carry(f); if (f.i === PIPER) this.holdFlute(f, dt);
   }
 
   private pose(f: Folk, dt: number, v: number, close: boolean, dme: number, my: number) {
@@ -497,7 +553,7 @@ export class Villagers {
     f.sit += ((f.doing === 'sit' && !close ? 1 : 0) - f.sit) * Math.min(1, dt * 3.5); f.lie += ((f.doing === 'sleep' ? 1 : 0) - f.lie) * Math.min(1, dt * 2.5);
     f.wave = Math.max(0, f.wave - dt); f.glad = Math.max(0, f.glad - dt);
     const go = Math.min(1, f.v / 0.5), s = Math.sin(f.step), breathe = Math.sin(t * (f.lie > 0.5 ? 1.3 : 2.1)), ab = f.bunk && !f.bunk.curl ? f.abed * f.abed * (3 - 2 * f.abed) : 0, curl = f.lie * (1 - ab), down = Math.max(f.sit, curl), tend = f.doing === 'tend' && f.work?.leg !== 'over', forage = tend ? 0.72 + 0.28 * Math.sin(t * 4.5) : f.doing === 'forage' && !close ? 0.5 + 0.5 * Math.sin(t * 1.1) : 0,
-      job = f.work && f.work.leg !== 'over' ? JOBS[f.work.job].job : null, hop = f.glad > 0 ? Math.abs(Math.sin(f.glad * 7)) : 0;
+      blow = f.i === PIPER && !!this.tune?.on, job = !blow && f.work && f.work.leg !== 'over' ? JOBS[f.work.job].job : null, hop = f.glad > 0 ? Math.abs(Math.sin(f.glad * 7)) : 0;
     R.root.position.set(f.x, f.y + hop * (e ? 0.05 : 0.16) - down * R.hip * 0.62 * R.root.scale.y, f.z); R.root.rotation.set(0, f.yaw, 0);
     // (in bed: on their back, head on the pillow, a small hop to get in)
     if (f.bunk && f.abed > 0) { const b = f.bunk, u = f.abed * f.abed * (3 - 2 * f.abed), q = R.root.position, up = Math.sin(u * Math.PI) * 0.2; q.set(q.x + (b.x - q.x) * u, q.y + (b.y - q.y) * u + up, q.z + (b.z - q.z) * u); R.root.rotation.set(ab * Math.PI / 2, turn(f.yaw, b.yaw, 9) , 0); }
@@ -506,13 +562,18 @@ export class Villagers {
     // the head: looks up at you, about, at the ground when foraging; on the chest asleep
     const up = close || f.visit?.said ? Math.atan2(my + 1.6 - (f.y + R.tall * 0.8), Math.max(0.8, dme)) * 0.6 : 0;
     R.head.rotation.set(up * f.look - 0.25 * forage - 0.4 * curl + 0.03 * breathe, (1 - f.look) * (1 - f.lie) * 0.45 * Math.sin(t * 0.43) * Math.sin(t * 0.17 + 1) + ab * 0.35 * Math.sin(f.i * 2.3 + 1), -R.body.rotation.z * 0.7 + 0.12 * f.look * Math.sin(t * 0.9));
+    // (swaying with the tune, his face to the flute)
+    if (blow) { const u = this.tune!.t; R.body.rotation.z += 0.055 * Math.sin(u * 2.1); R.head.rotation.x = -0.1 + 0.05 * Math.sin(u * 2.1 + 1); R.head.rotation.y *= 0.4; }
     for (let i = 0; i < 2; i++) {
       const sd = i ? 1 : -1, l = i ? -s : s;
       R.legs[i].rotation.set(l * 0.55 * go + down * 1.35, 0, down * sd * 0.22); R.legs[i].position.y = R.hip + Math.max(0, l) * 0.02 * go;
       const wv = (sd < 0 && f.wave > 0) || f.glad > 0 ? Math.min(1, Math.max(f.wave, f.glad) * 3) : 0, held = e && sd > 0, hold = !job || tend ? 0 : job === 'fish' ? (sd > 0 ? 0.85 : f.work!.leg === 'back' ? 0.85 : 0) : sd > 0 !== e ? 0.95 : 0;
+      // (the flute: both paws up in front of the mouth, one above the other, the arms a little forward)
+      if (blow) { const a = R.arms[i], K = Math.min(1, dt * 8), n = this.tune!.i; a.rotation.x += (1.62 + sd * 0.16 + 0.03 * Math.sin(n * 2.3 + i) - a.rotation.x) * K; a.rotation.z += (-sd * 0.62 - a.rotation.z) * K; }
+      shoulder(R.arms[i], blow, dt);
       // (arms swing against the legs, reach down when foraging, go up to wave; the elder's right hand keeps to his stick)
       const rx = held ? 0.72 + 0.1 * s * go - 0.35 * f.lie - 0.2 * ab : (hold > 0 ? hold + 0.04 * s * go : (-l * 0.5 * go + 0.25 + 0.7 * forage) * (1 - wv) + 0.5 * wv), rz = held ? 0.12 : sd * (0.1 + 0.05 * breathe) * (1 - wv) + sd * (2.35 + 0.35 * Math.sin(this.t * 11)) * (hold > 0 ? 0 : wv), a = R.arms[i].rotation;
-      a.x += (rx - a.x) * Math.min(1, dt * 12); a.z += (rz - a.z) * Math.min(1, dt * 14);
+      if (!blow) { a.x += (rx - a.x) * Math.min(1, dt * 12); a.z += (rz - a.z) * Math.min(1, dt * 14); }
       const E = R.ears[i].rotation; E.z = sd * (0.02 + 0.05 * Math.sin(t * 1.7 + i) - 0.12 * Math.abs(s) * go - 0.18 * f.lie + (e ? 0 : 0.16 * f.look) + 0.25 * hop + (Math.sin(t * 0.9 + i * 2) > 0.97 ? 0.2 : 0)); E.y = sd * 0.06 * Math.sin(t * 1.1);
     }
     // blinking; shut asleep

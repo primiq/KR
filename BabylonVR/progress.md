@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-18 (villagers talk in speech bubbles above their heads)
+Last updated: 2027-01-19 (Pip plays well-known tunes on a flute)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-18): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-19): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,11 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Pip's flute (2027-01-19).** At `CONCERTS` (five times a game day: afternoon, and by the fire) Pip (`PIPER`) walks to the fire and
+  plays one of the eleven tunes in `game/tunes.ts` (all out of copyright; written as note:beats, `notesOf` gives them timing,
+  breath and accents). The sound is `Sfx.flutist()`: six real recorded notes in `public/sounds/flute` (CC BY 3.0, credited in the
+  menu, README and `CREDITS.txt`; about 200 KB, fetched when you first come within 45 m), never made-up tones: the owner does
+  not like those. The host picks the tune and sends `vt`; guests only play what they are told. Talking to Pip pauses it.
 - **Speech bubbles (2027-01-18).** What a villager says stands over its head, not in the messages. Each has a queue (`Folk.lines`,
   `speak` / `hush` / `page`; E reads on), `Villagers.talking()` hands the lines and head positions to `ui/speech.ts`: a card each, in the world, on
   every platform (the owner wants to see them only when looking at the villagers: no page elements, nothing at the screen's

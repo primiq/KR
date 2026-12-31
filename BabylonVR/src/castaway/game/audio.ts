@@ -697,6 +697,43 @@ export class Sfx {
     };
   }
 
+  /** recorded flute notes (public/sounds/flute), fetched the first time somebody comes near who plays one */
+  private flutes: Map<number, AudioBuffer> | null = null;
+  /**
+   * Somebody else's flute, played from real recorded notes, out in the world where they sit, with a little room round it.
+   * `play`: a note `wait` seconds from now; tied ones run into each other, the others start with the player's tongue.
+   */
+  flutist() {
+    let bus: { pan: PannerNode; dry: GainNode } | null = null, last: { g: GainNode; s: AudioBufferSourceNode; end: number } | null = null, asked = false;
+    const load = () => {
+      const c = this.ctx; if (asked || !c) return; asked = true; const got = new Map<number, AudioBuffer>();
+      Promise.all([69, 72, 76, 81, 84, 88].map(async (m) => { const r = await fetch(`sounds/flute/${m}.mp3`); if (!r.ok) throw new Error(`${r.status}`); got.set(m, await c.decodeAudioData(await r.arrayBuffer())); })).then(() => { this.flutes = got; }).catch(() => setTimeout(() => { asked = false; }, 20000));
+    };
+    const make = (c: AudioContext) => {
+      const pan = c.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.refDistance = 2.5; pan.maxDistance = 80; pan.rolloffFactor = 1.35; pan.connect(this.master!);
+      const dry = c.createGain(), warm = c.createBiquadFilter(), verb = c.createConvolver(), wet = c.createGain(), sr = c.sampleRate, L = Math.floor(sr * 1.7), ir = c.createBuffer(1, L, sr), o = ir.getChannelData(0); let lp = 0;
+      for (let i = 0; i < L; i++) { const q = i / sr; lp += (Math.random() * 2 - 1 - lp) * (0.55 - 0.4 * Math.min(1, q / 1.2)); o[i] = lp * Math.exp(-q * 3.4) * Math.min(1, i / (sr * 0.015)); }
+      warm.type = 'lowpass'; warm.frequency.value = 5200; warm.Q.value = 0.4; verb.buffer = ir; dry.gain.value = 1.1; wet.gain.value = 0.3;
+      dry.connect(warm); warm.connect(pan); warm.connect(verb); verb.connect(wet); wet.connect(pan); return { pan, dry };
+    };
+    return {
+      load, loaded: () => !!this.flutes,
+      move: (x: number, y: number, z: number) => { if (bus) { bus.pan.positionX.value = x; bus.pan.positionY.value = y; bus.pan.positionZ.value = z; } },
+      play: (m: number, d: number, v: number, slur: boolean, wait: number) => {
+        const c = this.ctx, F = this.flutes; if (!c || !this.master || !F || c.state !== 'running') return; bus ??= make(c);
+        let k = 72; for (const q of F.keys()) if (Math.abs(q - m) < Math.abs(k - m)) k = q;
+        const s = c.createBufferSource(), g = c.createGain(), t = c.currentTime + Math.max(0, wait) + Math.random() * 0.012; s.buffer = F.get(k)!; s.playbackRate.value = 2 ** ((m - k) / 12) * (1 + (Math.random() - 0.5) * 0.003);
+        const tied = slur && !!last && last.end > t - 0.05, up = tied ? 0.045 : 0.012, long = d > 0.9;
+        // (a long note swells a little and dies away; the note before lets go as this one comes in)
+        g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v * (long ? 0.86 : 1), t + up); if (long) { g.gain.linearRampToValueAtTime(v, t + d * 0.4); g.gain.linearRampToValueAtTime(v * 0.7, t + d); }
+        g.gain.setTargetAtTime(0, t + d, 0.05); s.connect(g); g.connect(bus.dry); s.start(t, tied ? 0.09 : 0); s.stop(t + d + 0.4);
+        last = { g, s, end: t + d };
+      },
+      /** he stops: the note that is sounding dies away */
+      hush: () => { const c = this.ctx; if (last && c && last.end > c.currentTime) { last.g.gain.cancelScheduledValues(c.currentTime); last.g.gain.setTargetAtTime(0, c.currentTime, 0.06); last.s.stop(c.currentTime + 0.5); } last = null; },
+    };
+  }
+
   /** one plucked string: `vel` 0..1 how hard (louder and brighter), `vol` 0..1 the listener's distance falloff, `delay` seconds */
   pluck(midi: number, vel: number, vol = 1, delay = 0) {
     const c = this.ctx; if (!c || !this.master || vol < 0.01) return;
