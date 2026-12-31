@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-13 (the camera lens focuses on what you point at)
+Last updated: 2027-01-14 (no stutter after Play, on item switches or when a tree falls; fewer pixels when the card is slow)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-13): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-14): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,25 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **No first-time stalls (2027-01-14).** Shaders were built when a thing first showed, during play. The largest cause: the hand
+  torch's light (`handLight`) went by a list of meshes that was empty while loading, so it lit everything; every shader was
+  built for 8 lights, then built again for 7 once the game ran. It now goes by a layer bit only the hands have (0x20000000; the
+  hands are on 0x28000000). Which lights reach a mesh is part of its shader: never change a light's mesh list, or switch a light
+  on, during play.
+  - `render/parade.ts`: during the warm-up (`prewarm` in main.ts) one mesh of every kind (material + vertex data) is forced on
+    and drawn, 40 a frame (4 on phones and headsets), then all once more when every shader has arrived, so the sea mirror's and
+    shadows' own versions are there too. `game.warm()` makes, a slice a frame, every held item (`ViewModel.warm`), every tree
+    shape's triangles and stump (`TreeCuts.warm`) and every dropped item's mesh. The sea mirror is kept on meanwhile. Anything new
+    that is built on first use belongs in `game.warm()`. The wait is capped at 25 s (`?warmall`: no cap, for slow test machines).
+  - `game/cuts.ts` copies the untouched part of a tree in blocks instead of vertex by vertex (felling 56 to about 25 ms High,
+    19 to 9 Low). Two one-triangle meshes (`warmBark`, `warmWood`) are never disposed: they keep the shaders loaded.
+  - Measured through the real Play flow (software rendering, worst script time of one frame, before to after). Low: looking round
+    459 to 45 ms, switching items 346 to 63, tree 591 to 21; new shaders after Play 31 to 1. High: 986 to 50, 593 to 98,
+    994 to 30; 45 to 2. `?go` skips the warm-up, so never measure this with it.
+  - High costs less: ambient occlusion's blur at half size (about 440 to 410 ms at 480x300, same picture; `?blur1` for the old
+    one), MSAA 4x instead of 8x in "max", and `render/pace.ts`: at most 2560x1440 pixels unless a resolution was chosen, and up to
+    three steps fewer (to 67% of the width, 88% on Low) while frames stay over 19 ms; a step that does not help is taken back.
+    Not in VR. `?nopace` switches it off. Unit test: `tests/unit/pace.test.ts`. Not yet tried on a real graphics card.
 - **The lens focuses on what you point at (2027-01-13).** `render/lens.ts` read its picture from `pp.inputTexture`, which is
   empty when the prepass hands its own picture straight to the lens (`_forcedOutputTexture`): the meter then never ran, the
   focus stayed at infinity and the exposure did nothing. Now it reads the lent picture first, and nothing blurs until the

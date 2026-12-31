@@ -232,7 +232,6 @@ export class Game {
     } = {};
     /** bumps on every swing so other players can animate it */
     swings = 0;
-    private handMeshT = 0;
 
     private input: Input;
     private spawn: GameOpts["spawn"];
@@ -612,6 +611,13 @@ export class Game {
 
     // ------------------------------------------------------------ menus
     /** on a flat screen the board is the menu: the map is its Map tab (set by main) */
+    /** builds, a little at a time behind the loading screen, what would hold the game up the first time it is needed */
+    *warm(): Generator<void> {
+        yield* this.view.warm();
+        yield* this.resources.cuts.warm();
+        yield* this.resources.pickups.warm();
+    }
+
     menuBoard: ((tab: "map" | "bag" | "craft") => void) | null = null;
     toggleMap(open = !this.map.open) {
         if (this.menuBoard && !this.vr.active) { if (!this.stats.dead && !this.sleeping) this.menuBoard("map"); return; }
@@ -947,9 +953,6 @@ export class Game {
         view.drink(this.drinking && !hud.inventoryOpen);
         // (a torch in hand lights your hands warmly, as the flame light itself is kept off them)
         { const d = this.clock.day ?? 1; view.update(dt, player, ug.active ? 1 : 0.05 + 0.95 * d * d); }
-        // the torch's gentler light for the hands holding it: on the hands' own meshes (they come and go with the item held)
-        this.handMeshT -= dt;
-        if (this.handMeshT <= 0) { this.handMeshT = 0.5; this.structures.handMeshes = this.view.scene.meshes.filter((m) => (m.metadata as { viewModel?: boolean } | null)?.viewModel === true); }
         this.fishing.update(dt);
         {
             const h = this.clock.hour, p = player;

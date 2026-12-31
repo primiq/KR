@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-14", title: "Smoother from the first step",
+        items: [
+            "No more stutter while you look around after pressing Play: everything is now properly prepared behind the loading screen.",
+            "Tools and items are in your hand the moment you pick them, and cutting down a tree no longer freezes the game.",
+            "Lighter on the graphics card at High. On very big screens, or when the card cannot keep up, the game draws a slightly softer picture to stay smooth. Pick a resolution yourself in Settings and it leaves it alone.",
+        ],
+    },
+    {
         date: "2027-01-13", title: "The camera lens focuses properly",
         items: [
             "With the camera lens wide open, what you point at is sharp and the rest melts away. It locks on to one thing instead of landing between it and the background, and gets there faster.",

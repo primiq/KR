@@ -169,7 +169,24 @@ export class ViewModel {
         this.vm = new Hands(this.cam3);
         this.vm.onHit = () => this.onHit?.();
         // (on their own render layer, which the torch in your hand leaves unlit: so close to the flame they would burn white)
-        this.mirror = new ThreeMirror(scene, this.holder, null, false, { tag: { keepUnderground: true, viewModel: true }, group: 1, layerMask: 0x08000000 });
+        this.mirror = new ThreeMirror(scene, this.holder, null, false, { tag: { keepUnderground: true, viewModel: true }, group: 1, layerMask: 0x28000000 });
+    }
+
+    /**
+     * Everything that can be held, a few at a time (behind the loading screen): its shape built and handed to the graphics card, so
+     * it is in your hand the moment you pick it. Each spends one frame on a shelf in front of the eye, then leaves it.
+     */
+    *warm(): Generator<void> {
+        const shelf = new THREE.Group(), ids = Object.keys(ITEMS) as ItemId[];
+        shelf.position.z = -1;
+        this.cam3.add(shelf);
+        for (let i = 0; i < ids.length; i++) {
+            this.vm.stock(ids[i], shelf);
+            if (i % 3 < 2 && i < ids.length - 1) continue;
+            yield;
+            shelf.clear();
+        }
+        this.cam3.remove(shelf);
     }
 
     setItem(id: ItemId | null) { this.vm.setItem(id); }

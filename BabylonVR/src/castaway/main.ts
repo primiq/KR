@@ -1,6 +1,8 @@
 // (first: patches Babylon's lighting snippet before anything compiles a shader)
 import "./render/shadowFade";
 import { onlyShownMeshes } from "./render/frameCost";
+import { Pace } from "./render/pace";
+import { Parade, spare } from "./render/parade";
 import "./render/babylonParts";
 import { MenuBackdrop } from "./render/menuBackdrop";
 import { diagEngine, diagStage, SAFE } from "./ui/diag";
@@ -327,8 +329,10 @@ async function main() {
     });
     engine.onContextRestoredObservable.add(() => { leaving = true; location.reload(); });
     // (how many pixels per CSS pixel on a high-density screen: high draws them all, up to 2; medium and low one per pixel, more or less)
-    engine.setHardwareScalingLevel(q.scale / Math.min(window.devicePixelRatio || 1, q.name === "high" ? 2 : q.name === "medium" ? 1.25 : 1));
-    window.addEventListener("resize", () => engine.resize());
+    const levelOf = (g: typeof q) => g.scale / Math.min(window.devicePixelRatio || 1, g.name === "high" ? 2 : g.name === "medium" ? 1.25 : 1);
+    // (and fewer when the graphics card cannot keep up, or the screen is a very big one: render/pace.ts)
+    const pace = new Pace(engine, levelOf(q), q.scale !== 1 || params.has("nopace"), q.name === "low" ? 0.8 : 0.6);
+    window.addEventListener("resize", () => { pace.fit(); engine.resize(); });
 
     const scene = new Scene(engine);
     diagEngine(engine, scene);
@@ -1065,13 +1069,14 @@ async function main() {
     // the camera's lens (render/lens.ts): aperture and focus, exposure, the sun's flare; first in the chain, on the scene's own light
     const lens = pipeline && !SAFE ? new CameraLens(scene, camera) : null;
     // smoothing the edges (Graphics tab): multisampling for the geometry's edges, FXAA for what it cannot reach (the
-    // cut-out edges of grass and leaves), or both; or TAA. (8 samples where the GPU has them, else as many as it has)
+    // cut-out edges of grass and leaves), or both; or TAA. (4 samples: 8 of them, of a picture this deep in colour, was half a gigabyte of memory on a 4K screen, for
+    // edges FXAA has already smoothed)
     function setAA(aa: Antialias) {
         if (!pipeline) return;
         if (SAFE) aa = "off";
         if (aa === "taa" && !taaOk) aa = "fxaa";
         const most = engine.getCaps().maxMSAASamples || 4;
-        pipeline.samples = aa === "max" ? Math.min(8, most) : aa === "msaa" ? Math.min(4, most) : 1;
+        pipeline.samples = aa === "max" || aa === "msaa" ? Math.min(4, most) : 1;
         if (lens) lens.samples = pipeline.samples;
         pipeline.fxaaEnabled = aa === "fxaa" || aa === "max";
         if (taa && taaOk && taa.isEnabled !== (aa === "taa")) {
@@ -1109,7 +1114,7 @@ async function main() {
             const plain = (t: unknown) => { if (t instanceof RenderTargetTexture) t.noPrePassRenderer = true; };
             scene.textures.forEach(plain);
             scene.onNewTextureAddedObservable.add(plain);
-            ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera]);
+            ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: params.has("blur1") ? 1 : 0.5 }, [camera]);
             ssao.radius = 1.6;
             ssao.totalStrength = 1.0;
             ssao.samples = 16;
@@ -1146,7 +1151,7 @@ async function main() {
             const rebuild = nq.name !== cur.name || nq.terrainSegments !== cur.terrainSegments || nq.bushes !== cur.bushes || nq.grass !== cur.grass
                 || nq.treeCull !== cur.treeCull || nq.palmDetail !== cur.palmDetail || nq.grassTier !== cur.grassTier || (nq.shadows && !q.shadows);
             if (rebuild) return false;
-            if (nq.scale !== cur.scale) { engine.setHardwareScalingLevel(nq.scale / Math.min(window.devicePixelRatio || 1, nq.name === "high" ? 2 : nq.name === "medium" ? 1.25 : 1)); engine.resize(); }
+            if (nq.scale !== cur.scale) { pace.reset(levelOf(nq), nq.scale !== 1); engine.resize(); }
             if (pipeline) pipeline.bloomEnabled = nq.bloom;
             if (nq.aa !== cur.aa) { setAA(nq.aa); if (pipeline?.sharpenEnabled) pipeline.sharpen.edgeAmount = nq.aa === "max" || nq.aa === "taa" ? 0.1 : 0.2; }
             if (nq.ao !== cur.ao) setAO(nq.ao);
@@ -1448,8 +1453,8 @@ async function main() {
             if (seaRefl) {
                 // (paused, not drawn at all, where the sea cannot be seen: in a headset, underground, out in the far places)
                 const want = gfxNow.reflect && !vrActive() && !game.under.active && !sky.active && ((Math.abs(player.pos.x) < 2000 && Math.abs(player.pos.z) < 2000) || desert.active)
-                    // (nor when there is no water on the screen: looking inland, down in the jungle)
-                    && ocean.waterInView();
+                    // (nor when there is no water on the screen: looking inland, down in the jungle; while warming up it is always on)
+                    && ((warming && !started) || ocean.waterInView());
                 if (want !== seaReflOn) { seaReflOn = want; ocean.reflectOn = want; seaRefl.active = want; }
             }
             clock.curse = game.druids.curse;
@@ -1649,6 +1654,16 @@ async function main() {
     };
     // (a tab closed by mistake, Ctrl+W while crouching forward, say, where the keys could not be kept: ask first)
     window.addEventListener("beforeunload", (e) => { if (started && !leaving) { e.preventDefault(); e.returnValue = ""; } });
+    // (how long each frame takes, and how much of that is the game's own code: too slow, and it draws fewer pixels)
+    {
+        let at = 0, script = 0;
+        engine.onBeginFrameObservable.add(() => {
+            const now = performance.now();
+            if (at && started && !vrActive() && !document.hidden) pace.frame(now - at, script);
+            at = now;
+        });
+        engine.onEndFrameObservable.add(() => { script = performance.now() - at; });
+    }
     const begin = () => {
         diagStage("playing");
         track("play", { vr: !!vrActive() });
@@ -1718,8 +1733,13 @@ async function main() {
         // (first a slow look all round, so everything in every direction has been drawn once; then the menu board opened
         //  for a moment, so its first real opening is quick; then wait for the frames to run smoothly)
         const yaw0 = player.yaw, pitch0 = player.pitch, SPIN = 2400;
+        // (meanwhile what is not to be seen yet is made and drawn once too: everything you can hold or drop, every tree's stump
+        //  and cut wood, each far-off shape: render/parade.ts. A bit of it each frame)
+        const make = game.warm(), parade = new Parade(scene, input.touch || headset ? 4 : 40, !!seaRefl || q.shadows);
+        let made = false;
         const obs = scene.onAfterRenderObservable.add(() => {
             const dt = engine.getDeltaTime(), el = performance.now() - t0;
+            for (const t1 = performance.now(); !made && performance.now() - t1 < spare(scene);) made = !!make.next().done;
             if (phase === 0) {
                 if (el < SPIN) { player.yaw = yaw0 + (el / SPIN) * Math.PI * 2; player.pitch = -0.2 + 0.25 * Math.sin(el / 380); smooth = 0; return; }
                 player.yaw = yaw0; player.pitch = pitch0;
@@ -1741,8 +1761,9 @@ async function main() {
             // (the bar only ever goes forward: by the clock, up to the last few percent, which wait for the smooth frames)
             const k = Math.min(0.97, 1 - Math.exp(-el / 2200));
             progress(1 + k, `Getting everything ready… ${Math.round(k * 100)}%`);
-            if ((smooth >= 45 && el > 3000) || el > 12000) {
+            if ((made && parade.done && smooth >= 45 && el > 3000) || el > (params.has("warmall") ? 1e9 : 25000)) {
                 scene.onAfterRenderObservable.remove(obs);
+                parade.stop();
                 warmed = true;
                 $("loading").classList.add("hidden");
                 then();

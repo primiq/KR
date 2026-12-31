@@ -51,6 +51,16 @@ const REACH = 42, MOST = 6;
 const by = (v: number, to: number) => (PLANET.on ? near(v, to) : v);
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
+/** a growing list of vertices, kept as one block of floats: most of a tree is copied into it in long runs, not vertex by vertex */
+class Rows {
+    v: Float32Array; n = 0;
+    constructor(room: number) { this.v = new Float32Array(room); }
+    private room(k: number) { if (this.n + k > this.v.length) { const a = new Float32Array(Math.max(this.n + k, Math.ceil(this.v.length * 1.4))); a.set(this.v.subarray(0, this.n)); this.v = a; } }
+    run(src: Float32Array, from: number, to: number) { if (to <= from) return; this.room(to - from); this.v.set(src.subarray(from, to), this.n); this.n += to - from; }
+    row(q: number[]) { this.room(q.length); for (let k = 0; k < q.length; k++) this.v[this.n + k] = q[k]; this.n += q.length; }
+    get data() { return this.v.subarray(0, this.n); }
+}
+
 const soups = new WeakMap<Mesh, Soup>();
 function soupOf(m: Mesh): Soup {
     let s = soups.get(m);
@@ -59,21 +69,28 @@ function soupOf(m: Mesh): Soup {
     const kinds = [...order, ...m.getVerticesDataKinds().filter((k) => !order.includes(k) && !/^(matrix|world|instance|lodBand)/i.test(k))].filter((k) => m.isVerticesDataPresent(k));
     const data = kinds.map((k) => m.getVerticesData(k)!), n = data[0].length / 3, sizes = data.map((d) => d.length / n), stride = sizes.reduce((a, b) => a + b, 0);
     const idx = m.getIndices()!, v = new Float32Array(idx.length * stride);
-    for (let i = 0; i < idx.length; i++) { let o = i * stride; for (let k = 0; k < data.length; k++) for (let j = 0; j < sizes[k]; j++) v[o++] = data[k][idx[i] * sizes[k] + j]; }
+    let at = 0;
+    for (let k = 0; k < data.length; k++) {
+        const D = data[k], w = sizes[k];
+        for (let i = 0, o = at; i < idx.length; i++, o += stride) for (let j = 0, q = idx[i] * w; j < w; j++) v[o + j] = D[q + j];
+        at += w;
+    }
     s = { kinds, sizes, stride, col: kinds.includes(VertexBuffer.ColorKind) ? 6 : -1, v };
     soups.set(m, s);
     return s;
 }
-function soupData(s: Soup, v: ArrayLike<number>): VertexData {
+function soupData(s: Soup, v: Float32Array): VertexData {
     const n = v.length / s.stride, d = new VertexData();
     let o = 0;
     s.kinds.forEach((k, q) => {
         const w = s.sizes[q], a = new Float32Array(n * w);
-        for (let i = 0; i < n; i++) for (let j = 0; j < w; j++) a[i * w + j] = v[i * s.stride + o + j];
+        for (let i = 0, p = 0, q = o; i < n; i++, q += s.stride) for (let j = 0; j < w; j++) a[p++] = v[q + j];
         d.set(a, k);
         o += w;
     });
-    d.indices = Uint32Array.from({ length: n }, (_, i) => i);
+    const I = new Uint32Array(n);
+    for (let i = 0; i < n; i++) I[i] = i;
+    d.indices = I;
     return d;
 }
 
@@ -90,7 +107,7 @@ function split(p: Poly, f: (v: number[]) => number): [Poly, Poly] {
     }
     return [A.length > 2 ? A : [], B.length > 2 ? B : []];
 }
-const fan = (out: number[], p: Poly) => { for (let i = 1; i + 1 < p.length; i++) for (const q of [p[0], p[i], p[i + 1]]) for (let k = 0; k < q.length; k++) out.push(q[k]); };
+const fan = (out: Rows, p: Poly) => { for (let i = 1; i + 1 < p.length; i++) { out.row(p[0]); out.row(p[i]); out.row(p[i + 1]); } };
 
 interface Ring { cx: number; cz: number; r: number; pts: [number, number][] }
 /** the trunk's outline at height y (in the tree's own space), without roots and creepers standing off it */
@@ -135,8 +152,8 @@ const mix3 = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + 
  * Opens a notch in a trunk: what lies outside the slanting face of the cut goes, and the face is put there as bare wood.
  * `n`: which way it faces, `y`: its height, `D`: how deep, `cell`: how fine the cut face is (all in the tree's own space).
  */
-function carve(s: Soup, v: Float32Array | number[], ring: Ring, nx: number, nz: number, y: number, D: number, cell: number, wood: Timber, scl: number): number[] {
-    const S = s.stride, R = ring.r, out: number[] = [], hUp = 0.07 + D * 0.72, hDn = 0.035 + D * 0.26, a = y - hDn * 1.25, b = y + hUp * 1.25, seed = ring.cx * 40 + y * 7 + nx * 3;
+function carve(s: Soup, v: Float32Array, ring: Ring, nx: number, nz: number, y: number, D: number, cell: number, wood: Timber, scl: number): Float32Array {
+    const S = s.stride, R = ring.r, out = new Rows(v.length + 60000), hUp = 0.07 + D * 0.72, hDn = 0.035 + D * 0.26, a = y - hDn * 1.25, b = y + hUp * 1.25, seed = ring.cx * 40 + y * 7 + nx * 3;
     const face = (q: number[]) => (q[0] - ring.cx) * nx + (q[2] - ring.cz) * nz, side = (q: number[]) => (q[0] - ring.cx) * -nz + (q[2] - ring.cz) * nx;
     // (how far out the wood still reaches at a point of the cut: two slopes meeting in a line, each blow's flat a little askew)
     const lim = (u: number, h: number) => {
@@ -146,6 +163,7 @@ function carve(s: Soup, v: Float32Array | number[], ring: Ring, nx: number, nz: 
         return R - D * w + blow * Math.min(1, D * 8);
     };
     const u0 = -Math.ceil(R * 1.5 / cell) * cell;
+    let from = 0;
     for (let o = 0; o < v.length; o += 3 * S) {
         // (most of the tree is nowhere near the cut: that is copied as it is)
         let keep = true;
@@ -159,7 +177,9 @@ function carve(s: Soup, v: Float32Array | number[], ring: Ring, nx: number, nz: 
             }
             keep = nearest < R - D - 0.02 || off;
         }
-        if (keep) { for (let k = 0; k < 3 * S; k++) out.push(v[o + k]); continue; }
+        if (keep) continue;
+        out.run(v, from, o);
+        from = o + 3 * S;
         const P: Poly = [0, 1, 2].map((k) => Array.from({ length: S }, (_, j) => v[o + k * S + j]));
         let [mid, low] = split(P, (q) => q[1] - a);
         if (low.length) fan(out, low);
@@ -192,6 +212,7 @@ function carve(s: Soup, v: Float32Array | number[], ring: Ring, nx: number, nz: 
             }
         }
     }
+    out.run(v, from, v.length);
     // splinters left standing where the fibres tore: along the lower lip, and hanging from the slope above
     const many = Math.round(clamp(R * 26 * (0.4 + D), 4, 16));
     for (let i = 0; i < many; i++) {
@@ -203,20 +224,25 @@ function carve(s: Soup, v: Float32Array | number[], ring: Ring, nx: number, nz: 
         const A = at(-th, -0.004, -len * 0.2), B = at(th, -0.004, -len * 0.2), C = at(0, th * 1.6, -len * 0.2), T = at(len * 0.12, 0.012 + 0.01 * (i % 2), len);
         for (const [p, q, ou] of [[A, C, -1], [C, B, 1], [A, B, 0]] as const) wood.tri(p, q, T, nx * 0.6 - nz * ou, 0.1, nz * 0.6 + nx * ou, ring.cx, ring.cz, scl, SAP, SAP, [1.1, 1.08, 1.02]);
     }
-    return out;
+    return out.data;
 }
 
 /** everything of a list of triangles on one side of a level cut */
-function level(S: number, v: ArrayLike<number>, y: number, above: boolean): number[] {
-    const out: number[] = [];
+function level(S: number, v: Float32Array, y: number, above: boolean): Float32Array {
+    const out = new Rows(above ? v.length + 6000 : 60000);
+    let from = 0;
     for (let o = 0; o < v.length; o += 3 * S) {
-        const P: Poly = [0, 1, 2].map((k) => Array.from({ length: S }, (_, j) => v[o + k * S + j])), lo = Math.min(P[0][1], P[1][1], P[2][1]), hi = Math.max(P[0][1], P[1][1], P[2][1]);
-        if (above ? lo >= y : hi <= y) { fan(out, P); continue; }
+        const y0 = v[o + 1], y1 = v[o + S + 1], y2 = v[o + 2 * S + 1], lo = Math.min(y0, y1, y2), hi = Math.max(y0, y1, y2);
+        if (above ? lo >= y : hi <= y) continue;
+        out.run(v, from, o);
+        from = o + 3 * S;
         if (above ? hi <= y : lo >= y) continue;
+        const P: Poly = [0, 1, 2].map((k) => Array.from({ length: S }, (_, j) => v[o + k * S + j]));
         const [t, b] = split(P, (q) => q[1] - y), k = above ? t : b;
         if (k.length) fan(out, k);
     }
-    return out;
+    out.run(v, from, v.length);
+    return out.data;
 }
 
 /** the bare end of a trunk: rough, with a rim of bark and torn wood standing where the last of it broke */
@@ -244,7 +270,7 @@ function endCap(wood: Timber, ring: Ring, pts: [number, number][], y: number, up
 }
 
 /** the stumps of one shape of tree: its own foot, cut off level, and the cut */
-interface StumpKind { bark: Inst; cap: Inst; next: number; on: Uint8Array }
+interface StumpKind { bark: Inst; cap: Inst; next: number; on: Uint8Array; wood: VertexData }
 /** the height the stump shapes are cut at, in the tree's own space (each then made as tall as its tree was cut) */
 const STUMP_Y = 1.15;
 
@@ -323,7 +349,7 @@ export class TreeCuts {
 
     private build(v: Live) {
         const n = v.node, s = this.soup(n), wood = new Timber();
-        let soup: Float32Array | number[] = s.v;
+        let soup = s.v;
         for (const c of this.cuts.get(n) ?? []) {
             const [y, scl] = this.own(n, c.h), ring = this.ring(n, y), [nx, nz] = this.turn(n, c.nx, c.nz);
             soup = carve(s, soup, ring, nx, nz, y, ring.r * (0.16 + 0.82 * Math.min(1, c.k)), Math.min(this.cell / scl, ring.r / 6), wood, scl);
@@ -389,11 +415,37 @@ export class TreeCuts {
         this.stump(n, 0);
     }
 
-    private stump(n: ResNode, h: number) {
+    /**
+     * What the first felled tree of each shape would otherwise wait for, one shape at a time (behind the loading screen): the
+     * tree as loose triangles, its stump, and a sliver of its bark and of bare wood, never shown, that keep the shaders of a
+     * lone notched or felled tree loaded (the trees standing are drawn another way).
+     */
+    *warm(): Generator<void> {
+        const done = new Set<THREE.BufferGeometry>(), mats = new Set<Material>();
+        const sliver = (name: string, d: VertexData, m: Material, shadow: boolean) => {
+            const q = new Mesh(name, this.scene);
+            d.applyToMesh(q, false);
+            q.hasVertexAlpha = false; q.material = m; q.isPickable = false; q.receiveShadows = true;
+            q.setEnabled(false);
+            if (shadow) shadowCasters.add(q);
+        };
+        for (const n of this.veg.nodes) {
+            if (!n.fall || n.pool !== undefined || done.has(n.fall.geo)) continue;
+            done.add(n.fall.geo);
+            const s = this.soup(n), k = this.kind(n);
+            yield;
+            if (!mats.size) sliver("warmWood", k.wood, this.wood, false);
+            if (!mats.has(n.fall.mat)) { mats.add(n.fall.mat); sliver("warmBark", soupData(s, s.v.slice(0, s.stride * 3)), n.fall.mat, this.shadows); }
+            this.ring(n, this.own(n, USUAL)[0]);
+            yield;
+        }
+    }
+
+    /** the stumps of a tree's shape (made once) */
+    private kind(n: ResNode): StumpKind {
         const geo = n.fall!.geo;
         let k = this.stumps.get(geo);
         if (!k) {
-            if (!h) return;
             const s = this.soup(n), ring = this.ring(n, STUMP_Y), wood = new Timber(), cap = this.veg.nodes.reduce((a, q) => a + (q.fall?.geo === geo && q.pool === undefined ? 1 : 0), 0);
             const a = ring.cx * 90 + ring.r * 50;
             endCap(wood, ring, ring.pts, STUMP_Y, true, 1, this.cell < 0.04, [Math.cos(a), Math.sin(a)]);
@@ -407,9 +459,15 @@ export class TreeCuts {
                 q.alwaysSelectAsActiveMesh = true;
                 return i;
             };
-            k = { bark: mk("stump", soupData(s, level(s.stride, s.v, STUMP_Y, false)), n.fall!.mat), cap: mk("stumpTop", wood.data(), this.wood), next: 0, on: new Uint8Array(cap) };
+            k = { bark: mk("stump", soupData(s, level(s.stride, s.v, STUMP_Y, false)), n.fall!.mat), cap: mk("stumpTop", wood.data(), this.wood), next: 0, on: new Uint8Array(cap), wood: wood.data() };
             this.stumps.set(geo, k);
         }
+        return k;
+    }
+
+    private stump(n: ResNode, h: number) {
+        if (!h && !this.stumps.has(n.fall!.geo)) return;
+        const k = this.kind(n);
         let i = this.slot.get(n);
         if (i === undefined) { if (!h) return; this.slot.set(n, (i = k.next++)); }
         const [y] = this.own(n, h);

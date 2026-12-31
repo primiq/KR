@@ -20,7 +20,7 @@ export interface Quality {
     reflect: boolean;
     bloom: boolean;
     ao: boolean;
-    /** smoothing the jagged edges: off; FXAA (a cheap blur along the edges); 4x multisampling; max (8x multisampling plus
+    /** smoothing the jagged edges: off; FXAA (a cheap blur along the edges); 4x multisampling; max (the same plus
      *  FXAA over it, which also smooths what multisampling cannot: the cut-out edges of grass and leaves); "taa" is switched
      *  off (main.ts TAA_ON) and never chosen */
     aa: Antialias;
@@ -35,7 +35,7 @@ export type LensKind = "off" | "light" | "f8" | "f4" | "f1.8";
 export const LENS_NAMES: Record<LensKind, string> = { off: "off", light: "light only, no blur", f8: "f/8, deep focus", f4: "f/4, natural", "f1.8": "f/1.8, wide open" };
 
 export type Antialias = "off" | "fxaa" | "msaa" | "max" | "taa";
-export const AA_NAMES: Record<Antialias, string> = { off: "off", fxaa: "FXAA", msaa: "MSAA 4x", max: "max (8x + FXAA)", taa: "TAA (steadiest)" };
+export const AA_NAMES: Record<Antialias, string> = { off: "off", fxaa: "FXAA", msaa: "MSAA 4x", max: "max (MSAA 4x + FXAA)", taa: "TAA (steadiest)" };
 
 /** the graphics menu's own choices, over the preset (each one left out follows the preset) */
 export interface GfxCustom { shadows?: boolean; reflect?: boolean; bloom?: boolean; ao?: boolean; res?: number; grass?: "high" | "medium" | "low"; aa?: Antialias; lens?: LensKind }

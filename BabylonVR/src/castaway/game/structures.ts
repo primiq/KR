@@ -562,7 +562,9 @@ export class StructureManager {
     this.handLight.diffuse = this.heldLight.diffuse.clone();
     this.handLight.specular = Color3.Black();
     this.handLight.intensity = 0;
-    // (only your own first-person hands: handMeshes keeps its list up to date)
+    // (only your own first-person hands, by a bit of their layer that nothing else has. It used to go by a list of their meshes,
+    //  empty until the game ran: it then lit everything, so every shader was built for one light more, and built again)
+    this.handLight.includeOnlyWithLayerMask = 0x20000000;
     this.ghostMat = ghostMaterial(scene, "placeGhost");
     for (const k of Object.keys(FOOT) as PlaceKind[]) {
       const gh = bakeGroup(`ghost_${k}`, buildModel(k, false).group, scene, (key) => matFor(scene, key), false, this.ghostMat).node;
@@ -989,13 +991,6 @@ export class StructureManager {
       this.lightFade[i] += (target - this.lightFade[i]) * Math.min(1, dt * 6);
       L.intensity = this.lightFade[i];
     }
-  }
-
-  /** the meshes the first-person hands are drawn with (the hand light lights only these) */
-  set handMeshes(list: AbstractMesh[]) {
-    const cur = this.handLight.includedOnlyMeshes;
-    if (cur.length === list.length && list.every((m, i) => cur[i] === m)) return;
-    this.handLight.includedOnlyMeshes = list;
   }
 
   /** a network id no structure has yet: tagged with this run of the game (a saved world keeps its structures' ids, and

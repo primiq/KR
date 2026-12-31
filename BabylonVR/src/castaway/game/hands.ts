@@ -877,6 +877,11 @@ export class ViewModel {
     }
     return g;
   }
+  /** makes an item's models ahead of time, into `shelf` (the ones in your hands stay where they are) */
+  stock(id: ItemId, shelf: THREE.Object3D) {
+    for (const left of GRIP_L[id] ? [false, true] : [false]) { const g = this.getItem(id, left); if (!g.parent) shelf.add(g); }
+  }
+
   private apply(id: ItemId | null) {
     this.current = id;
     this.R.setItem(id ? this.getItem(id, false) : null, id ? GRIPS[id] : NO_GRIP);

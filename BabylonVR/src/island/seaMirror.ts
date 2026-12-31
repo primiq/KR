@@ -1,5 +1,8 @@
 import { type AbstractMesh, Color4, Constants, Frustum, Matrix, type Mesh, MirrorTexture, Plane, type Scene } from "@babylonjs/core";
 
+/** mirrored whatever their size and place, for now: what is drawn once behind the loading screen (castaway/render/parade.ts) */
+export const mirrorAnyway = new Set<AbstractMesh>();
+
 /** what is known about a mesh: `skip` never reflected, `ok` worth drawing at the moment, `far` its lighter copy */
 interface Verdict { skip: boolean; ok: boolean; far: AbstractMesh | null; next: number }
 
@@ -98,6 +101,7 @@ export class SeaMirror {
             this.verdicts.set(m, v);
         }
         if (v.skip) return null;
+        if (mirrorAnyway.has(m)) return m;
         // (looked at again a few times a second, not every time: sizes and distances change slowly)
         if (this.frame >= v.next) { v.next = this.frame + 8 + (m.uniqueId % 8); v.ok = this.worth(m); }
         if (!v.ok) return null;

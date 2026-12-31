@@ -459,6 +459,9 @@ export class PickupField {
 
     constructor(private readonly scene: Scene) {}
 
+    /** the shape of everything that can lie on the ground, before the first one is dropped (behind the loading screen) */
+    *warm(): Generator<void> { let i = 0; for (const id of Object.keys(PICKUP_STYLE)) { this.meshFor(id as ItemId); if (++i % 3 === 0) yield; } }
+
     private meshFor(id: ItemId | "frozen_log"): Inst {
         let m = this.meshes.get(id);
         if (m) return m;
