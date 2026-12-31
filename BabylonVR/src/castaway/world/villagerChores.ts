@@ -34,6 +34,42 @@ export function plantSpot(job: 'tree' | 'flowers', homes: HomeLike[], shelter: {
   return null;
 }
 
+/** a place to sleep in one of their houses (`home`: which house) */
+export interface Bed { x: number; y: number; z: number; yaw: number; kind: string; home: number }
+/** where one of them lies: which bed, the place in it, and how many share it */
+export interface Berth { bed: Bed; slot: number; of: number }
+/** who sleeps where: shared out evenly over the beds there are, in their own house if that is just as good. The elder first (the best place) */
+export function berths(beds: Bed[], homes: number): (Berth | null)[] {
+  const n = beds.map(() => 0), out: (Berth | null)[] = [null, null, null, null];
+  for (const i of [3, 0, 1, 2]) {
+    let best = -1; const score = (k: number) => n[k] * 2 + (beds[k].home === i % Math.max(1, homes) ? 0 : 1);
+    beds.forEach((b, k) => { if (n[k] < (b.kind === 'cat_bed' ? 1 : 4) && (best < 0 || score(k) < score(best))) best = k; });
+    if (best >= 0) out[i] = { bed: beds[best], slot: n[best]++, of: 0 };
+  }
+  for (const o of out) if (o) o.of = n[beds.indexOf(o.bed)];
+  return out;
+}
+/** where a sleeper's feet are in the bed's own frame (its head end is -Z): two by the pillow, two at the foot */
+export function berthAt(b: Berth, elder: boolean): P {
+  if (b.slot < 2) return [b.of === 1 ? 0 : b.slot ? 0.24 : -0.19, elder ? 0.17 : -0.18];
+  return [b.of === 3 ? 0 : b.slot === 2 ? -0.21 : 0.21, 0.88];
+}
+
+/** a wall or a floor somebody built, as something not to walk through */
+export interface Block { kind: string; x: number; z: number; L: number; axis: string }
+/** straight towards (tx, tz), but not into a wall, onto a floor, or into the water: how far they get, stopping `gap` metres short */
+export function comeUp(sx: number, sz: number, tx: number, tz: number, gap: number, blocks: Block[], ground: (x: number, z: number) => number): P {
+  const d = Math.hypot(tx - sx, tz - sz), ux = (tx - sx) / (d || 1), uz = (tz - sz) / (d || 1), on = (b: Block, x: number, z: number) => b.kind === 'foundation' && Math.max(Math.abs(b.x - x), Math.abs(b.z - z)) < 1.8;
+  const real = blocks.filter((b) => b.L === 0 && !on(b, sx, sz)); let x = sx, z = sz;
+  for (let k = 0.3; k <= d - gap; k += 0.3) {
+    const px = sx + ux * k, pz = sz + uz * k;
+    if (ground(px, pz) < 0.15) break;
+    if (real.some((b) => on(b, px, pz) || ((b.kind === 'wall' || b.kind === 'window' || b.kind === 'doorway') && (b.axis === 'x' ? Math.hypot(Math.max(0, Math.abs(b.x - px) - 1.5), b.z - pz) : Math.hypot(b.x - px, Math.max(0, Math.abs(b.z - pz) - 1.5))) < 0.5))) break;
+    x = px; z = pz;
+  }
+  return [x, z];
+}
+
 /** the way to the water: walking points from the village, the last one at the edge, and where the line goes in */
 export interface Trail { path: P[]; water: P; length: number }
 /**

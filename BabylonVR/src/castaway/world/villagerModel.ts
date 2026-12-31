@@ -158,6 +158,8 @@ export class Clay {
 /** a villager's body, jointed: what world/villagers.ts moves */
 export interface VillagerRig {
   root: THREE.Group; body: THREE.Group; head: THREE.Group; ears: THREE.Group[]; arms: THREE.Group[]; legs: THREE.Group[]; eyes: THREE.Group[];
+  /** a Mossling's eyelids: there when the eyes are shut (the elder's eyes close without) */
+  lids: THREE.Mesh[];
   /** the elder's stick (stands in his right hand) */
   stick: THREE.Group | null;
   /** head height (m), how far its hips are off the ground */
@@ -255,7 +257,14 @@ export function buildMossling(L: MossLook, lod: number): VillagerRig {
     A.sculpt([{ c: [0, -0.095, -0.035], r: [0.052, 0.026, 0.07] }, ...[-1, 0, 1].map((k): Blob => ({ c: [k * 0.031, -0.099, -0.1 + Math.abs(k) * 0.008], r: [0.0185, 0.018, 0.022] }))], 0.012, fine ? 0.009 : 0.014, (p) => mul(skin, 0.75 + 5 * Math.max(-0.05, p[1] + 0.1)));
     g.add(A.build()); return g;
   });
-  return { root, body, head, ears, arms, legs, eyes, stick: null, tall: 0.72, hip: 0.12, elder: false };
+  // (furry lids, with a line of lashes curving down: a sleeping smile)
+  const lids = [-1, 1].map((s) => {
+    const K = new Clay(), z = front(hf, s * 0.084, 0.152), fur = rgb(L.fur), rnd = dice(L.seed + 40 + s); K.egg([0.046, 0.047, 0.028], (p) => mul(fur, 1.0 + 0.16 * lumps(p, 30)), [s * 0.084, 0.152, z + 0.004], [0, -s * 0.3, 0], fine ? 20 : 12);
+    K.fur(0, K.idx.length, fine ? 260 : 90, fine ? 0.006 : 0.01, rnd, false, (_p, n) => (n[2] > -0.1 ? null : { len: 0.014, dir: [s * 0.3, -1, 0], col: mul(fur, 0.75 + rnd() * 0.4), lift: 0.2 }));
+    K.stick([0, 1, 2, 3, 4, 5, 6].map((k): V => { const u = k / 3 - 1; return [s * 0.084 + u * 0.031, 0.142 + u * u * 0.013, z - 0.027 + Math.abs(u) ** 2.4 * 0.012 + u * s * 0.008]; }), [0.0018, 0.0036, 0.0018], () => rgb('#2a1a10'), 5, 2);
+    const m = K.build(); m.visible = false; m.castShadow = false; head.add(m); return m;
+  });
+  return { root, body, head, ears, arms, legs, eyes, lids, stick: null, tall: 0.72, hip: 0.12, elder: false };
 }
 
 /** a small hand: a palm and four short fingers */
@@ -386,7 +395,7 @@ export function buildBarkbeard(lod: number): VillagerRig {
   const stick = at(0, 0, 0, root), S = new Clay();
   S.stick([[0.005, 0.5, 0], [-0.01, 0.43, 0.012], [0.014, 0.33, 0], [-0.008, 0.2, 0.01], [0.006, 0.09, -0.004], [0, 0, 0]], [0.021, 0.027, 0.02, 0.0215, 0.017, 0.016], (t, a) => mul(rgb('#6f4c30'), 0.7 + 0.35 * Math.abs(Math.sin(a * 2 + t * 14)) + 0.12 * Math.sin(a * 6)), fine ? 10 : 6, fine ? 6 : 3, 0.12);
   stick.add(S.build());
-  return { root, body, head, ears, arms, legs, eyes, stick, tall: 1.0, hip: 0.2, elder: true };
+  return { root, body, head, ears, arms, legs, eyes, lids: [], stick, tall: 1.0, hip: 0.2, elder: true };
 }
 
 // ---------------------------------------------------------------- their things: the bucket by the fire, the rod, what they carry

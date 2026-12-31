@@ -349,6 +349,7 @@ export class Game {
             const vl = this.villagers = new Villagers(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
             vl.say = (name, text) => this.hud.message(/^The /.test(name) ? `${name} ${text}` : `${name}: ${text}`);
             vl.voice = (x, y, z, high, glad) => this.sfx.at(x, y, z, () => this.sfx.mumble(high, glad));
+            vl.wow = (x, y, z, high, ooh) => this.sfx.at(x, y, z, () => this.sfx.wow(high, ooh));
             vl.pieces = () => { const out: Seen[] = []; for (const p of this.building.pieces) { const g = p.group.position; out.push({ kind: p.kind, x: g.x, z: g.z, H: p.H, L: p.L, axis: p.axis }); } return out; };
             vl.things = () => this.structures.list;
             vl.bag = { count: (id) => this.inv.count(id), take: (id, n) => { this.inv.remove(id, n); }, give: (id, n) => this.give(id, n), name: (id, n) => { const w = ITEMS[id].name.toLowerCase(); return n > 1 && /(sapling|orchid|pot|coconut|diamond|torch)$/.test(w) ? w + (w.endsWith("ch") ? "es" : "s") : w; } };
@@ -711,7 +712,7 @@ export class Game {
             this.sfx.denied();
             return;
         }
-        if (craft(this.inv, r)) { this.sfx.craft(); this.hud.gain(r.out, r.count); this.hud.crafted(r.out); }
+        if (craft(this.inv, r)) { this.villagers?.notice("craft"); this.sfx.craft(); this.hud.gain(r.out, r.count); this.hud.crafted(r.out); }
         else { this.hud.message(this.inv.canFit(r.out, r.count) < r.count ? "Inventory full" : "Missing materials"); this.sfx.denied(); }
     }
     private addFuel(n: number, kind?: "wood" | "coal") {
@@ -1213,7 +1214,7 @@ export class Game {
                 input.attackQueued = false;
                 if (!aim.ok) { hud.message(aim.reason || "Can’t build there"); this.sfx.denied(); }
                 else if (have < pc.cost) { hud.message(`You need ${pc.cost} wood`); this.sfx.denied(); }
-                else { this.inv.remove("wood", pc.cost); this.building.place(aim); this.sfx.place(); view.place(); this.vr.haptic?.(0.4); }
+                else { this.inv.remove("wood", pc.cost); this.building.place(aim); this.villagers?.notice("build"); this.sfx.place(); view.place(); this.vr.haptic?.(0.4); }
             }
             const hit = this.building.findPiece(eye, dir, 6);
             const toStone = this.vr.active ? "X" : input.touch ? "⟳" : this.keyLabel("R");
@@ -1438,6 +1439,7 @@ export class Game {
                 if (fa.why) { hud.message(fa.why); this.sfx.denied(); }
                 else {
                     this.flowers.plant(def.flower, fa.x, fa.y, fa.z);
+                    this.villagers?.notice("plant");
                     this.inv.takeAt(hud.selected, 1); this.sfx.place(); view.place();
                     this.resources.burst(new Vector3(fa.x, fa.y + 0.05, fa.z), "leaf", 4, 1.2);
                 }
@@ -1447,6 +1449,7 @@ export class Game {
                 if (sp.why) { hud.message(sp.why); this.sfx.denied(); }
                 else {
                     const p = this.saplings.plant(sp.x, sp.y, sp.z);
+                    if (p) this.villagers?.notice("plant");
                     if (!p) { hud.message("Too many young trees already"); this.sfx.denied(); }
                     else { this.inv.takeAt(hud.selected, 1); this.sfx.place(); view.place(); this.resources.burst(new Vector3(sp.x, sp.y + 0.1, sp.z), "wood", 6, 2); hud.message("Planted. It will take about a day to grow into a big tree."); }
                 }
@@ -1563,6 +1566,7 @@ export class Game {
     }
     private placeStructure(kind: PlaceKind, aim: PlaceAim) {
         const s = this.structures.place(kind, aim);
+        if (s) this.villagers?.notice("build");
         if (!s) return;
         this.inv.takeAt(this.hud.selected, 1);
         this.sfx.place();
@@ -1813,6 +1817,7 @@ export class Game {
         if (n.kind === "palm" || n.kind === "tree") this.resources.burst(t.point.add(new Vector3(0, 1.8 + Math.random() * 1.5, 0)), "leaf", 5);
         this.player.shake(fx === "wood" ? 0.22 : 0.3);
         this.sfx.hit(fx);
+        this.villagers?.notice("chop");
         const emptied = this.resources.take(n, fit, player.pos.x, player.pos.z, false, t.point);
         if (emptied && n.fall) this.sfx.creak();
         // felling a tree sometimes shakes a sapling loose

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ITEMS } from "../../src/castaway/game/items";
-import { findShore, JOBS, jobAt, passed, plantSpot } from "../../src/castaway/world/villagerChores";
+import { type Bed, berthAt, berths, comeUp, findShore, JOBS, jobAt, passed, plantSpot } from "../../src/castaway/world/villagerChores";
 import { type Furniture, GIFTS, type Seen, survey, SWAPS } from "../../src/castaway/world/villagers";
 
 const slab = (i: number, j: number, kind = "foundation", L = 0): Seen => ({ kind, x: i * 3 + 1.5, z: j * 3 + 1.5, H: 1, L, axis: "" });
@@ -41,6 +41,23 @@ describe("what the villagers ask for", () => {
     it("sees a house across the planet's seam", () => {
         const wrapTo = (v: number, to: number) => v - 840 * Math.round((v - to) / 840);
         expect(survey([...floor, ...five, door, ...roof].map((p) => ({ ...p, x: p.x - 840 })), [], 0, 0, wrapTo).homes).toHaveLength(1);
+    });
+});
+
+describe("beds and visits", () => {
+    const bed = (home: number, kind = "bed"): Bed => ({ x: home * 10, y: 0, z: 0, yaw: 0, kind, home });
+    it("all fit in one bed, and share more beds out evenly", () => {
+        expect(berths([], 1)).toEqual([null, null, null, null]);
+        const one = berths([bed(0)], 1); expect(one.map((b) => b?.of)).toEqual([4, 4, 4, 4]); expect(new Set(one.map((b) => b!.slot)).size).toBe(4); expect(one[3]!.slot).toBe(0);
+        expect(new Set(one.map((b, i) => berthAt(b!, i === 3).join())).size).toBe(4);
+        const two = berths([bed(0), bed(0)], 1); expect(two.map((b) => b?.of)).toEqual([2, 2, 2, 2]);
+        expect(berths([0, 1, 2, 3].map((h) => bed(h)), 4).map((b) => b!.bed.home)).toEqual([0, 1, 2, 3]);
+        expect(berths([bed(0, "cat_bed")], 1).filter(Boolean)).toHaveLength(1);
+    });
+    it("walk up to you, but not through a wall or into the sea", () => {
+        const flat = () => 5; expect(comeUp(0, 0, 10, 0, 2, [], flat)[0]).toBeCloseTo(7.8, 1);
+        const wall = { kind: "wall", x: 5, z: 0, L: 0, axis: "z" }; expect(comeUp(0, 0, 10, 0, 2, [wall], flat)[0]).toBeLessThan(4.6);
+        expect(comeUp(0, 5, 10, 5, 2, [wall], flat)[0]).toBeGreaterThan(7); expect(comeUp(0, 0, 10, 0, 2, [], (x) => 3 - x)[0]).toBeLessThan(3);
     });
 });
 

@@ -1350,11 +1350,11 @@ async function main() {
                     clock.dust = dk;
                     clock.dustDensity = 0.3 * (1 - storm.shelter) + 0.035 * storm.shelter;
                     player.slow = dk * (1 - storm.shelter);
-                    // (and on the island by day a soft breeze in the palms, coming and going in slow gusts: never silence)
+                    // (and outdoors by day the faintest breeze, coming and going in slow gusts: hardly there, the owner found more of it tiring)
                     const outside = !game.under.active && !player.cave && !player.underwater && inSeaWorld(player.pos.x, player.pos.z);
-                    const breeze = outside ? (0.05 + 0.045 * Math.sin(now / 5300) * Math.sin(now / 1900 + 1.3)) * (0.45 + 0.55 * clock.day) : 0;
-                    const w = Math.max(dk * (0.9 - 0.65 * storm.shelter), breeze);
-                    if (Math.abs(w - stormWind) > 0.004) { stormWind = w; game.sfx.setWind(w); }
+                    const breeze = outside ? 0.1 * (0.05 + 0.045 * Math.sin(now / 5300) * Math.sin(now / 1900 + 1.3)) * (0.45 + 0.55 * clock.day) : 0;
+                    const w = Math.max(dk * (0.35 - 0.25 * storm.shelter), breeze);
+                    if (Math.abs(w - stormWind) > 0.0006) { stormWind = w; game.sfx.setWind(w); }
                 }
                 if (desert.active !== was) { ocean.mesh.setEnabled(!desert.active); vegetation.setGrassDetail(desert.active ? 3 : 0); ocean.setMirrorLevel(desert.active ? OASIS_WATER : 0); }
                 clock.desert += ((desert.active ? 1 : 0) - clock.desert) * Math.min(1, dt * 2);
