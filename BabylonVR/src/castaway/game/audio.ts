@@ -269,25 +269,6 @@ export class Sfx {
   splash(strength = 1) { this.burst(0.35, 1300, 0.7, 0.2 * strength); this.burst(0.18, 3200, 1.5, 0.08 * strength); }
   /** Bob: a cartoon bonk when hit, a springy hop, a puff of smoke, and the stone's hum when touched */
   bonk() { this.tone(520, 0.12, 'square', 0.12, 0.45); this.burst(0.08, 900, 1.2, 0.35, 'lowpass'); }
-  /** a villager's small voice: a few soft syllables (high 0: the elder's, 1: a Mossling's), going up when it is glad */
-  mumble(high = 1, glad = false) { const f = high ? 520 : 150, n = 3 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) setTimeout(() => this.tone(f * (0.85 + Math.random() * 0.4 + (glad ? i * 0.12 : 0)), high ? 0.11 : 0.17, 'triangle', high ? 0.09 : 0.16, glad ? 1.35 : 0.8 + Math.random() * 0.5), i * (high ? 115 : 170)); }
-  /**
-   * A villager's "wooow!" (or a surprised "ooh!"): a small voice that glides up and down again while the mouth opens from "oo" to
-   * "ah" and closes, made of a buzzing tone through three narrow filters (the shapes of a mouth, a small one for a Mossling).
-   */
-  wow(high = 1, ooh = false) {
-    const c = this.ctx; if (!c || !this.master) return;
-    const t = c.currentTime + 0.02, k = 0.94 + Math.random() * 0.14, f = (high ? 390 : 135) * k, m = high ? 1.38 : 0.95, d = (ooh ? 0.5 : 0.85) * (high ? 1 : 1.2), vol = high ? 0.3 : 0.42;
-    const o = c.createOscillator(), o2 = c.createOscillator(), vib = c.createOscillator(), vg = c.createGain(), mix = c.createGain(), g = c.createGain();
-    o.type = 'sawtooth'; o2.type = 'triangle'; vib.frequency.value = 6.2; vg.gain.value = f * 0.022; vib.connect(vg);
-    for (const q of [o, o2]) { const F = q.frequency; F.setValueAtTime(f * 0.92, t); F.exponentialRampToValueAtTime(f * (ooh ? 1.55 : 1.75), t + d * 0.4); F.exponentialRampToValueAtTime(f * (ooh ? 1.25 : 0.95), t + d); vg.connect(F); }
-    // (the mouth: oo, ah, oo)
-    const open = ooh ? [370, 950, 2350] : [800, 1250, 2700], shut = [320, 760, 2250];
-    [1, 0.7, 0.16].forEach((amp, i) => { const b = c.createBiquadFilter(), a = c.createGain(); b.type = 'bandpass'; b.Q.value = [5, 7, 9][i]; const F = b.frequency; F.setValueAtTime(shut[i] * m, t); F.linearRampToValueAtTime(open[i] * m, t + d * 0.42); F.linearRampToValueAtTime(open[i] * m * 0.96, t + d * 0.58); F.linearRampToValueAtTime(shut[i] * m, t + d * 0.95); a.gain.value = amp; o.connect(b); b.connect(a); a.connect(mix); });
-    const soft = c.createGain(); soft.gain.value = 0.16; o2.connect(soft); soft.connect(mix);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol * 0.5, t + 0.07); g.gain.linearRampToValueAtTime(vol, t + d * 0.45); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-    mix.connect(g); g.connect(this.out ?? this.master); for (const q of [o, o2, vib]) { q.start(t); q.stop(t + d + 0.03); }
-  }
   hop(v = 1) { this.tone(260, 0.2, 'square', 0.07 * v, 3.2); }
   poof(v = 1) { this.burst(0.7, 700, 0.6, 0.5 * v, 'lowpass'); this.tone(90, 0.6, 'sine', 0.25 * v, 0.5); }
   hum(v = 1) { this.tone(110, 1.6, 'sine', 0.18 * v, 1.0); this.tone(165, 1.4, 'sine', 0.1 * v, 1.0); this.tone(220, 1.2, 'triangle', 0.05 * v, 1.0); }

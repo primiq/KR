@@ -348,8 +348,6 @@ export class Game {
         if (PLANET.on) {
             const vl = this.villagers = new Villagers(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
             vl.say = (name, text) => this.hud.message(/^The /.test(name) ? `${name} ${text}` : `${name}: ${text}`);
-            vl.voice = (x, y, z, high, glad) => this.sfx.at(x, y, z, () => this.sfx.mumble(high, glad));
-            vl.wow = (x, y, z, high, ooh) => this.sfx.at(x, y, z, () => this.sfx.wow(high, ooh));
             vl.pieces = () => { const out: Seen[] = []; for (const p of this.building.pieces) { const g = p.group.position; out.push({ kind: p.kind, x: g.x, z: g.z, H: p.H, L: p.L, axis: p.axis }); } return out; };
             vl.things = () => this.structures.list;
             vl.bag = { count: (id) => this.inv.count(id), take: (id, n) => { this.inv.remove(id, n); }, give: (id, n) => this.give(id, n), name: (id, n) => { const w = ITEMS[id].name.toLowerCase(); return n > 1 && /(sapling|orchid|pot|coconut|diamond|torch)$/.test(w) ? w + (w.endsWith("ch") ? "es" : "s") : w; } };

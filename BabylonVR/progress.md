@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-16 (villagers come to look and say wow, sleep in their beds; waves and wind almost silent)
+Last updated: 2027-01-17 (the villagers make no sounds)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-16): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-17): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,9 +82,11 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The villagers are silent (2027-01-17).** The owner did not like their made-up voices (they sounded like beeps, and nobody
+  could tell where they came from): `Sfx.mumble` and `Sfx.wow` are gone. They speak in text only. Do not add generated voices.
 - **Visits, beds, quiet sea and wind (2027-01-16).** `villagers.notice(deed)` (building, chopping, crafting, planting) is called from
   `game.ts`; every 2 to 4 minutes (twice as soon while you work) a free villager within 28 m walks up (`comeUp`: not through
-  walls, floors or water), says a line and `Sfx.wow()` (a small voice made of three mouth filters). Visits are local to each
+  walls, floors or water), and says a line. Visits are local to each
   player and not sent. Beds: `survey().beds`, `berths()` shares them out (elder first, own house if equal, a cat bed holds one),
   `berthAt()` is the place in the bed; `Folk.bunk` / `abed` lay them down. Mosslings have eyelids (`rig.lids`). No bed: the floor
   as before. **Ambient sound:** the owner finds waves and wind tiring, keep them almost silent. The constant wind was the

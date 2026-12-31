@@ -8,7 +8,7 @@
 // Trading waits until they have a house with a bed in it. They have jobs too (world/villagerChores.ts): Fern plants flowers, old
 // Barkbeard a tree a day, Pip and Tuft go fishing and bring the catch to the bucket by the fire, where anybody may take a fish.
 // What they plant is an ordinary flower or tree of the world, and only the host really plants it (and counts the fish).
-// When you are at something close by, one of them may walk over to look and go "wooow" (`notice`, `visitPlan`): that is for you
+// When you are at something close by, one of them may walk over to look and say "wooow" (`notice`, `visitPlan`): that is for you
 // alone, each player has their own visits. At night they lie in the beds of their houses: all four in one, or shared out.
 // By day they wander, sit about and forage, in the evening they sit round their ring of stones, at night they sleep. What each
 // does goes by the game's clock, so everybody playing together sees about the same.
@@ -224,7 +224,6 @@ export class Villagers {
   private rest: (Berth | null)[] = [null, null, null, null];
   /** visits: seconds to the next one, what you were last seen doing, when somebody last said wow */
   private visitT = 25; private saw: { kind: Deed; t: number } = { kind: 'look', t: -99 }; private wowed = -99;
-  wow: ((x: number, y: number, z: number, high: number, ooh: boolean) => void) | null = null;
   private known = false;
   private bub = bubble();
   private drawn: Need | 'gift' | '' = '';
@@ -248,8 +247,6 @@ export class Villagers {
   onTake: (() => void) | null = null;
   private spoke = 0;
   say: ((name: string, text: string) => void) | null = null;
-  /** a small voice at a place (0 the elder's, 1 a Mossling's) */
-  voice: ((x: number, y: number, z: number, high: number, glad: boolean) => void) | null = null;
   pieces: () => Iterable<Seen> = () => [];
   things: () => Iterable<Furniture> = () => [];
 
@@ -422,7 +419,7 @@ export class Villagers {
     const f = this.folk.find((q) => q.visit?.said); if (f && this.t - this.wowed > 8 && Math.random() < 0.45) this.exclaim(f, kind, false);
   }
   private exclaim(f: Folk, kind: Deed, aloud: boolean) {
-    this.wowed = this.t; f.glad = kind === 'look' ? 0.5 : 1.1; this.wow?.(f.x + this.group.position.x, f.y + f.R.tall * 0.8, f.z + this.group.position.z, f.R.elder ? 0 : 1, kind === 'look');
+    this.wowed = this.t; f.glad = kind === 'look' ? 0.5 : 1.1;
     if (aloud) { const w = WOWS[kind]; this.say?.(NAMES[f.i], f.R.elder ? w[1] : w[0][Math.floor(Math.random() * w[0].length)]); }
   }
   /** now and then somebody with nothing to do comes over to see what you are up to (sooner when you are building or chopping) */
@@ -483,7 +480,7 @@ export class Villagers {
         if (d > 0.7 && f.path.length === 1 && this.colliders.anyIn(nx, nz, nx, nz, 0.22) && this.floorAt(nx, nz) === null) { nx = f.x + (-dz / d) * 0.6 * dt; nz = f.z + (dx / d) * 0.6 * dt; }
         f.x = nx; f.z = nz;
       }
-    } else if (close) { if (f.doing !== 'fish') f.yaw = turn(f.yaw, Math.atan2(f.x - mx, f.z - mz), dt * 3.5); if (!vis && f.look < 0.05 && f.wave <= 0) { f.wave = 2.2; this.voice?.(f.x, f.y + 0.6, f.z, f.R.elder ? 0 : 1, false); } }
+    } else if (close) { if (f.doing !== 'fish') f.yaw = turn(f.yaw, Math.atan2(f.x - mx, f.z - mz), dt * 3.5); if (!vis && f.look < 0.05 && f.wave <= 0) { f.wave = 2.2; } }
     else if (f.yawTo !== null) f.yaw = turn(f.yaw, f.yawTo, dt * 3);
     f.look += ((close || vis?.said ? 1 : 0) - f.look) * Math.min(1, dt * 3);
     const c = Math.cos(this.place.yaw), s = Math.sin(this.place.yaw), rx = f.x - this.place.x, rz = f.z - this.place.z, gy = this.floorAt(f.x, f.z) ?? heightAt(f.x, f.z) + (Math.abs(rx * c - rz * s) < 1.1 && Math.abs(rx * s + rz * c) < 1.3 ? MAT - 0.02 : 0); f.y += (gy - f.y) * Math.min(1, dt * 9);
@@ -526,7 +523,7 @@ export class Villagers {
   private talk(f: Folk, swap = true) {
     const n = this.state.need, k = this.state.homes.length, more = n === 'walls' && this.state.left > 1 ? ` (${this.state.left} sides are still open)` : n === 'roof' && this.state.left > 1 ? ` (${this.state.left} tiles to go)` : '';
     const text = n === 'floor' && k > 0 ? (f.R.elder ? `Four of us, ${k === 1 ? 'one house' : `${k} houses`}, and somebody snores. ${NEXT[k] === 'Barkbeard' ? 'I would like one of my own.' : `Could ${NEXT[k]} have one too?`} Start with a Foundation near here.` : `We are a bit squashed! Could ${NEXT[k] === NAMES[f.i] ? 'I' : NEXT[k]} have a house too? A new Foundation, close by?`) : ASK[n][f.R.elder ? 1 : 0] + more;
-    this.say?.(NAMES[f.i], text); f.wave = 1.6; this.spoke = this.t; this.voice?.(f.x, f.y + 0.6, f.z, f.R.elder ? 0 : 1, n === 'none');
+    this.say?.(NAMES[f.i], text); f.wave = 1.6; this.spoke = this.t;
     if (!swap || !this.bag) return;
     // (no trade until they have a house with a bed: what they are up to, or the fish, instead)
     if (!this.state.bed) {
@@ -576,8 +573,8 @@ export class Villagers {
   }
   talkTo(i: number) { if (i === PAIL) { this.takeFish(); return; } const f = this.folk[i]; if (!f || this.t - this.spoke < 0.4) return; if (f.doing === 'sleep') { this.spoke = this.t; this.say?.(NAMES[i], f.R.elder ? 'Hrrrrm... five more minutes...' : 'Zzz... leaves... so many leaves...'); return; }
     const f0 = f, k = this.gift(), B = this.bag;
-    if (B && k >= 0) { this.got[k] = 1; this.spoke = this.t; f0.glad = 2; this.say?.(NAMES[i], GIFTS[k].text); for (const [id, n] of GIFTS[k].items) B.give(id, n); this.voice?.(f0.x, f0.y + 0.6, f0.z, f0.R.elder ? 0 : 1, true); this.onGive?.(false); return; }
-    if (B && this.ready(i)) { const [w, wn, g, gn] = this.offer(i); B.take(w, wn); B.give(g, gn); this.swaps[i]++; this.wait[i] = 24; f0.heard = -99; f0.glad = 1.4; this.spoke = this.t; this.say?.(NAMES[i], f0.R.elder ? 'A fair swap. Good hands, good heart.' : 'Oh, lovely! Thank you!'); this.voice?.(f0.x, f0.y + 0.6, f0.z, f0.R.elder ? 0 : 1, true); this.onGive?.(true); return; }
+    if (B && k >= 0) { this.got[k] = 1; this.spoke = this.t; f0.glad = 2; this.say?.(NAMES[i], GIFTS[k].text); for (const [id, n] of GIFTS[k].items) B.give(id, n); this.onGive?.(false); return; }
+    if (B && this.ready(i)) { const [w, wn, g, gn] = this.offer(i); B.take(w, wn); B.give(g, gn); this.swaps[i]++; this.wait[i] = 24; f0.heard = -99; f0.glad = 1.4; this.spoke = this.t; this.say?.(NAMES[i], f0.R.elder ? 'A fair swap. Good hands, good heart.' : 'Oh, lovely! Thank you!'); this.onGive?.(true); return; }
     this.talk(f);
   }
   get need() { return this.state.need; }

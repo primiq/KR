@@ -6,9 +6,13 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-17", title: "Quiet villagers",
+        items: ["The villagers no longer make beeping noises. They still wave, hop and tell you what they think, in words on the screen."],
+    },
+    {
         date: "2027-01-16", title: "Wooow!",
         items: [
-            "Build, chop or craft near the villagers and now and then one of them walks over to see what you are doing, and goes \"wooow!\" in a tiny voice.",
+            "Build, chop or craft near the villagers and now and then one of them walks over to see what you are doing, and says \"wooow!\"",
             "At night they sleep in their bed: all four snuggled up in one, or shared out if you build them more beds.",
             "The sound of the waves and the wind is now turned down to almost nothing.",
         ],
