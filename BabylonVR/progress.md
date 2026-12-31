@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-17 (the villagers make no sounds)
+Last updated: 2027-01-18 (villagers talk in speech bubbles above their heads)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-17): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-18): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,12 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Speech bubbles (2027-01-18).** What a villager says stands over its head, not in the messages. Each has a queue (`Folk.lines`,
+  `speak` / `hush` / `page`; E reads on), `Villagers.talking()` hands the lines and head positions to `ui/speech.ts`: a card each, in the world, on
+  every platform (the owner wants to see them only when looking at the villagers: no page elements, nothing at the screen's
+  edge). Sprites with `userData.solid` are alpha tested and write depth (`render/mirror.ts`): hidden behind trees and walls, and
+  no longer smeared by the lens; the villagers' wish bubble is one too.
+  `villagers.say` is only for a message with nobody there to say it (the empty bucket at night).
 - **The villagers are silent (2027-01-17).** The owner did not like their made-up voices (they sounded like beeps, and nobody
   could tell where they came from): `Sfx.mumble` and `Sfx.wow` are gone. They speak in text only. Do not add generated voices.
 - **Visits, beds, quiet sea and wind (2027-01-16).** `villagers.notice(deed)` (building, chopping, crafting, planting) is called from
@@ -126,7 +132,7 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
   meter has read once. The focus is the distance most looks round the middle agree on (it was an average, between a small
   thing and its background), follows about three times faster than the light, and has some slack so the whole subject is
   sharp. Checked by reading the meter against known distances: Low with every edge smoothing, Medium with contact shadows,
-  High with and without them. See-through things (the villagers' bubble) still take the blur of what is behind them.
+  High with and without them. See-through things still take the blur of what is behind them.
 - **The villagers' village (2027-01-12).** `survey()` now returns `homes` (finished houses, nearest first, at most 4): bed and
   light are asked for in the first only, then a new house until there is one each. Villager `i` lives in house `i % homes.length`.
   `GIFTS` (five, one villager gives them when you talk) and `SWAPS` (one a game day with each, in turn; talk to hear it, talk

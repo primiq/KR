@@ -6,6 +6,10 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-18", title: "Villagers talk in speech bubbles",
+        items: ["What a villager says now stands in a bubble above its head, out in the world: look at it to read it. If it has more to say, press E to read on."],
+    },
+    {
         date: "2027-01-17", title: "Quiet villagers",
         items: ["The villagers no longer make beeping noises. They still wave, hop and tell you what they think, in words on the screen."],
     },

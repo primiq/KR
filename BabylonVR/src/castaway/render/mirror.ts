@@ -1,4 +1,4 @@
-import { BoundingInfo, Color3, Constants, DynamicTexture, type Material, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, type Scene, StandardMaterial, Vector3 } from "@babylonjs/core";
+import { BoundingInfo, Color3, Constants, DynamicTexture, Material, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, type Scene, StandardMaterial, Vector3 } from "@babylonjs/core";
 import * as THREE from "three";
 import { meshFromThree } from "./geometry";
 import { VColorGlowPlugin } from "./vcGlow";
@@ -359,14 +359,17 @@ export class ThreeMirror {
             if (this.opts.tag) plane.metadata = { ...this.opts.tag };
             if (this.opts.group) plane.renderingGroupId = this.opts.group;
             if (this.opts.layerMask !== undefined) plane.layerMask = this.opts.layerMask;
-            const tex = new DynamicTexture("mirrorSpriteTex", img, { scene: this.scene });
+            // (`solid`: a card standing in the world, hidden by what is in front of it, with a depth of its own, so that the lens
+            //  keeps it as sharp as what it hangs over. The others lie over the picture)
+            const solid = !!s.userData.solid; if (solid) plane.renderingGroupId = 0;
+            const tex = new DynamicTexture("mirrorSpriteTex", img, this.scene, solid);
+            if (solid) tex.anisotropicFilteringLevel = 4;
             tex.hasAlpha = true;
             tex.update();
             const sm = new StandardMaterial("mirrorSpriteMat", this.scene);
             sm.disableLighting = true;
-            sm.emissiveTexture = tex;
-            sm.opacityTexture = tex;
-            sm.disableDepthWrite = true;
+            if (solid) { sm.diffuseTexture = tex; sm.useAlphaFromDiffuseTexture = true; sm.specularColor.set(0, 0, 0); sm.emissiveColor.set(1, 1, 1); sm.transparencyMode = Material.MATERIAL_ALPHATEST; sm.alphaCutOff = 0.5; plane.applyFog = false; }
+            else { sm.emissiveTexture = tex; sm.opacityTexture = tex; sm.disableDepthWrite = true; }
             sm.backFaceCulling = false;
             if (mat.blending === THREE.AdditiveBlending) sm.alphaMode = Constants.ALPHA_ADD;
             plane.material = sm;
