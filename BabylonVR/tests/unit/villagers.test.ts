@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ITEMS } from "../../src/castaway/game/items";
+import { findShore, JOBS, jobAt, passed, plantSpot } from "../../src/castaway/world/villagerChores";
 import { type Furniture, GIFTS, type Seen, survey, SWAPS } from "../../src/castaway/world/villagers";
 
 const slab = (i: number, j: number, kind = "foundation", L = 0): Seen => ({ kind, x: i * 3 + 1.5, z: j * 3 + 1.5, H: 1, L, axis: "" });
@@ -18,6 +19,8 @@ describe("what the villagers ask for", () => {
         expect(need(house, [bed])).toBe("light");
         expect(need(house, [bed, lantern])).toBe("floor");
         expect(need(house, [{ ...bed, x: 20 }])).toBe("bed");
+        // (they only trade once there is a house with a bed in it)
+        expect([survey(floor, [bed], 0, 0).bed, survey(house, [], 0, 0).bed, survey(house, [bed], 0, 0).bed]).toEqual([false, false, true]);
         expect(survey(house, [], 0, 0).homes[0]?.door).toEqual({ x: 7.5, z: 6, nx: 0, nz: 1 });
     });
     it("wants a house each, and stops at four", () => {
@@ -38,5 +41,35 @@ describe("what the villagers ask for", () => {
     it("sees a house across the planet's seam", () => {
         const wrapTo = (v: number, to: number) => v - 840 * Math.round((v - to) / 840);
         expect(survey([...floor, ...five, door, ...roof].map((p) => ({ ...p, x: p.x - 840 })), [], 0, 0, wrapTo).homes).toHaveLength(1);
+    });
+});
+
+describe("the villagers' jobs", () => {
+    const run = <T>(g: Generator<void, T>) => { let steps = 0; for (;;) { const q = g.next(); if (q.done) return { value: q.value, steps }; steps++; } };
+    it("nobody has two jobs at once, and all are done before the evening", () => {
+        for (let h = 0; h < 24; h += 0.1) for (let w = 0; w < 4; w++) expect(JOBS.filter((j) => j.who === w && h >= j.from && h < j.to).length).toBeLessThan(2);
+        expect(Math.max(...JOBS.map((j) => j.to))).toBeLessThan(18);
+        expect(jobAt(1, 23)).toBe(-1);
+    });
+    it("knows when the clock has gone past an hour, midnight and small steps back too", () => {
+        expect([passed(9, 10, 9.5), passed(9, 9.4, 9.5), passed(22, 6.4, 23), passed(22, 6.4, 7), passed(9.52, 9.5, 9.51), passed(9.4, 9.5, 9.5), passed(9.5, 9.6, 9.5)]).toEqual([true, false, true, false, false, true, false]);
+    });
+    it("plants trees back from the houses and flowers along the walls, never in the way in", () => {
+        const home = { cells: [{ x: 20, z: 0 }], door: { x: 20, z: 1.5, nx: 0, nz: 1 } };
+        for (let s = 0; s < 60; s++) {
+            const t = plantSpot("tree", [home], { x: 0, z: 0 }, s, () => true)!, f = plantSpot("flowers", [home], { x: 0, z: 0 }, s, () => true)!;
+            expect(Math.max(Math.abs(t[0] - 20), Math.abs(t[1]))).toBeGreaterThanOrEqual(4); expect(Math.hypot(t[0], t[1])).toBeGreaterThan(7);
+            expect(Math.hypot(f[0] - 20, f[1])).toBeLessThan(3.4); expect(Math.abs(f[0] - 20) < 0.9 && f[1] > 1.5).toBe(false);
+        }
+        expect(plantSpot("tree", [home], { x: 0, z: 0 }, 1, () => false)).toBeNull();
+    });
+    it("finds a dry way to the water, round what stands in it, a little at a time", () => {
+        // (sea to the east of x = 40, a wall across the straight way with a gap at the far end)
+        const ground = (x: number) => (40 - x) * 0.1, wall = (x: number, z: number) => Math.abs(x - 20) < 1.2 && z < 15;
+        const { value: t, steps } = run(findShore(0, 0, ground, wall));
+        expect(t).not.toBeNull(); expect(steps).toBeGreaterThan(5);
+        expect(ground(t!.water[0])).toBeLessThan(0); expect(ground(t!.path.at(-1)![0])).toBeGreaterThan(0.1);
+        for (let i = 1; i < t!.path.length; i++) for (let k = 0; k <= 10; k++) { const [a, b] = t!.path[i - 1], [c, d] = t!.path[i]; expect(wall(a + ((c - a) * k) / 10, b + ((d - b) * k) / 10)).toBe(false); }
+        expect(run(findShore(0, 0, () => 5, () => false, 40)).value).toBeNull();
     });
 });

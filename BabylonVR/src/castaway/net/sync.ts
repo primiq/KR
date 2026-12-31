@@ -74,6 +74,7 @@ export class WorldSync {
         game.doors.onToggle = (d) => session.sendEvent({ k: "dt", key: d.key, o: d.open ? 1 : 0, s: d.sign });
         game.doors.onRemove = (d) => session.sendEvent({ k: "dx", key: d.key });
         game.saplings.onPlant = (p) => session.sendEvent({ k: "pl", s: p.slot, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +p.rot.toFixed(2), a: Math.round(p.age) });
+        if (game.villagers) { game.villagers.remote = !session.isHost; game.villagers.onFish = (d) => session.sendEvent({ k: "vk", d }); }
         game.flowers.onPickWild = (i) => session.sendEvent({ k: "fw", i });
         game.flowers.onPlant = (p) => session.sendEvent({ k: "fa", n: p.nid, s: p.k, x: +p.x.toFixed(2), y: +p.y.toFixed(3), z: +p.z.toFixed(2), r: +p.rot.toFixed(2) });
         game.flowers.onUnplant = (p) => session.sendEvent({ k: "fd", n: p.nid });
@@ -237,6 +238,7 @@ export class WorldSync {
         structures.onPlace = structures.onRemove = structures.onFlag = null;
         this.game.under.onEvent = null;
         this.game.saplings.onPlant = null;
+        if (this.game.villagers) { this.game.villagers.remote = false; this.game.villagers.onFish = null; }
         this.game.paintings.onPlace = this.game.paintings.onRemove = this.game.paintings.onPaint = null;
         this.game.doors.onHang = this.game.doors.onToggle = this.game.doors.onRemove = null;
         this.game.flowers.onPickWild = this.game.flowers.onPlant = this.game.flowers.onUnplant = null;
@@ -374,6 +376,8 @@ export class WorldSync {
             case "we": if (!this.session.isHost && (e.s === 0 || e.s === 1 || e.s === 2)) g.weather?.setRemote(e.s, Number(e.l) || 0); break;
             case "bi": if (!this.session.isHost) g.bioTonight = !!e.v; break;
             case "pl": g.saplings.plant(e.x, e.y, e.z, { slot: e.s, rot: e.r, age: e.a, remote: true }); break;
+            // (fish into or out of the villagers' bucket: one taken by anybody, a catch only by the host)
+            case "vk": if (e.d === -1 || (from === 0 && typeof e.d === "number")) g.villagers?.addFish(Math.round(e.d), true); break;
             case "da": g.doors.hang(e.key, { open: !!e.o, sign: e.s, remote: true }); break;
             case "dt": { const d = g.doors.at(e.key); if (d) { g.doors.set(d, !!e.o, e.s, true); if (Math.hypot(g.player.pos.x - d.group.position.x, g.player.pos.z - d.group.position.z) < 20) g.sfx.creak(); } break; }
             case "dx": { const d = g.doors.at(e.key); if (d) g.doors.remove(d, true); break; }

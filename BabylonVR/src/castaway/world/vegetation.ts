@@ -338,6 +338,8 @@ export class Vegetation {
     readonly perches: { x: number; y: number; z: number; node: ResNode; palm: boolean }[] = [];
     /** planted trees (saplings): a pool of hidden instances and their nodes, added last so the canonical node indices never shift */
     static readonly PLANT_POOL = 12;
+    /** as many again of each kind for the villagers (planet only) */
+    static readonly VILLAGE_POOL = 9;
     readonly plantSlots: { kind: "palm" | "tree"; node: ResNode; used: boolean; set: (x: number, y: number, z: number, rot: number, scale: number) => void; clear: () => void }[] = [];
     private seat: { m: Inst; i: number; mat: THREE.Matrix4; x: number; z: number; g0: number; y0: number; decor: boolean; hidden: boolean }[] = [];
     private cullable: { mesh: Inst; c: THREE.Vector3; r: number; far: boolean; lod: number; kind?: string }[] = [];
@@ -1122,9 +1124,8 @@ export class Vegetation {
         }
 
         // ---- planted trees: a pool of instances (palms, jungle trees), hidden until a sapling is planted
-        for (const [kind, geo, mat, colR, wood] of [["palm", palmGeos[0], palmMat, 0.32, 55], ["tree", treeGeos[0], treeMat, 0.42, 95]] as const) {
-            const n = Vegetation.PLANT_POOL;
-            const mesh = new Inst(`planted_${kind}`, geo, mat, n, scene, shadows);
+        const plantPool = (n: number, tag: string) => { for (const [kind, geo, mat, colR, wood] of [["palm", palmGeos[0], palmMat, 0.32, 55], ["tree", treeGeos[0], treeMat, 0.42, 95]] as const) {
+            const mesh = new Inst(`planted_${kind}${tag}`, geo, mat, n, scene, shadows);
             for (let i = 0; i < n; i++) mesh.setMatrixAt(i, ZERO);
             mesh.instanceMatrix.needsUpdate = true;
             mesh.mesh.alwaysSelectAsActiveMesh = true;
@@ -1161,7 +1162,8 @@ export class Vegetation {
                 this.plantSlots.push(slot);
                 this.nodes.push(node);
             }
-        }
+        } };
+        plantPool(Vegetation.PLANT_POOL, "");
 
         // ---- the desert oasis (through the secret room's sand door, ~20 km off): palms to fell, berry bushes, bushes, a rocky
         //      outcrop by the pond and stones out in the sand, just like the island's (nodes appended after everything else)
@@ -1254,6 +1256,8 @@ export class Vegetation {
                 this.cullAt.x = 1e9;
             };
         }
+        // (room for the trees the planet's villagers plant, on top of the players' own. Last: saves know the slots and the nodes by number)
+        if (PLANET.on) plantPool(Vegetation.VILLAGE_POOL, "_village");
         this.setReach();
         for (const n of this.nodes) if (n.pool === undefined) this.nodeG0.set(n, heightAt(n.x, n.z));
     }

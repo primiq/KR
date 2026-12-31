@@ -5,6 +5,9 @@
 // house is closed (a floor, walls all round, a way in, a roof) they move in; pull it down and they go back to their leaves.
 // Then they would like a house each, up to four: a little village. What each player got from them (thank-you gifts, one swap a
 // day with each) is that player's own and goes in their character's save (`pack`).
+// Trading waits until they have a house with a bed in it. They have jobs too (world/villagerChores.ts): Fern plants flowers, old
+// Barkbeard a tree a day, Pip and Tuft go fishing and bring the catch to the bucket by the fire, where anybody may take a fish.
+// What they plant is an ordinary flower or tree of the world, and only the host really plants it (and counts the fish).
 // By day they wander, sit about and forage, in the evening they sit round their ring of stones, at night they sleep. What each
 // does goes by the game's clock, so everybody playing together sees about the same.
 import * as THREE from 'three';
@@ -12,7 +15,8 @@ import { heightAt, slopeAt } from './island';
 import { near, PLANET } from './planet';
 import type { ItemId } from '../game/items';
 import type { Collider, ColliderGrid } from './vegetation';
-import { buildBarkbeard, buildMossling, Clay, dice, MOSSLINGS, type VillagerRig } from './villagerModel';
+import { CATCH, findShore, FISH_MAX, FLOWERS_MAX, JOBS, jobAt, passed, plantSpot, type Trail, TREES } from './villagerChores';
+import { buildBarkbeard, buildBucket, buildCatch, buildLine, buildMossling, buildPosy, buildRod, buildSprig, Clay, dice, MOSSLINGS, ROD_TIP, type VillagerRig } from './villagerModel';
 
 type V = [number, number, number];
 /** a building piece as the villagers see it (kind, middle, how high its floor is) */
@@ -21,7 +25,7 @@ export interface Furniture { kind: string; x: number; y: number; z: number }
 export interface Home { cells: { x: number; z: number; H: number }[]; door: { x: number; z: number; nx: number; nz: number } }
 export type Need = 'floor' | 'walls' | 'door' | 'roof' | 'bed' | 'light' | 'none';
 
-const CELL = 3, REACH = 45;
+const CELL = 3, REACH = 45, SLEEP = ['bed', 'sleeping_bag', 'cat_bed'];
 const NAMES = ['Fern', 'Pip', 'Tuft', 'Barkbeard'];
 const ASK: Record<Need, [string, string]> = {
   floor: ['The ground is so wet under these leaves! Could you build us a Foundation close by? Our paws are too small.', 'My beard is damp and my knees creak. Build us a Foundation near here, big one, and we will never forget it.'],
@@ -55,8 +59,14 @@ export const GIFTS: { when: (homes: number, need: Need) => boolean; items: [Item
 /** the player's bag, as the villagers see it */
 export interface Bag { count: (id: ItemId) => number; take: (id: ItemId, n: number) => void; give: (id: ItemId, n: number) => void; name: (id: ItemId, n: number) => string }
 
-/** what stands near the shelter, and what the house still needs */
-export function survey(pieces: Seen[], things: Furniture[], sx: number, sz: number, wrapTo: (v: number, to: number) => number = (v) => v): { need: Need; homes: Home[]; left: number } {
+/** the world's own trees and flowers, for what the villagers plant (`tree` and `flower` are only used by the host) */
+export interface Garden {
+  trees: () => Iterable<{ x: number; z: number }>; treeOk: (x: number, z: number) => boolean; tree: (x: number, z: number) => void;
+  flowers: () => Iterable<{ x: number; z: number }>; flowerOk: (x: number, z: number) => boolean; flower: (kind: number, x: number, z: number) => void;
+}
+
+/** what stands near the shelter, and what the house still needs (`bed`: one of the houses has one) */
+export function survey(pieces: Seen[], things: Furniture[], sx: number, sz: number, wrapTo: (v: number, to: number) => number = (v) => v): { need: Need; homes: Home[]; left: number; bed: boolean } {
   const cells = new Map<string, { x: number; z: number; H: number }>(), walls: Seen[] = [], roofs: Seen[] = [], key = (x: number, z: number) => `${Math.round(x * 2)},${Math.round(z * 2)}`;
   for (const p0 of pieces) {
     const p = { ...p0, x: wrapTo(p0.x, sx), z: wrapTo(p0.z, sz) };
@@ -89,10 +99,11 @@ export function survey(pieces: Seen[], things: Furniture[], sx: number, sz: numb
   const far = (h: Home) => Math.round(Math.min(...h.cells.map((c) => Math.hypot(c.x - sx, c.z - sz))) * 10);
   homes.sort((a, b) => far(a) - far(b) || a.door.x - b.door.x || a.door.z - b.door.z); homes.length = Math.min(homes.length, HOUSES);
   const has = (h: Home, k: string[]) => things.some((t) => k.includes(t.kind) && h.cells.some((c) => Math.abs(wrapTo(t.x, sx) - c.x) < CELL / 2 + 0.2 && Math.abs(wrapTo(t.z, sz) - c.z) < CELL / 2 + 0.2 && Math.abs(t.y - c.H) < 2.6));
+  const bed = homes.some((h) => has(h, SLEEP));
   // (one bed and one light do for the first house; after that it is houses they want, not furniture)
-  if (homes.length === 1) { const h = homes[0]; if (!has(h, ['bed', 'sleeping_bag', 'cat_bed'])) return { need: 'bed', homes, left: 1 }; if (!has(h, ['lantern', 'torch'])) return { need: 'light', homes, left: 1 }; }
-  if (homes.length >= HOUSES) return { need: 'none', homes, left: 0 };
-  return best ? { need: best.need, homes, left: best.left } : { need: 'floor', homes, left: 1 };
+  if (homes.length === 1) { const h = homes[0]; if (!bed) return { need: 'bed', homes, left: 1, bed }; if (!has(h, ['lantern', 'torch'])) return { need: 'light', homes, left: 1, bed }; }
+  if (homes.length >= HOUSES) return { need: 'none', homes, left: 0, bed };
+  return best ? { need: best.need, homes, left: best.left, bed } : { need: 'floor', homes, left: 1, bed };
 }
 
 /** the clearing they live in: level ground in reach of the spawn, clear of trees and rocks (the same for everybody) */
@@ -152,6 +163,10 @@ function buildShelter(ground: (x: number, z: number) => number, fine: boolean): 
 }
 /** where the nests are in the shelter, and the ring of stones in front of it */
 const MAT = 0.13, BEDS: [number, number][] = [[-0.62, 0.55], [0.1, 0.72], [-0.6, -0.5], [0.6, -0.12]], RING: [number, number] = [0.3, -3.1];
+/** the fish bucket beside it, and where they stand to put a fish in */
+const BUCKET: [number, number] = [0.92, -3.72], BY_BUCKET: [number, number] = [1.35, -4.05];
+/** the bucket's number, where a villager's is 0 to 3 */
+const PAIL = 4;
 
 /** a round bubble over a head, with a picture of what they would like */
 function bubble(): { s: THREE.Sprite; draw: (n: Need | 'gift') => void } {
@@ -172,9 +187,13 @@ function bubble(): { s: THREE.Sprite; draw: (n: Need | 'gift') => void } {
   } };
 }
 
-type Doing = 'walk' | 'stand' | 'sit' | 'sleep' | 'forage' | 'wave';
-interface Folk { i: number; R: VillagerRig; x: number; y: number; z: number; yaw: number; path: [number, number][]; goal: string; then: Doing; yawTo: number | null; doing: Doing; v: number; step: number; ph: number; blink: number; look: number; sit: number; lie: number; wave: number; glad: number; heard: number }
+type Doing = 'walk' | 'stand' | 'sit' | 'sleep' | 'forage' | 'wave' | 'tend' | 'fish';
+/** a job being done: `job` its number in JOBS, how far along it is, where */
+interface Work { job: number; leg: 'go' | 'fish' | 'back' | 'drop' | 'over'; spot: [number, number]; from: [number, number]; t: number }
+interface Folk { i: number; R: VillagerRig; x: number; y: number; z: number; yaw: number; path: [number, number][]; goal: string; then: Doing; yawTo: number | null; doing: Doing; v: number; step: number; ph: number; blink: number; look: number; sit: number; lie: number; wave: number; glad: number; heard: number; patience: number; work: Work | null }
 
+/** how fast the fishers walk (m/s) */
+const TRIP = 1.15;
 const turn = (a: number, b: number, k: number) => { let d = b - a; d = Math.atan2(Math.sin(d), Math.cos(d)); return a + Math.max(-k, Math.min(k, d)); };
 
 export class Villagers {
@@ -185,15 +204,28 @@ export class Villagers {
   private shelter: THREE.Mesh | null = null;
   private cols: Collider[] = [];
   private t = 0; private lookT = 0; private made = 0;
-  private state: ReturnType<typeof survey> = { need: 'floor', homes: [], left: 1 };
+  private state: ReturnType<typeof survey> = { need: 'floor', homes: [], left: 1, bed: false };
   private known = false;
   private bub = bubble();
   private drawn: Need | 'gift' | '' = '';
   /** this player's own: gifts had, swaps made with each, hours until each swaps again */
   private got = GIFTS.map(() => 0); private swaps = [0, 0, 0, 0]; private wait = [0, 0, 0, 0];
   private hour = -1;
+  /** fish in the bucket (everybody's: the world's save and the host keep it) */
+  fish = 0;
+  /** a guest in somebody else's world: the host does the planting and the counting */
+  remote = false;
+  /** the bucket gained or lost some (for the others in the game) */
+  onFish: ((by: number) => void) | null = null;
+  garden: Garden | null = null;
+  private done = JOBS.map(() => false);
+  private trail: Trail | null = null; private seek: ReturnType<typeof findShore> | null = null; private seekFor = -1;
+  private bucket: ReturnType<typeof buildBucket> | null = null;
+  private props: { rod: THREE.Mesh; line: THREE.Mesh; float: THREE.Mesh; fish: THREE.Mesh; sprig: THREE.Mesh; posy: THREE.Mesh } | null = null;
+  private toldFish = false;
   bag: Bag | null = null;
   onGive: ((swap: boolean) => void) | null = null;
+  onTake: (() => void) | null = null;
   private spoke = 0;
   say: ((name: string, text: string) => void) | null = null;
   /** a small voice at a place (0 the elder's, 1 a Mossling's) */
@@ -213,21 +245,25 @@ export class Villagers {
     const R = i < 3 ? buildMossling(MOSSLINGS[i], this.fine ? 1 : 0) : buildBarkbeard(this.fine ? 1 : 0), p = this.out(...BEDS[i]);
     if (i < 3) R.root.scale.setScalar([1, 0.86, 0.94][i]);
     this.group.add(R.root);
-    this.folk.push({ i, R, x: p[0], y: heightAt(...p), z: p[1], yaw: this.place.yaw + i, path: [], goal: '', then: 'stand', yawTo: null, doing: 'stand', v: 0, step: 0, ph: i * 2.1, blink: 2 + i, look: 0, sit: 0, lie: 0, wave: 0, glad: 0, heard: -99 });
+    this.folk.push({ i, R, x: p[0], y: heightAt(...p), z: p[1], yaw: this.place.yaw + i, path: [], goal: '', then: 'stand', yawTo: null, doing: 'stand', v: 0, step: 0, ph: i * 2.1, blink: 2 + i, look: 0, sit: 0, lie: 0, wave: 0, glad: 0, heard: -99, patience: 0, work: null });
   }
 
   /** `hour`: the game's clock. `me`: your feet */
   update(dt: number, me: { x: number; y: number; z: number }, hour: number, away: boolean) {
     // (hours gone by, a night slept through too; a guest's clock set back a little is not a day)
-    if (this.hour >= 0) { const h = (hour - this.hour + 24) % 24; if (h < 20) for (let i = 0; i < 4; i++) this.wait[i] = Math.max(0, this.wait[i] - h); } this.hour = hour;
+    if (this.hour >= 0) { const h = (hour - this.hour + 24) % 24; if (h < 20) for (let i = 0; i < 4; i++) this.wait[i] = Math.max(0, this.wait[i] - h); }
+    if (this.hour >= 0 && this.hour !== hour) this.clockJobs(this.hour, hour); this.hour = hour;
     const gx = PLANET.on ? near(this.place.x, me.x) - this.place.x : 0, gz = PLANET.on ? near(this.place.z, me.z) - this.place.z : 0, mx = me.x - gx, mz = me.z - gz, far = Math.hypot(mx - this.place.x, mz - this.place.z);
     const on = !away && far < 190; this.group.visible = on; if (!on) return;
     this.group.position.set(gx, 0, gz); this.t += dt;
     // (made when you first come this way, one a frame)
     if (!this.shelter) {
-      const y0 = heightAt(this.place.x, this.place.z); this.shelter = buildShelter((x, z) => heightAt(...this.out(x, z)) - y0, this.fine); this.shelter.position.set(this.place.x, y0, this.place.z); this.shelter.rotation.y = this.place.yaw; this.group.add(this.shelter); return;
+      const y0 = heightAt(this.place.x, this.place.z); this.shelter = buildShelter((x, z) => heightAt(...this.out(x, z)) - y0, this.fine); this.shelter.position.set(this.place.x, y0, this.place.z); this.shelter.rotation.y = this.place.yaw; this.group.add(this.shelter); this.makeThings(); return;
     }
     if (this.made < 4) { this.spawnOne(this.made++); return; }
+    // (the way to the water: looked for a little each frame, and again when a new house stands in it)
+    if (this.seekFor !== this.state.homes.length && this.known) { this.seekFor = this.state.homes.length; this.seek = findShore(...this.out(0, -4.4), heightAt, (x, z) => this.colliders.anyIn(x, z, x, z, 0.45) || this.floorAt(x, z, 0.7) !== null); }
+    if (this.seek) { const q = this.seek.next(); if (q.done) { this.seek = null; this.trail = q.value; } }
     this.lookT -= dt;
     if (this.lookT <= 0) {
       this.lookT = 1; const was = this.state; this.state = survey([...this.pieces()], [...this.things()], this.place.x, this.place.z, PLANET.on ? near : undefined);
@@ -236,16 +272,19 @@ export class Villagers {
         for (const f of this.folk) f.glad = 3.2;
         const f = this.folk[(order.indexOf(this.state.need) + n) % 4]; if (far < 60) { if (n > w) this.say?.('The villagers', n === 1 ? 'are moving into their new house!' : n < HOUSES ? 'are sharing out the new house!' : 'have a house each now. It is a village!'); this.talk(f, false); }
       }
+      if (this.known && this.state.bed && !was.bed && far < 60) this.say?.('The villagers', 'have a bed at last! They would be happy to swap things with you now.');
       this.known = true;
     }
     const pic = this.gift() >= 0 ? 'gift' : this.state.need; if (this.drawn !== pic) { this.drawn = pic; this.bub.draw(pic); }
-    let who: Folk | null = null, wd = 7;
+    let who: Folk | null = null, wd = 7; const P = this.props!; for (const m of Object.values(P)) m.visible = false;
+    if (this.bucket) this.bucket.fish.forEach((m, i) => { m.visible = i < this.fish; });
     for (const f of this.folk) { f.R.root.visible = Math.hypot(f.x - mx, f.z - mz) < 85; this.live(f, Math.min(dt, 0.06), hour, mx, me.y, mz); const d = Math.hypot(f.x - mx, f.z - mz); if (f.doing !== 'sleep' && d < wd) { wd = d; who = f; } }
     const b = this.bub.s; b.visible = !!who; if (who) b.position.set(who.x, who.y + who.R.tall * who.R.root.scale.y + (who.R.elder ? 0.46 : 0.36) + 0.015 * Math.sin(this.t * 2), who.z);
   }
 
   /** what one of them is up to at this hour */
-  private plan(f: Folk, hour: number): { goal: string; to: [number, number]; then: Doing; yaw: number | null; inside: boolean } {
+  private plan(f: Folk, hour: number): { goal: string; to: [number, number]; then: Doing; yaw: number | null; inside: boolean; via?: [number, number][] } {
+    const w = this.workPlan(f, hour); if (w) return w;
     const hs = this.state.homes, n = hs.length, home = n ? hs[f.i % n] : null, night = hour >= 20 || hour < 6, slot = Math.floor(hour * 5 + f.i * 0.37), r = dice(slot * 31 + f.i * 101 + 7); r();
     if (night) {
       if (home) { const u = Math.floor(f.i / n), all = Math.ceil((4 - (f.i % n)) / n), m = home.cells.length, c = home.cells[u % m], q = Math.ceil(all / m), k = Math.floor(u / m), a = q > 1 ? (k / q) * 6.283 + 0.785 : 0, d = q > 1 ? 0.85 : 0; return { goal: `bed${c.x},${c.z}`, to: [c.x + Math.cos(a) * d, c.z + Math.sin(a) * d], then: 'sleep', yaw: a, inside: true }; }
@@ -261,13 +300,98 @@ export class Villagers {
     }
     return { goal: `out${slot}`, to: base, then: 'stand', yaw: null, inside: false };
   }
+  /** the shelter's bucket and what they carry, made with it */
+  private makeThings() {
+    const [x, z] = this.out(...BUCKET), b = this.bucket = buildBucket(FISH_MAX, this.fine); b.root.position.set(x, heightAt(x, z), z); b.root.rotation.y = this.place.yaw + 0.5; this.group.add(b.root);
+    const { line, float } = buildLine(); this.props = { rod: buildRod(this.fine), line, float, fish: buildCatch(this.fine), sprig: buildSprig(this.fine), posy: buildPosy(this.fine) };
+    for (const m of Object.values(this.props)) { m.visible = false; m.rotation.order = 'YXZ'; this.group.add(m); }
+  }
+  /** a job starts, or its time is up: whatever nobody was there to see gets done all the same */
+  private clockJobs(was: number, now: number) {
+    JOBS.forEach((j, i) => {
+      if (passed(was, now, j.from)) this.done[i] = false;
+      if (passed(was, now, j.to)) { if (!this.done[i] && this.known) this.finish(i, this.folk[j.who]?.work?.spot ?? null); this.done[i] = true; }
+    });
+  }
+  private round(l: Iterable<{ x: number; z: number }>, r: number) { let n = 0; for (const p of l) { const x = PLANET.on ? near(p.x, this.place.x) : p.x, z = PLANET.on ? near(p.z, this.place.z) : p.z; if (Math.hypot(x - this.place.x, z - this.place.z) < r) n++; } return n; }
+  /** where this job is to be done (null: nothing to do) */
+  private spotFor(i: number): [number, number] | null {
+    const G = this.garden, { job } = JOBS[i], hs = this.state.homes;
+    if (job === 'fish') return this.trail && this.fish < FISH_MAX ? this.trail.path[this.trail.path.length - 1] : null;
+    // (trees only once there is a house to plant them round, so that they never stand where the first one should go)
+    if (!G || (job === 'tree' && !hs.length)) return null;
+    const n = this.round(job === 'tree' ? G.trees() : G.flowers(), REACH + 12); if (n >= (job === 'tree' ? TREES : FLOWERS_MAX)) return null;
+    const free = (x: number, z: number) => !this.colliders.anyIn(x, z, x, z, job === 'tree' ? 1.7 : 0.35) && this.floorAt(x, z, 0.3) === null && heightAt(x, z) > 1.3 && slopeAt(x, z) < 0.5;
+    if (job === 'flowers') return plantSpot('flowers', hs, this.place, n * 7 + i + hs.length * 3, (x, z) => { const [bx, bz] = this.out(0, -3); return free(x, z) && Math.hypot(x - bx, z - bz) > 1.9 && G.flowerOk(x, z); });
+    const trees = [...G.trees()]; return plantSpot('tree', hs, this.place, n * 7 + hs.length * 3, (x, z) => free(x, z) && !trees.some((t) => Math.hypot(t.x - x, t.z - z) < 4.6) && G.treeOk(x, z));
+  }
+  /** a job is done (the host's word counts; `spot`: where they stood doing it) */
+  private finish(i: number, spot: [number, number] | null) {
+    this.done[i] = true; if (this.remote) return; const { job } = JOBS[i], G = this.garden;
+    if (job === 'fish') { if (this.trail) this.addFish(CATCH); return; }
+    const s = spot ?? this.spotFor(i); if (!s || !G) return;
+    if (job === 'tree') { if (G.treeOk(s[0], s[1])) G.tree(s[0], s[1]); return; }
+    const r = dice(Math.round(s[0] * 13 + s[1] * 7) & 0xffff), kind = [0, 1, 2, 4, 5, 6, 7, 3][Math.floor(r() * 7.4)]; r();
+    for (let k = 0; k < 3; k++) { const a = k * 2.1 + r(), x = s[0] + Math.cos(a) * 0.2, z = s[1] + Math.sin(a) * 0.2; if (G.flowerOk(x, z)) G.flower(kind, x, z); }
+  }
+  addFish(by: number, told = false) { const n = Math.max(0, Math.min(FISH_MAX, this.fish + by)), d = n - this.fish; this.fish = n; if (d && !told) this.onFish?.(d); return d; }
+
+  /** the job one of them is at, as a place to go and a thing to do there */
+  private workPlan(f: Folk, hour: number): ReturnType<Villagers['plan']> | null {
+    const i = jobAt(f.i, hour);
+    if (i < 0 || this.done[i]) { f.work = null; return null; }
+    if (!f.work || f.work.job !== i) { const s = this.spotFor(i); if (!s) { f.work = null; return null; } f.work = { job: i, leg: 'go', spot: s, from: [f.x, f.z], t: 0 }; }
+    const w = f.work, { job } = JOBS[i], goal = `job${i}${w.leg}`, face = (from: [number, number], to: [number, number]) => Math.atan2(from[0] - to[0], from[1] - to[1]);
+    if (w.leg === 'over') return null;
+    if (job !== 'fish') {
+      // (they stand a step back from it, on the side they come from)
+      const d = Math.hypot(w.from[0] - w.spot[0], w.from[1] - w.spot[1]) || 1, to: [number, number] = [w.spot[0] + ((w.from[0] - w.spot[0]) / d) * 0.5, w.spot[1] + ((w.from[1] - w.spot[1]) / d) * 0.5];
+      return { goal, to, then: 'tend', yaw: face(to, w.spot), inside: false };
+    }
+    const T = this.trail!, at = this.out(...BY_BUCKET);
+    if (w.leg === 'go' || w.leg === 'fish') return { goal: `job${i}go`, to: w.spot, then: 'fish', yaw: face(w.spot, T.water), inside: false, via: T.path.slice(0, -1) };
+    return { goal: `job${i}back`, to: at, then: 'tend', yaw: face(at, this.out(...BUCKET)), inside: false, via: T.path.slice(0, -1).reverse() };
+  }
+  /** they have got there: the job itself, a little at a time */
+  private workOn(f: Folk, dt: number, hour: number) {
+    const w = f.work; if (!w || f.path.length || f.doing !== f.then) return; w.t += dt;
+    const { job, to } = JOBS[w.job];
+    if (job === 'fish') {
+      if (w.leg === 'go') { w.leg = 'fish'; w.t = 0; }
+      // (home in good time: about 68 s to the hour)
+      else if (w.leg === 'fish') { if (w.t > 55 || (to - hour) * 68 < (this.trail?.length ?? 0) / TRIP + 14) { w.leg = 'back'; w.t = 0; f.glad = 1; } }
+      else if (w.leg === 'back') { w.leg = 'drop'; w.t = 0; }
+      else if (w.t > 2.2) { w.leg = 'over'; f.glad = 1.2; this.finish(w.job, w.spot); }
+    } else if (w.t > (job === 'tree' ? 8 : 6)) { w.leg = 'over'; f.glad = 1; this.finish(w.job, w.spot); }
+  }
+  /** what is in their paws: put where the hand is */
+  private carry(f: Folk) {
+    const w = f.work, P = this.props; if (!w || !P || w.leg === 'over' || !f.R.root.visible) return;
+    const { job } = JOBS[w.job], e = f.R.elder, sc = f.R.root.scale.y, B = f.R.body;
+    const put = (m: THREE.Mesh, k: number, pitch: number) => {
+      const A = f.R.arms[k], p = (e ? new THREE.Vector3(k ? 0.05 : -0.05, -0.345, -0.05) : new THREE.Vector3(k ? 0.033 : -0.033, -0.175, -0.03)).applyEuler(A.rotation).add(A.position).multiply(B.scale).applyEuler(B.rotation).add(B.position).multiplyScalar(sc).applyEuler(f.R.root.rotation).add(f.R.root.position);
+      m.visible = true; m.position.copy(p); m.rotation.set(pitch, f.yaw, 0);
+    };
+    if (job === 'tree') { if (w.t < 6.5) put(P.sprig, 0, 0); return; }
+    if (job === 'flowers') { if (w.t < 4.5) put(P.posy, 1, 0); return; }
+    const back = w.leg === 'back' || w.leg === 'drop'; put(P.rod, back ? 0 : 1, back || f.doing === 'walk' ? 0.35 : 0.06 * Math.sin(this.t * 0.8)); if (back) { if (w.leg === 'back' || w.t < 1.4) put(P.fish, 1, 0); return; }
+    if (w.leg !== 'fish' || !this.trail) return;
+    // (the line, from the tip to the float; now and then a bite pulls it under)
+    const bite = Math.max(0, Math.sin(this.t * 0.7 + 2)) ** 24, [wx, wz] = this.trail.water, tip = new THREE.Vector3(...ROD_TIP).applyEuler(P.rod.rotation).add(P.rod.position), end = new THREE.Vector3(wx + 0.05 * Math.sin(this.t * 0.6), 0.02 + 0.015 * Math.sin(this.t * 1.7) - bite * (0.05 + 0.03 * Math.sin(this.t * 14)), wz), d = tip.distanceTo(end);
+    P.float.visible = P.line.visible = true; P.float.position.copy(end); P.float.rotation.set(0.15 * Math.sin(this.t * 1.3), 0, 0.15 * Math.sin(this.t));
+    P.line.position.copy(tip); P.line.rotation.set(Math.asin((end.y + 0.06 - tip.y) / d), Math.atan2(tip.x - end.x, tip.z - end.z), 0); P.line.scale.z = d;
+  }
+
   /** the house a place is in */
   private homeAt(x: number, z: number): Home | null { return this.state.homes.find((h) => h.cells.some((c) => Math.abs(x - c.x) < CELL / 2 + 0.1 && Math.abs(z - c.z) < CELL / 2 + 0.1)) ?? null; }
   /** the floor of the house at a place (null: not on it) */
-  private floorAt(x: number, z: number): number | null { for (const h of this.state.homes) for (const c of h.cells) if (Math.abs(x - c.x) < CELL / 2 + 0.1 && Math.abs(z - c.z) < CELL / 2 + 0.1) return c.H; return null; }
+  private floorAt(x: number, z: number, pad = 0.1): number | null { for (const h of this.state.homes) for (const c of h.cells) if (Math.abs(x - c.x) < CELL / 2 + pad && Math.abs(z - c.z) < CELL / 2 + pad) return c.H; return null; }
 
   private live(f: Folk, dt: number, hour: number, mx: number, my: number, mz: number) {
-    const want = this.plan(f, hour), dme = Math.hypot(mx - f.x, mz - f.z), close = dme < 3.4 && Math.abs(my - f.y) < 2.5 && want.then !== 'sleep';
+    const want = this.plan(f, hour), dme = Math.hypot(mx - f.x, mz - f.z), busy = !!f.work && f.work.leg !== 'over';
+    // (at work they stop for you too, but not for ever)
+    f.patience = !busy || dme > 7 ? 0 : dme < 3.4 && f.path.length ? f.patience + dt : f.patience;
+    const close = dme < 3.4 && Math.abs(my - f.y) < 2.5 && want.then !== 'sleep' && f.patience < 5;
     if (want.goal !== f.goal) {
       f.goal = want.goal; f.then = want.then; f.yawTo = want.yaw; f.path = []; f.doing = 'walk';
       // (in and out of the house by its door; out of the shelter by its open end)
@@ -277,6 +401,9 @@ export class Villagers {
       else if (under(lx, lz) && want.goal !== 'nest') f.path.push(this.out(0, -1.9));
       if (to && from !== to) f.path.push(din(to, 1.6), din(to, -0.8));
       if (want.goal === 'nest' && !under(lx, lz)) f.path.push(this.out(0, -1.9));
+      // (far out by the water when the day ends: home the way they came)
+      const T = this.trail; if (T && !want.via && !from && Math.hypot(lx, lz) > 14) { let k = -1, bd = 7; T.path.forEach((p, q) => { const d = Math.hypot(p[0] - f.x, p[1] - f.z); if (d < bd) { bd = d; k = q; } }); if (k > 0) f.path.unshift(...T.path.slice(0, k + 1).reverse()); }
+      if (want.via) f.path.push(...want.via);
       f.path.push(want.to);
     }
     // ---- walking (they stop for you, turn round and wave)
@@ -285,17 +412,17 @@ export class Villagers {
       const [tx, tz] = f.path[0], dx = tx - f.x, dz = tz - f.z, d = Math.hypot(dx, dz);
       if (d < 0.12) { f.path.shift(); if (!f.path.length) f.doing = f.then; }
       else {
-        f.doing = 'walk'; f.yaw = turn(f.yaw, Math.atan2(-dx, -dz), dt * 5); const facing = Math.max(0, Math.cos(Math.atan2(-dx, -dz) - f.yaw)); v = (f.R.elder ? 0.6 : 0.85) * facing * Math.min(1, d * 3 + 0.3);
+        f.doing = 'walk'; f.yaw = turn(f.yaw, Math.atan2(-dx, -dz), dt * 5); const facing = Math.max(0, Math.cos(Math.atan2(-dx, -dz) - f.yaw)); v = (f.R.elder ? 0.6 : want.via ? TRIP : 0.85) * facing * Math.min(1, d * 3 + 0.3);
         let nx = f.x + (dx / d) * v * dt, nz = f.z + (dz / d) * v * dt;
         // (round a tree or a rock in the way)
         if (d > 0.7 && f.path.length === 1 && this.colliders.anyIn(nx, nz, nx, nz, 0.22) && this.floorAt(nx, nz) === null) { nx = f.x + (-dz / d) * 0.6 * dt; nz = f.z + (dx / d) * 0.6 * dt; }
         f.x = nx; f.z = nz;
       }
-    } else if (close) { f.yaw = turn(f.yaw, Math.atan2(f.x - mx, f.z - mz), dt * 3.5); if (f.look < 0.05 && f.wave <= 0) { f.wave = 2.2; this.voice?.(f.x, f.y + 0.6, f.z, f.R.elder ? 0 : 1, false); } }
+    } else if (close) { if (f.doing !== 'fish') f.yaw = turn(f.yaw, Math.atan2(f.x - mx, f.z - mz), dt * 3.5); if (f.look < 0.05 && f.wave <= 0) { f.wave = 2.2; this.voice?.(f.x, f.y + 0.6, f.z, f.R.elder ? 0 : 1, false); } }
     else if (f.yawTo !== null) f.yaw = turn(f.yaw, f.yawTo, dt * 3);
     f.look += ((close ? 1 : 0) - f.look) * Math.min(1, dt * 3);
     const c = Math.cos(this.place.yaw), s = Math.sin(this.place.yaw), rx = f.x - this.place.x, rz = f.z - this.place.z, gy = this.floorAt(f.x, f.z) ?? heightAt(f.x, f.z) + (Math.abs(rx * c - rz * s) < 1.1 && Math.abs(rx * s + rz * c) < 1.3 ? MAT - 0.02 : 0); f.y += (gy - f.y) * Math.min(1, dt * 9);
-    this.pose(f, dt, v, close, dme, my);
+    this.workOn(f, dt, hour); this.pose(f, dt, v, close, dme, my); this.carry(f);
   }
 
   private pose(f: Folk, dt: number, v: number, close: boolean, dme: number, my: number) {
@@ -303,7 +430,8 @@ export class Villagers {
     f.v += (v - f.v) * k; f.step += dt * (e ? 6.5 : 10) * Math.min(1, f.v / 0.5);
     f.sit += ((f.doing === 'sit' && !close ? 1 : 0) - f.sit) * Math.min(1, dt * 3.5); f.lie += ((f.doing === 'sleep' ? 1 : 0) - f.lie) * Math.min(1, dt * 2.5);
     f.wave = Math.max(0, f.wave - dt); f.glad = Math.max(0, f.glad - dt);
-    const go = Math.min(1, f.v / 0.5), s = Math.sin(f.step), breathe = Math.sin(t * (f.lie > 0.5 ? 1.3 : 2.1)), down = Math.max(f.sit, f.lie), forage = f.doing === 'forage' && !close ? 0.5 + 0.5 * Math.sin(t * 1.1) : 0, hop = f.glad > 0 ? Math.abs(Math.sin(f.glad * 7)) : 0;
+    const go = Math.min(1, f.v / 0.5), s = Math.sin(f.step), breathe = Math.sin(t * (f.lie > 0.5 ? 1.3 : 2.1)), down = Math.max(f.sit, f.lie), tend = f.doing === 'tend' && f.work?.leg !== 'over', forage = tend ? 0.72 + 0.28 * Math.sin(t * 4.5) : f.doing === 'forage' && !close ? 0.5 + 0.5 * Math.sin(t * 1.1) : 0,
+      job = f.work && f.work.leg !== 'over' ? JOBS[f.work.job].job : null, hop = f.glad > 0 ? Math.abs(Math.sin(f.glad * 7)) : 0;
     R.root.position.set(f.x, f.y + hop * (e ? 0.05 : 0.16) - down * R.hip * 0.62 * R.root.scale.y, f.z); R.root.rotation.set(0, f.yaw, 0);
     R.body.position.y = R.hip + Math.abs(s) * 0.014 * go; R.body.scale.set(1 + 0.012 * breathe, 1 + 0.008 * breathe, 1 + 0.016 * breathe);
     R.body.rotation.set(-0.06 * go - 0.42 * forage - 0.62 * f.lie, 0, (e ? 0.07 : 0.1) * s * go);
@@ -313,9 +441,9 @@ export class Villagers {
     for (let i = 0; i < 2; i++) {
       const sd = i ? 1 : -1, l = i ? -s : s;
       R.legs[i].rotation.set(l * 0.55 * go + down * 1.35, 0, down * sd * 0.22); R.legs[i].position.y = R.hip + Math.max(0, l) * 0.02 * go;
-      const wv = (sd < 0 && f.wave > 0) || f.glad > 0 ? Math.min(1, Math.max(f.wave, f.glad) * 3) : 0, held = e && sd > 0;
+      const wv = (sd < 0 && f.wave > 0) || f.glad > 0 ? Math.min(1, Math.max(f.wave, f.glad) * 3) : 0, held = e && sd > 0, hold = !job || tend ? 0 : job === 'fish' ? (sd > 0 ? 0.85 : f.work!.leg === 'back' ? 0.85 : 0) : sd > 0 !== e ? 0.95 : 0;
       // (arms swing against the legs, reach down when foraging, go up to wave; the elder's right hand keeps to his stick)
-      const rx = held ? 0.72 + 0.1 * s * go - 0.35 * f.lie : (-l * 0.5 * go + 0.25 + 0.7 * forage) * (1 - wv) + 0.5 * wv, rz = held ? 0.12 : sd * (0.1 + 0.05 * breathe) * (1 - wv) + sd * (2.35 + 0.35 * Math.sin(this.t * 11)) * wv, a = R.arms[i].rotation;
+      const rx = held ? 0.72 + 0.1 * s * go - 0.35 * f.lie : (hold > 0 ? hold + 0.04 * s * go : (-l * 0.5 * go + 0.25 + 0.7 * forage) * (1 - wv) + 0.5 * wv), rz = held ? 0.12 : sd * (0.1 + 0.05 * breathe) * (1 - wv) + sd * (2.35 + 0.35 * Math.sin(this.t * 11)) * (hold > 0 ? 0 : wv), a = R.arms[i].rotation;
       a.x += (rx - a.x) * Math.min(1, dt * 12); a.z += (rz - a.z) * Math.min(1, dt * 14);
       const E = R.ears[i].rotation; E.z = sd * (0.02 + 0.05 * Math.sin(t * 1.7 + i) - 0.12 * Math.abs(s) * go - 0.18 * f.lie + (e ? 0 : 0.16 * f.look) + 0.25 * hop + (Math.sin(t * 0.9 + i * 2) > 0.97 ? 0.2 : 0)); E.y = sd * 0.06 * Math.sin(t * 1.1);
     }
@@ -333,6 +461,13 @@ export class Villagers {
     const text = n === 'floor' && k > 0 ? (f.R.elder ? `Four of us, ${k === 1 ? 'one house' : `${k} houses`}, and somebody snores. ${NEXT[k] === 'Barkbeard' ? 'I would like one of my own.' : `Could ${NEXT[k]} have one too?`} Start with a Foundation near here.` : `We are a bit squashed! Could ${NEXT[k] === NAMES[f.i] ? 'I' : NEXT[k]} have a house too? A new Foundation, close by?`) : ASK[n][f.R.elder ? 1 : 0] + more;
     this.say?.(NAMES[f.i], text); f.wave = 1.6; this.spoke = this.t; this.voice?.(f.x, f.y + 0.6, f.z, f.R.elder ? 0 : 1, n === 'none');
     if (!swap || !this.bag) return;
+    // (no trade until they have a house with a bed: what they are up to, or the fish, instead)
+    if (!this.state.bed) {
+      const w = f.work && f.work.leg !== 'over' ? JOBS[f.work.job].job : null;
+      if (w) this.say?.(NAMES[f.i], w === 'fish' ? (f.work!.leg === 'back' || f.work!.leg === 'drop' ? 'Look what I caught! They go in the bucket by our fire.' : 'I am off fishing. Shh, or they hear us coming!') : w === 'flowers' ? 'I am planting flowers. A home needs flowers.' : 'A tree a day. My grandchildren will sit under this one.');
+      else if (this.fish > 0 && !this.toldFish) { this.toldFish = true; this.say?.(NAMES[f.i], 'Are you hungry? Take a fish from the bucket by our fire.'); }
+      return;
+    }
     const [w, wn, g, gn] = this.offer(f.i), B = this.bag;
     if (this.wait[f.i] > 0) { this.say?.(NAMES[f.i], 'Come back tomorrow and we can swap again.'); return; }
     this.say?.(NAMES[f.i], `And I would swap ${gn} ${B.name(g, gn)} for ${wn} ${B.name(w, wn)}${B.count(w) < wn ? ` (you have ${B.count(w)})` : ''}.`); f.heard = this.t;
@@ -341,9 +476,10 @@ export class Villagers {
   /** the next thank-you waiting for this player (-1: none) */
   private gift() { const h = this.state.homes.length; return this.known ? GIFTS.findIndex((g, i) => !this.got[i] && g.when(h, this.state.need)) : -1; }
   /** it has told you its swap just now, and you have what it wants */
-  private ready(i: number) { const [w, n] = this.offer(i); return !!this.bag && this.wait[i] <= 0 && this.t - this.folk[i].heard < 30 && this.bag.count(w) >= n; }
+  private ready(i: number) { const [w, n] = this.offer(i); return !!this.bag && this.state.bed && this.wait[i] <= 0 && this.t - this.folk[i].heard < 30 && this.bag.count(w) >= n; }
   /** what pressing E on it does now */
   hint(i: number): string {
+    if (i === PAIL) return this.fish > 0 ? 'take a fish' : 'look in';
     if (this.folk[i]?.doing === 'sleep') return 'listen'; if (this.gift() >= 0) return 'take the gift'; if (!this.folk[i] || !this.ready(i)) return 'talk';
     const [w, wn, g, gn] = this.offer(i), B = this.bag!; return `give ${wn} ${B.name(w, wn)} for ${gn} ${B.name(g, gn)}`;
   }
@@ -360,9 +496,18 @@ export class Villagers {
       const x = f.x + this.group.position.x - eye.x, y = f.y + f.R.tall * 0.6 - eye.y, z = f.z + this.group.position.z - eye.z, t = x * dir.x + y * dir.y + z * dir.z; if (t < 0.1 || t > reach) continue;
       if (Math.hypot(x - dir.x * t, (y - dir.y * t) * 0.8, z - dir.z * t) < 0.5 && (!best || t < best.dist)) best = { i: f.i, dist: t, name: NAMES[f.i], asleep: f.doing === 'sleep' };
     }
+    if (this.bucket) { const p = this.bucket.root.position, x = p.x + this.group.position.x - eye.x, y = p.y + 0.18 - eye.y, z = p.z + this.group.position.z - eye.z, t = x * dir.x + y * dir.y + z * dir.z; if (t > 0.1 && t < reach && Math.hypot(x - dir.x * t, y - dir.y * t, z - dir.z * t) < 0.26 && (!best || t < best.dist)) best = { i: PAIL, dist: t, name: this.fish > 0 ? `Fish bucket (${this.fish})` : 'Fish bucket', asleep: false }; }
     return best;
   }
-  talkTo(i: number) { const f = this.folk[i]; if (!f || this.t - this.spoke < 0.4) return; if (f.doing === 'sleep') { this.spoke = this.t; this.say?.(NAMES[i], f.R.elder ? 'Hrrrrm... five more minutes...' : 'Zzz... leaves... so many leaves...'); return; }
+  /** a fish out of the bucket: help yourself */
+  private takeFish() {
+    if (this.t - this.spoke < 0.4 || !this.bag) return; this.spoke = this.t;
+    if (this.fish < 1) { this.say?.('The bucket', 'is empty. Pip and Tuft go fishing by day.'); return; }
+    this.addFish(-1); this.bag.give('raw_fish', 1); this.onTake?.();
+    // (whoever is close by is happy about it)
+    const p = this.bucket!.root.position, f = this.folk.find((q) => q.doing !== 'sleep' && Math.hypot(q.x - p.x, q.z - p.z) < 5); if (f) { f.wave = 1.6; if (!this.toldFish) { this.toldFish = true; this.say?.(NAMES[f.i], f.R.elder ? 'Eat, eat. There are more where that came from.' : 'Take as many as you like! I will catch more.'); } }
+  }
+  talkTo(i: number) { if (i === PAIL) { this.takeFish(); return; } const f = this.folk[i]; if (!f || this.t - this.spoke < 0.4) return; if (f.doing === 'sleep') { this.spoke = this.t; this.say?.(NAMES[i], f.R.elder ? 'Hrrrrm... five more minutes...' : 'Zzz... leaves... so many leaves...'); return; }
     const f0 = f, k = this.gift(), B = this.bag;
     if (B && k >= 0) { this.got[k] = 1; this.spoke = this.t; f0.glad = 2; this.say?.(NAMES[i], GIFTS[k].text); for (const [id, n] of GIFTS[k].items) B.give(id, n); this.voice?.(f0.x, f0.y + 0.6, f0.z, f0.R.elder ? 0 : 1, true); this.onGive?.(false); return; }
     if (B && this.ready(i)) { const [w, wn, g, gn] = this.offer(i); B.take(w, wn); B.give(g, gn); this.swaps[i]++; this.wait[i] = 24; f0.heard = -99; f0.glad = 1.4; this.spoke = this.t; this.say?.(NAMES[i], f0.R.elder ? 'A fair swap. Good hands, good heart.' : 'Oh, lovely! Thank you!'); this.voice?.(f0.x, f0.y + 0.6, f0.z, f0.R.elder ? 0 : 1, true); this.onGive?.(true); return; }

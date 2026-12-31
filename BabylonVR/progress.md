@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-14 (no stutter after Play, on item switches or when a tree falls; fewer pixels when the card is slow)
+Last updated: 2027-01-15 (the villagers plant trees and flowers and go fishing; no trade before a house with a bed)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-14): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-15): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,15 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The villagers' jobs (2027-01-15).** No swaps, and no talk of them, until one of their houses has a bed (`survey().bed`).
+  `world/villagerChores.ts` (no scene in it, tested) says who does what when (`JOBS`): Fern plants three flowers twice a day,
+  Barkbeard a tree a day once there is a house, Pip (morning) and Tuft (afternoon) bring home two fish each. Limits: 9 trees and
+  42 flowers within 57 m, 6 fish in the bucket. `findShore` looks for the way to the water a little each frame, and again
+  when a house is added. What they plant are ordinary saplings and flowers, so they save, sync, grow and can be cut or picked;
+  `Vegetation.VILLAGE_POOL` adds room for 9 more planted trees of each kind on the planet (after all others: saves go by number).
+  Only the host plants and counts (`villagers.remote` for guests). The bucket is the world's: `vfish` in the save, event `vk`
+  (a change of -1 from anybody, a catch only from the host). A job nobody was near enough to see counts as done when its time is
+  up, if the village was seen this session. The bucket is number 4 in `target` / `hint` / `talkTo`.
 - **No first-time stalls (2027-01-14).** Shaders were built when a thing first showed, during play. The largest cause: the hand
   torch's light (`handLight`) went by a list of meshes that was empty while loading, so it lit everything; every shader was
   built for 8 lights, then built again for 7 once the game ran. It now goes by a layer bit only the hands have (0x20000000; the
@@ -788,7 +797,7 @@ Plan and state:
    puppet's VR arms reach the controllers and Bora follows; his fingers close when the puppet's hand is a fist.
 
 ## Next: more for the little villagers (planned with the owner)
-- Done: four villagers, the shelter, a house each, gifts, daily swaps (see Recent work).
+- Done: four villagers, the shelter, a house each, gifts, daily swaps, jobs (trees, flowers, fishing) (see Recent work).
 - Next ideas: more kinds of creature, furniture wishes per house, a lit fire in their ring at night. No real AI chat
   (cost, delay, safety): routines and short lines.
 

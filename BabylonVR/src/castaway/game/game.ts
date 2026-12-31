@@ -347,11 +347,18 @@ export class Game {
         this.druids.say = (t) => this.hud.message(t);
         if (PLANET.on) {
             const vl = this.villagers = new Villagers(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
-            vl.say = (name, text) => this.hud.message(name === "The villagers" ? `${name} ${text}` : `${name}: ${text}`);
+            vl.say = (name, text) => this.hud.message(/^The /.test(name) ? `${name} ${text}` : `${name}: ${text}`);
             vl.voice = (x, y, z, high, glad) => this.sfx.at(x, y, z, () => this.sfx.mumble(high, glad));
             vl.pieces = () => { const out: Seen[] = []; for (const p of this.building.pieces) { const g = p.group.position; out.push({ kind: p.kind, x: g.x, z: g.z, H: p.H, L: p.L, axis: p.axis }); } return out; };
             vl.things = () => this.structures.list;
             vl.bag = { count: (id) => this.inv.count(id), take: (id, n) => { this.inv.remove(id, n); }, give: (id, n) => this.give(id, n), name: (id, n) => { const w = ITEMS[id].name.toLowerCase(); return n > 1 && /(sapling|orchid|pot|coconut|diamond|torch)$/.test(w) ? w + (w.endsWith("ch") ? "es" : "s") : w; } };
+            vl.garden = {
+                trees: () => this.saplings.list, treeOk: (x, z) => !this.saplings.check(x, z) && this.saplings.free(x, z),
+                tree: (x, z) => { const y = heightAt(x, z); if (this.saplings.plant(x, y, z) && Math.hypot(this.player.pos.x - x, this.player.pos.z - z) < 40) this.resources.burst(new Vector3(x, y + 0.1, z), "wood", 6, 2); },
+                flowers: () => this.flowers.planted, flowerOk: (x, z) => !this.flowers.check(x, z),
+                flower: (k, x, z) => { this.flowers.plant(k, x, heightAt(x, z), z); },
+            };
+            vl.onTake = () => this.sfx.pickup();
             vl.onGive = () => { this.sfx.craft(); this.vr.haptic?.(0.6); };
             this.building.keepOut = { x: vl.place.x, z: vl.place.z, r: 4.2, why: "This is the villagers' shelter: build a little further away" };
         }

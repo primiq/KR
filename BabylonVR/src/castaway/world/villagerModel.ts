@@ -388,3 +388,76 @@ export function buildBarkbeard(lod: number): VillagerRig {
   stick.add(S.build());
   return { root, body, head, ears, arms, legs, eyes, stick, tall: 1.0, hip: 0.2, elder: true };
 }
+
+// ---------------------------------------------------------------- their things: the bucket by the fire, the rod, what they carry
+/** a little fish lying along Z (nose at -Z), `len` long, set down at `at` and turned by `rot` */
+function fishInto(C: Clay, len: number, at: V, rot: V, fine: boolean) {
+  const T = new Clay(), back = rgb('#39474a'), side = rgb('#838d8c'), belly = rgb('#c2c0b4'), n = fine ? 16 : 9;
+  T.egg([0.13, 0.2, 0.42], (p) => mul(mixC(mixC(belly, side, step(-0.13, 0.0, p[1])), back, step(0.02, 0.12, p[1])), 0.9 + 0.12 * Math.sin(p[2] * 60) * Math.sin(p[1] * 70)), [0, 0, -0.08], [0, 0, 0], n);
+  const fin = (pts: V[], w: number) => T.leaf(pts, [1, 0, 0], (t) => w * (0.35 + 0.65 * t), 0, (t) => mul(back, 1 + 0.35 * t), 3);
+  fin([[0, 0.0, 0.28], [0, 0.07, 0.4], [0, 0.17, 0.52]], 0.06); fin([[0, 0.0, 0.28], [0, -0.07, 0.4], [0, -0.17, 0.52]], 0.06); fin([[0, 0.17, -0.12], [0, 0.23, -0.02], [0, 0.25, 0.09]], 0.05);
+  for (const s of [-1, 1]) { T.egg([0.012, 0.034, 0.034], rgb('#f4efd8'), [s * 0.09, 0.05, -0.34], [0, s * -0.35, 0], 8); T.egg([0.01, 0.022, 0.022], rgb('#14110e'), [s * 0.1, 0.05, -0.343], [0, s * -0.35, 0], 8); }
+  const M = new THREE.Matrix4().compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2], 'YXZ')), new THREE.Vector3(len, len, len)), R = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().extractRotation(M)), v = new THREE.Vector3(), o = C.pos.length / 3;
+  for (let i = 0; i < T.pos.length; i += 3) { v.set(T.pos[i], T.pos[i + 1], T.pos[i + 2]).applyMatrix4(M); C.pos.push(v.x, v.y, v.z); v.set(T.nor[i], T.nor[i + 1], T.nor[i + 2]).applyMatrix3(R).normalize(); C.nor.push(v.x, v.y, v.z); C.col.push(T.col[i], T.col[i + 1], T.col[i + 2]); }
+  for (const k of T.idx) C.idx.push(k + o);
+}
+
+/** the bucket beside their fire: staves, two rope hoops, a rope handle; `fish` are the ones standing in it, to show or hide */
+export function buildBucket(max: number, fine: boolean): { root: THREE.Group; fish: THREE.Mesh[] } {
+  const root = new THREE.Group(), C = new Clay(); root.userData.rig = true; const wood = ['#8a6a45', '#7a5c3a', '#96764f', '#6f5334'].map(rgb), N = 13, H = 0.27, R0 = 0.125, R1 = 0.165, rope = rgb('#b59a66');
+  const st = (a: number) => { const k = ((a / 6.2832) * N + N * 4) % N, f = k % 1, c = wood[(Math.floor(k) * 7) % 4]; return mul(c, (f < 0.09 || f > 0.91 ? 0.45 : 1) * (0.9 + 0.13 * Math.sin(k * 41))); };
+  const ring = (y0: number, r0: number, y1: number, r1: number, inside: boolean, dark: number) => { const g = new THREE.CylinderGeometry(r1, r0, y1 - y0, fine ? 52 : 26, 1, true); if (inside) { const ix = g.index!; for (let i = 0; i < ix.count; i += 3) { const b = ix.getX(i + 1); ix.setX(i + 1, ix.getX(i + 2)); ix.setX(i + 2, b); } const nn = g.attributes.normal; for (let i = 0; i < nn.count; i++) nn.setXYZ(i, -nn.getX(i), -nn.getY(i), -nn.getZ(i)); } C.add(g, (p) => mul(st(Math.atan2(p[2], p[0])), dark), [0, (y0 + y1) / 2, 0]); };
+  ring(-0.04, R0, H, R1, false, 1); ring(0.02, R0 - 0.02, H, R1 - 0.017, true, 0.6);
+  { const g = new THREE.RingGeometry(R1 - 0.017, R1, fine ? 52 : 26); g.rotateX(-Math.PI / 2); C.add(g, (p) => mul(st(Math.atan2(p[2], p[0])), 1.15), [0, H, 0]); }
+  // (the water in it, dark, not quite to the brim)
+  { const g = new THREE.CircleGeometry(R1 - 0.022, 20); g.rotateX(-Math.PI / 2); C.add(g, rgb('#2c4a50'), [0, H * 0.78, 0]); }
+  for (const y of [0.055, 0.205]) for (const d of [0, 0.014]) C.add(new THREE.TorusGeometry(R0 + ((R1 - R0) * (y + 0.04)) / (H + 0.04) + 0.004, 0.0085, 5, fine ? 30 : 16), mul(rope, 0.9 - d * 12), [0, y + d, 0], [Math.PI / 2, 0, 0]);
+  const hoop: V[] = []; for (let i = 0; i <= 6; i++) { const a = (i / 6) * Math.PI; hoop.push([Math.cos(a) * (R1 + 0.006), H - 0.02 + Math.sin(a) * 0.05, 0.03 + Math.sin(a) * (R1 + 0.02)]); }
+  C.stick(hoop, [0.009, 0.009], (t, a) => mul(rope, 0.8 + 0.25 * Math.sin(t * 90 + a)), 6, 3);
+  root.add(C.build());
+  const fish: THREE.Mesh[] = [], r = dice(31);
+  for (let i = 0; i < max; i++) {
+    const F = new Clay(), a = i * 2.4 + 0.3, d = i === 0 ? 0.01 : 0.058 + r() * 0.012, up = i % 3 !== 1;
+    // (some head up, some tail up, leaning on the rim)
+    fishInto(F, 0.2 + r() * 0.04, [Math.cos(a) * d * 1.25, H * 0.78 + 0.05 + r() * 0.03, Math.sin(a) * d * 1.25], [(up ? 1 : -1) * (1.25 - r() * 0.2), -a - Math.PI / 2 + (up ? 0 : Math.PI), r() * 0.5], fine);
+    const m = F.build(); m.visible = false; root.add(m); fish.push(m);
+  }
+  return { root, fish };
+}
+
+/** the end of the rod, from the hand that holds it */
+export const ROD_TIP: V = [0, 0.62, -1.02];
+/** a stick with a bend in it, held at the origin */
+export function buildRod(fine: boolean): THREE.Mesh {
+  const C = new Clay(), wood = rgb('#7b5b3a');
+  C.stick([[0, -0.1, 0.16], [0.004, 0.0, 0.0], [-0.006, 0.26, -0.4], [0.004, 0.48, -0.75], ROD_TIP], [0.013, 0.0125, 0.0095, 0.0065, 0.0035], (t, a) => mul(wood, 0.75 + 0.3 * Math.abs(Math.sin(a * 2 + t * 25)) + (Math.sin(t * 38) > 0.93 ? 0.35 : 0)), fine ? 8 : 5, fine ? 5 : 3, 0.12);
+  for (let i = 0; i < 3; i++) C.add(new THREE.TorusGeometry(0.0145, 0.0035, 4, 10), rgb('#b59a66'), [0, 0.012 + i * 0.008, -0.018 - i * 0.012], [0.55, 0, 0]);
+  return C.build();
+}
+/** the line (one metre along -Z, stretched to fit) and the float at its end */
+export function buildLine(): { line: THREE.Mesh; float: THREE.Mesh } {
+  const L = new Clay(), F = new Clay(); L.stick([[0, 0, 0], [0, 0, -0.5], [0, 0, -1]], [0.0022, 0.0022], () => rgb('#d8d4c4'), 3, 1); const line = L.build(); line.castShadow = false;
+  F.egg([0.026, 0.034, 0.026], (p) => (p[1] > 0.004 ? rgb('#c8402c') : rgb('#efe9d8')), [0, 0, 0], [0, 0, 0], 12); F.stick([[0, 0.03, 0], [0, 0.075, 0]], [0.004, 0.003], () => rgb('#3b2c1e'), 4, 1);
+  return { line, float: F.build() };
+}
+/** the catch: two fish on a loop of string, hanging from the hand */
+export function buildCatch(fine: boolean): THREE.Mesh {
+  const C = new Clay(), s = rgb('#b59a66'); C.stick([[0, 0.01, 0], [0.03, -0.04, 0], [0.04, -0.08, -0.01]], [0.003, 0.003], () => s, 4, 2); C.stick([[0, 0.01, 0], [-0.025, -0.03, 0.01], [-0.034, -0.06, 0.01]], [0.003, 0.003], () => s, 4, 2);
+  fishInto(C, 0.18, [0.04, -0.155, -0.005], [1.5, 0.5, 0], fine); fishInto(C, 0.155, [-0.034, -0.125, 0.01], [1.45, -0.7, 0], fine); return C.build();
+}
+/** a young tree with its ball of earth, and a little bunch of flowers, both held at the stem */
+export function buildSprig(fine: boolean): THREE.Mesh {
+  const C = new Clay(), r = dice(9), g = ['#5d8a34', '#6f9c3e', '#4c7429'].map(rgb);
+  C.stick([[0, -0.07, 0], [0.004, 0.06, 0], [-0.006, 0.2, 0]], [0.008, 0.006, 0.003], () => rgb('#6b5136'), 5, 2); C.sculpt([{ c: [0, -0.09, 0], r: [0.042, 0.036, 0.042] }], 0.01, 0.016, (p) => mul(rgb('#5a4029'), 0.75 + 0.4 * Math.abs(Math.sin(p[0] * 160 + p[1] * 210))));
+  for (let i = 0; i < (fine ? 11 : 7); i++) { const a = i * 2.4, y = 0.05 + i * 0.014, l = 0.085 - i * 0.003, c = g[Math.floor(r() * 3)]; C.leaf([[0, y, 0], [Math.cos(a) * l * 0.55, y + 0.035, Math.sin(a) * l * 0.55], [Math.cos(a) * l, y + 0.03, Math.sin(a) * l]], [0, 1, 0.01], (t) => 0.021 * Math.sin(0.3 + t * 2.7), 0.2, (t, q) => mul(c, (q === 0 ? 0.8 : 1.05) * (0.8 + 0.4 * t)), 4); }
+  return C.build();
+}
+export function buildPosy(fine: boolean): THREE.Mesh {
+  const C = new Clay(), cs = ['#f3efe4', '#d9402f', '#5a6fd8', '#e8559a', '#f6c840'].map(rgb), green = rgb('#55802f');
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.257, d = i ? 0.045 : 0, x = Math.cos(a) * d, z = Math.sin(a) * d, y = 0.13 + (i % 2) * 0.025; C.stick([[0, -0.06, 0], [x * 0.4, 0.04, z * 0.4], [x, y, z]], [0.004, 0.003], () => green, 4, 2);
+    for (let k = 0; k < 6; k++) { const b = k * 1.047; C.egg([0.013, 0.004, 0.009], mul(cs[i], 0.92 + 0.08 * (k % 2)), [x + Math.cos(b) * 0.015, y + 0.003, z + Math.sin(b) * 0.015], [0, -b, 0.25], fine ? 8 : 5); }
+    C.egg([0.009, 0.007, 0.009], i === 4 ? rgb('#5b3a1c') : cs[4], [x, y + 0.006, z], [0, 0, 0], 7);
+  }
+  return C.build();
+}

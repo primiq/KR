@@ -1,4 +1,5 @@
 // Serialising the world and the player's own character. Used for the multiplayer join snapshot and for saving.
+import { FISH_MAX } from "../world/villagerChores";
 import type { PieceKind } from "../game/building";
 import type { Game } from "../game/game";
 import type { Inventory } from "../game/inventory";
@@ -34,6 +35,7 @@ export function captureWorld(g: Game) {
         turtles: g.turtles.capture(),
         flowers: g.flowers.capture(),
         plants: g.saplings.capture(),
+        ...(g.villagers ? { vfish: g.villagers.fish } : {}),
         doors: g.doors.capture(),
         paintings: g.paintings.capture(),
         flags: g.structures.captureFlags(),
@@ -78,6 +80,7 @@ export function applyWorld(g: Game, snap: any) {
     if (snap.turtles) g.turtles.restore(snap.turtles);
     if (snap.flowers) g.flowers.restore(snap.flowers);
     if (snap.plants) g.saplings.restore(snap.plants);
+    if (g.villagers) g.villagers.fish = Math.max(0, Math.min(FISH_MAX, Math.floor(Number(snap.vfish) || 0)));
     if (snap.doors) g.doors.restore(snap.doors);
     if (snap.paintings) g.paintings.restore(snap.paintings);
     if (snap.flags) g.structures.restoreFlags(snap.flags);

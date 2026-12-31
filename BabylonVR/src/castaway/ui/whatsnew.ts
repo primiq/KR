@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-15", title: "The villagers get busy",
+        items: [
+            "The little villagers on the planet now have jobs. They plant flowers around their home, and once they have a house, a new tree beside it about once a day.",
+            "Pip and Tuft go fishing and carry their catch home to a bucket by the fire. Hungry? Look at the bucket and help yourself.",
+            "They no longer ask to swap things before they have a home. Build them a house with a bed in it, and they are happy to trade.",
+        ],
+    },
+    {
         date: "2027-01-14", title: "Smoother from the first step",
         items: [
             "No more stutter while you look around after pressing Play: everything is now properly prepared behind the loading screen.",

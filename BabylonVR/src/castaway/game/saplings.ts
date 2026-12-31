@@ -41,6 +41,8 @@ export class Saplings {
     for (const p of this.list) if (Math.hypot(p.x - x, p.z - z) < 2.2) return 'Too close to another tree';
     return '';
   }
+  /** is there room for one more here? */
+  free(x: number, z: number): boolean { const kind = this.kindAt(x, z); return this.veg.plantSlots.some((s) => !s.used && s.kind === kind); }
   kindAt(x: number, z: number): 'palm' | 'tree' { return inDesert(x, z) || heightAt(x, z) < 7 ? 'palm' : 'tree'; }
 
   plant(x: number, y: number, z: number, opts: { slot?: number; age?: number; rot?: number; remote?: boolean } = {}): Planted | null {
