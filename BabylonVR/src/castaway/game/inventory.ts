@@ -158,6 +158,8 @@ export class Inventory {
     return false;
   }
 
+  /** something in a slot was changed from outside (the water in a can) */
+  changed() { this.emit(); }
   clear() { this.slots.fill(null); this.emit(); }
 }
 

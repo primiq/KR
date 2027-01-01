@@ -6,6 +6,16 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-20", title: "Make a farm",
+        items: [
+            "Craft a hoe (10 wood, 6 stone, 4 fibre, no workbench needed) and hit open, grassy ground with it: each metre becomes a bed of soil. Beds line up into fields, on the island and on the planet.",
+            "New ground often has something growing wild in it: potatoes first, then carrots, wheat, corn and pumpkins. Hold one, click the soil to plant it, and several come out.",
+            "Crops grow by themselves, and on through the night while you sleep. In wet soil they grow twice as fast: craft a watering can and fill it at a spring, or wait for rain. When they are ripe, press E to harvest.",
+            "Bake potatoes, roast corn and make bread on the campfire (three wheat make the dough), or toss a garden salad. The villagers swap for what you grow, too.",
+            "Everything you plant is saved, and friends can work the same field with you.",
+        ],
+    },
+    {
         date: "2027-01-19", title: "Pip plays the flute",
         items: ["On the planet, one of the little villagers has a flute. Some afternoons, and in the evening by the fire, Pip sits down and plays a tune you know: Ode to Joy, Greensleeves, Swan Lake, Twinkle Twinkle and seven more. It is a real recorded flute, and you hear it from where Pip is. Stand close to be told what it is called."],
     },

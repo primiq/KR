@@ -396,6 +396,15 @@ export class Vegetation {
         for (const m of dirty) m.instanceMatrix.needsUpdate = true;
     }
 
+    /** a little ground was tilled, or left to grow over again: the loose scenery there, and only the grass that stands on it */
+    regrow(x0: number, z0: number, x1: number, z1: number) {
+        this.reseat(x0, z0, x1, z1);
+        for (const t of this.tiers) {
+            if (t.memo) for (let i = Math.floor(x0 / t.cell); i <= Math.floor(x1 / t.cell); i++) for (let j = Math.floor(z0 / t.cell); j <= Math.floor(z1 / t.cell); j++) t.memo.idx.delete((i + 32768) * 65536 + (j + 32768));
+            t.at.x = 1e9;
+        }
+    }
+
     /** (set by the game) whether an islet's ground is drawn at (x, z): its palms, boulders and ore show only with it,
      *  or from the main island a far islet's palm pictures would hang over empty sea */
     groundShown: ((x: number, z: number) => boolean) | null = null;

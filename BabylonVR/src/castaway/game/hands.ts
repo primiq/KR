@@ -1,5 +1,6 @@
 // Castaway's first-person hands and held tools (game/viewmodel.ts there), drawn in Babylon by render/mirror.ts.
 import * as THREE from 'three';
+import { produce } from '../world/cropModels';
 import { flowerGeometry, FLOWERS } from '../world/flowers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ARMOR_TIER_COLOR, ITEMS, type ItemId } from './items';
@@ -257,6 +258,15 @@ function pickaxe(metal: boolean, diamond = false) {
   return g;
 }
 
+/** the hoe: a broad flaked blade bound across the end of a long haft, its edge turned down and back */
+function hoe() {
+  const g = grp(...handle(0.47, -0.15));
+  const head = mesh(flakedGeo([[-0.03, -0.026], [0.03, -0.04], [0.09, -0.062], [0.138, -0.066], [0.148, -0.01], [0.143, 0.05], [0.13, 0.066], [0.085, 0.058], [0.03, 0.036], [-0.03, 0.026]], 0.024, 8).rotateX(Math.PI / 2), STONE_H, 5);
+  head.position.y = 0.29; head.rotation.z = -0.32; g.add(head);
+  g.add(lashings(0.285, 0.0235, 5));
+  return g;
+}
+
 const FLAME_G = (() => {
   const pts = [[0.0, 0], [0.14, 0.05], [0.2, 0.2], [0.17, 0.45], [0.09, 0.72], [0.0, 1]].map(([r, y]) => new THREE.Vector2(r * 5, y));
   return new THREE.LatheGeometry(pts, 9);
@@ -350,6 +360,31 @@ function build(id: ItemId, left = false): THREE.Group {
       const g = grp(mesh(mergeGeometries(parts)!, VCOL, 11));
       const leaf = withColor(place(new THREE.SphereGeometry(1, 6, 4), 0.006, 0.042, 0.004, 0.022, 0.003, 0.012), 0.35, 0.7, 0.25);
       g.add(mesh(leaf, VCOL, 11));
+      return g;
+    }
+    case 'potato': case 'carrot': case 'wheat': case 'corn': case 'pumpkin': case 'roasted_corn': return grp(mesh(produce(id, 22), VCOL, 11));
+    case 'baked_potato': return grp(mesh(paint(produce('potato', 22), (x, y) => (Math.abs(x) < 0.03 && y > 0.022 ? [0.8, 0.58, 0.2] : [0.17, 0.08, 0.03])), VCOL, 11));
+    case 'dough': case 'bread': {
+      const b = id === 'bread';
+      return grp(mesh(paint(softGeo(0.05, 0.07, 0.04, 6, 0.3, b ? 0.05 : 0.12), (x, y, z) => { const k = 0.9 + 0.16 * vnoise(x * 60, y * 60, z * 60); return b ? (z > 0.022 && Math.abs(((y * 42 + x * 16) % 1 + 1) % 1 - 0.5) > 0.36 ? [0.66, 0.42, 0.17] : [0.34 * k, 0.14 * k, 0.04 * k]) : [0.6 * k, 0.46 * k, 0.26 * k]; }), VCOL, 11));
+    }
+    case 'garden_salad': {
+      const shell = huskGeo(0.06, 0.05, 5), P = shell.attributes.position;
+      for (let i = 0; i < P.count; i++) P.setY(i, Math.min(0.004, P.getY(i)));
+      shell.computeVertexNormals();
+      const g = grp(mesh(shell, COCO, 11)), bits: THREE.BufferGeometry[] = [];
+      const tint: [number, number, number][] = [[0.2, 0.42, 0.1], [0.85, 0.32, 0.05], [0.9, 0.62, 0.1], [0.3, 0.52, 0.14], [0.8, 0.36, 0.06]];
+      for (let i = 0; i < 34; i++) { const a = i * 2.4, r = 0.046 * Math.sqrt(i / 34), t = tint[i % 5], leaf = i % 5 === 0 || i % 5 === 3; bits.push(withColor(place(new THREE.IcosahedronGeometry(1, 1), Math.cos(a) * r, 0.008 + 0.012 * (1 - r / 0.046) + 0.004 * (i % 3), Math.sin(a) * r, leaf ? 0.017 : 0.0095, leaf ? 0.005 : 0.007, leaf ? 0.011 : 0.0095), ...t)); }
+      g.add(mesh(mergeGeometries(bits.map((q) => (q.index ? q.toNonIndexed() : q)))!, VCOL, 11));
+      return g;
+    }
+    case 'watering_can': {
+      // a little coopered can: staves, two hoops, a spout with its rose, a bent handle over the top
+      const body = paint(new THREE.CylinderGeometry(0.05, 0.058, 0.11, 20, 1, true), (x, y, z) => 0.72 + 0.3 * hash3(Math.floor(Math.atan2(z, x) * 3.2), 2, 1) + 0.06 * Math.sin(y * 300));
+      const g = grp(mesh(join([body, paint(new THREE.CylinderGeometry(0.056, 0.056, 0.004, 20).translate(0, -0.05, 0), () => 0.6), paint(new THREE.CylinderGeometry(0.009, 0.014, 0.13, 9).rotateZ(-0.85).translate(0.095, 0.0, 0), () => 0.85)]), WOOD, 5));
+      g.add(mesh(join([0.033, -0.033].map((y): THREE.BufferGeometry => new THREE.TorusGeometry(0.0545 - y * 0.06, 0.0035, 5, 24).rotateX(Math.PI / 2).translate(0, y, 0)).concat(new THREE.CylinderGeometry(0.02, 0.009, 0.018, 12).rotateZ(-0.85).translate(0.148, 0.046, 0))), STEEL, 6));
+      g.add(mesh(paint(new THREE.TorusGeometry(0.05, 0.0052, 6, 20, Math.PI).translate(0, 0.055, 0), () => 1), CORD, 6));
+      g.add(mesh(new THREE.CircleGeometry(0.049, 18).rotateX(-Math.PI / 2).translate(0, 0.036, 0), mat('#2f5563', 0.12), 6));
       return g;
     }
     case 'sapling': {
@@ -627,6 +662,7 @@ function build(id: ItemId, left = false): THREE.Group {
     }
     case 'hatchet': return hatchet(false);
     case 'metal_hatchet': return hatchet(true);
+    case 'hoe': return hoe();
     case 'pickaxe': return pickaxe(false);
     case 'metal_pickaxe': return pickaxe(true);
     case 'diamond_pickaxe': return pickaxe(true, true);
@@ -670,6 +706,7 @@ const GRIPS: Record<ItemId, Grip> = {
   sapling: G_STEM, campfire: G_LOGS, torch: { ...G_HANDLE, gy: -0.03 }, furnace: G_BIG, workbench: { ...G_HANDLE, gy: -0.04 }, bed: G_ROLL, sleeping_bag: G_ROLL, box: G_BIG, building_plan: G_LOG,
   leather: G_BUNDLE, leather_cap: G_BIG, leather_vest: G_BIG, leather_pants: G_BIG, metal_helmet: G_BIG, metal_chestplate: G_BIG, metal_greaves: G_BIG,
   diamond_helmet: G_BIG, diamond_chestplate: G_BIG, diamond_greaves: G_BIG, boat: G_BIG, raft: G_BIG, submarine: G_BIG,
+  hoe: { ...G_HANDLE, gy: -0.05 }, watering_can: G_POT, potato: { ...G_STONE, fit: [1.0, 0.62, 0.5], cz: 0.045 }, baked_potato: { ...G_STONE, fit: [1.0, 0.62, 0.5], cz: 0.045 }, carrot: G_BUNDLE, wheat: G_BUNDLE, dough: G_MEAT, bread: G_MEAT, corn: { ...G_LOG }, roasted_corn: { ...G_LOG }, pumpkin: G_BIG, garden_salad: G_CUP,
   meat_stick: { ...G_HANDLE, gy: 0.0 }, roast_stick: { ...G_HANDLE, gy: 0.0 }, guitar: { ...G_HANDLE, gy: -0.02 }, sand: G_BERRY,
 };
 const DESK_POSE: Partial<Record<ItemId, [number, number, number]>> = { drumsticks: [0.9, 0, 0], meat_stick: [1.2, 0, -0.4], roast_stick: [1.2, 0, -0.4], guitar: [1.1, 0.35, 0.5] };

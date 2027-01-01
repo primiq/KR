@@ -10,6 +10,8 @@ export interface GoalWorld {
   built(...kinds: string[]): boolean;
   /** does a raft or a boat exist (or is one in the bag)? */
   afloat(): boolean;
+  /** is anything growing on a farm? */
+  farm(): boolean;
   touch: boolean;
 }
 
@@ -40,6 +42,10 @@ const GOALS: Goal[] = [
     title: 'Out to sea', text: () => 'Build a raft or a boat at the workbench and launch it. There is a lot out there: islets, wrecks, and far to the north, the ice.',
     done: (w) => w.afloat(),
   },
+  {
+    title: 'Grow your own food', text: (w) => `Craft a hoe (10 wood, 6 stone, 4 fibre) and ${w.touch ? 'HIT' : 'click'} open grass with it to make soil. Plant what you find there: potatoes, wheat and more.`,
+    done: (w) => w.farm(),
+  },
 ];
 const KEY = 'castaway.goals';
 
@@ -50,7 +56,9 @@ export class Goals {
   onDone: (title: string, last: boolean) => void = () => {};
 
   constructor(private readonly w: GoalWorld) {
-    this.i = Math.max(0, Math.min(GOALS.length, Number(getPref(KEY)) || 0));
+    // (6: finished, or closed, when there were only six. Since then that place is written as 6.5)
+    const was = Number(getPref(KEY)) || 0;
+    this.i = was === 6 ? GOALS.length : Math.max(0, Math.min(GOALS.length, Math.floor(was)));
     this.el = document.createElement('div');
     this.el.id = 'goals';
     this.el.innerHTML = '<button type="button" aria-label="Hide the first steps">×</button><b></b><span></span><i></i>';
@@ -71,7 +79,7 @@ export class Goals {
       // (only the step just finished is announced: somebody with a whole camp already skips through silently)
       if (this.i >= GOALS.length || !GOALS[this.i].done(this.w)) this.onDone(g.title, this.i >= GOALS.length);
     }
-    if (moved) { setPref(KEY, String(this.i)); this.draw(); }
+    if (moved) { setPref(KEY, this.i === 6 ? '6.5' : String(this.i)); this.draw(); }
   }
 
   private draw() {

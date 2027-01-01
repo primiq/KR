@@ -96,7 +96,7 @@ function carryFor(id: string): [number, number] {
 function swingFor(id: string): string {
   const t = ITEMS[id as ItemId], m = t?.tool?.model;
   if (m === 'hatchet') return 'chop';
-  if (m === 'pickaxe') return 'pick';
+  if (m === 'pickaxe' || m === 'hoe') return 'pick';
   if (m === 'spear') return 'spear';
   if (m === 'rod') return 'cast';
   if (t?.kind === 'food') return 'eat';

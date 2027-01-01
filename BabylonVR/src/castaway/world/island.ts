@@ -315,7 +315,19 @@ export function removeCut(c: Cut) {
 /** World rectangle a cut can change (for refreshing the terrain mesh). */
 export function cutBounds(c: Cut) { const m = CUT_FLAT + CUT_BLEND + 0.1; return { x0: c.x0 - m, z0: c.z0 - m, x1: c.x1 + m, z1: c.z1 + m }; }
 /** True when (x, z) lies on a building slab (plus `margin`): no grass etc. should grow there. */
-export function inCut(x: number, z: number, margin = 0): boolean {
+export function inCut(x: number, z: number, margin = 0): boolean { return inSlab(x, z, margin) || (beds.size > 0 && inBed(x, z, margin)); }
+// ... nor in a farm's tilled beds (game/farm.ts): each covers one metre of the ground, which keeps its shape
+const beds = new Set<string>();
+/** the metre of ground (x, z) lies in */
+export const bedCell = (x: number, z: number): [number, number] => (onPlanet(x, z) ? [Math.floor(wrap(x)), Math.floor(wrap(z))] : [Math.floor(x), Math.floor(z)]);
+export function setBed(i: number, j: number, on: boolean) { if (on) beds.add(ck(i, j)); else beds.delete(ck(i, j)); }
+function inBed(x: number, z: number, m: number): boolean {
+  if (onPlanet(x, z)) { x = wrap(x); z = wrap(z); }
+  for (let i = Math.floor(x - m); i <= Math.floor(x + m); i++) for (let j = Math.floor(z - m); j <= Math.floor(z + m); j++) if (beds.has(ck(i, j))) return true;
+  return false;
+}
+/** ... on a building slab alone */
+export function inSlab(x: number, z: number, margin = 0): boolean {
   if (!cutCount) return false;
   if (onPlanet(x, z)) { x = wrap(x); z = wrap(z); }
   const l = cutCells.get(ck(Math.floor(x / CUT_HASH), Math.floor(z / CUT_HASH)));

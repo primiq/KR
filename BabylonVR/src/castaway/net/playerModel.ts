@@ -443,6 +443,15 @@ export function buildHeld(id: string, shadows: boolean): THREE.Group {
       lash(0.36, 0.04); lash(0.44, 0.04);
       break;
     }
+    case 'hoe': handle(0.6, -0.14); m.box(0.12, 0.03, 0.14, tone(stoneC, 1.1), 0, 0.42, -0.07, 0.35); lash(0.41, 0.04); break;
+    case 'watering_can': m.cyl(0.07, 0.08, 0.15, wood, 0, 0.0, 0, 1, 1, 12); m.cyl(0.074, 0.074, 0.012, metalC, 0, 0.05, 0, 1, 1, 12); m.cyl(0.08, 0.08, 0.012, metalC, 0, -0.045, 0, 1, 1, 12); m.cyl(0.012, 0.018, 0.17, woodD, 0, 0.02, -0.12, 1, 1, 7, -0.8); m.box(0.014, 0.014, 0.13, rope, 0, 0.12, 0); break;
+    case 'potato': case 'baked_potato': m.sph(0.05, id === 'potato' ? '#b98f58' : '#8a5a30', 0, 0.03, 0, 1.25, 0.85, 0.95, 9); break;
+    case 'carrot': m.cyl(0.021, 0.004, 0.17, '#ef7a1e', 0, 0.0, 0, 1, 1, 8); for (let i = 0; i < 5; i++) m.box(0.008, 0.11, 0.008, '#5f9a3a', Math.cos(i * 1.26) * 0.015, 0.13, Math.sin(i * 1.26) * 0.015, Math.sin(i * 1.26) * 0.3, 0, -Math.cos(i * 1.26) * 0.3); break;
+    case 'wheat': for (let i = 0; i < 9; i++) { const x = (i % 3 - 1) * 0.016, z = (Math.floor(i / 3) - 1) * 0.016; m.cyl(0.003, 0.003, 0.24, '#b28b3c', x, 0.04, z, 1, 1, 4); m.sph(0.011, '#e3bb5c', x * 2.1, 0.19 + (i % 2) * 0.02, z * 2.1, 1, 3, 1, 5); } m.cyl(0.03, 0.03, 0.02, rope, 0, 0.02, 0, 1, 1, 8); break;
+    case 'corn': case 'roasted_corn': m.sph(0.026, id === 'corn' ? '#f3c535' : '#c98a2c', 0, 0.05, 0, 1, 3.6, 1, 9); if (id === 'corn') for (const s of [-1, 1]) m.sph(0.026, '#7fa94e', s * 0.01, 0.0, 0, 0.9, 2.4, 1.1, 7); break;
+    case 'pumpkin': for (let i = 0; i < 5; i++) m.sph(0.07, i % 2 ? '#e07a18' : '#d06a14', Math.cos(i * 1.257) * 0.035, 0.05, Math.sin(i * 1.257) * 0.035, 0.9, 1, 0.9, 9); m.cyl(0.01, 0.014, 0.05, '#6d7a3a', 0, 0.135, 0, 1, 1, 6); break;
+    case 'dough': case 'bread': m.sph(0.055, id === 'bread' ? '#c07f3a' : '#ead9b0', 0, 0.03, 0, 1, 0.7, 1.5, 9); if (id === 'bread') for (const z of [-0.035, 0, 0.035]) m.box(0.06, 0.006, 0.01, '#f0cf98', 0, 0.068, z, 0, 0.4); break;
+    case 'garden_salad': m.sph(0.07, '#5b3c22', 0, 0.01, 0, 1, 0.75, 1, 10); for (let i = 0; i < 9; i++) m.sph(0.02, ['#5f9a3a', '#ef7a1e', '#f3c535'][i % 3], Math.cos(i * 2.4) * 0.045 * Math.sqrt(i / 9), 0.062, Math.sin(i * 2.4) * 0.045 * Math.sqrt(i / 9), 1, 0.7, 1, 6); break;
     case 'spear':
       m.cyl(0.018, 0.02, 1.7, wood, 0, 0.45, 0, 1, 1, 8);
       m.cyl(0.0, 0.04, 0.24, '#c4ccd2', 0, 1.42, 0, 1, 0.6, 6);

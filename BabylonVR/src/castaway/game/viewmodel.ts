@@ -43,6 +43,10 @@ export function heldModel(id: ItemId): THREE.Group {
             g.add(m(flakedGeo(pts, 0.026, 3).rotateY(-Math.PI / 2), head, 0, 0.38, 0));
             g.add(m(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 7), T.rope, 0, 0.36, 0));
         }
+    } else if (model === "hoe") {
+        g.add(m(stickGeo(0.02, 0.016, 0.62, -0.08, 5), T.handle));
+        g.add(m(flakedGeo([[-0.03, -0.026], [0.03, -0.04], [0.09, -0.062], [0.138, -0.066], [0.148, -0.01], [0.143, 0.05], [0.13, 0.066], [0.085, 0.058], [0.03, 0.036], [-0.03, 0.026]], 0.024, 8).rotateX(Math.PI / 2).rotateZ(-0.32).rotateY(-Math.PI / 2), T.stone, 0, 0.5, 0));
+        g.add(m(new THREE.CylinderGeometry(0.025, 0.025, 0.05, 8), T.rope, 0, 0.49, 0));
     } else if (model === "pickaxe") {
         g.add(m(stickGeo(0.02, 0.016, 0.56, -0.08, 4), T.handle));
         g.add(m(pickGeo(0.2, 0.07, head === T.stone ? 0.018 : 0.013, 0.026, head === T.stone).rotateY(Math.PI / 2), head, 0, 0.45, 0));

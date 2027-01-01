@@ -75,6 +75,7 @@ export class WorldSync {
         game.doors.onRemove = (d) => session.sendEvent({ k: "dx", key: d.key });
         game.saplings.onPlant = (p) => session.sendEvent({ k: "pl", s: p.slot, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +p.rot.toFixed(2), a: Math.round(p.age) });
         if (game.villagers) { game.villagers.remote = !session.isHost; game.villagers.onFish = (d) => session.sendEvent({ k: "vk", d }); game.villagers.onTune = (s) => session.sendEvent({ k: "vt", s }); }
+        game.farm.onEvent = (e) => session.sendEvent(e);
         game.flowers.onPickWild = (i) => session.sendEvent({ k: "fw", i });
         game.flowers.onPlant = (p) => session.sendEvent({ k: "fa", n: p.nid, s: p.k, x: +p.x.toFixed(2), y: +p.y.toFixed(3), z: +p.z.toFixed(2), r: +p.rot.toFixed(2) });
         game.flowers.onUnplant = (p) => session.sendEvent({ k: "fd", n: p.nid });
@@ -238,6 +239,7 @@ export class WorldSync {
         structures.onPlace = structures.onRemove = structures.onFlag = null;
         this.game.under.onEvent = null;
         this.game.saplings.onPlant = null;
+        this.game.farm.onEvent = null;
         if (this.game.villagers) { this.game.villagers.remote = false; this.game.villagers.onFish = null; this.game.villagers.onTune = null; }
         this.game.paintings.onPlace = this.game.paintings.onRemove = this.game.paintings.onPaint = null;
         this.game.doors.onHang = this.game.doors.onToggle = this.game.doors.onRemove = null;
@@ -370,6 +372,7 @@ export class WorldSync {
             case "dd": g.hud.message(`${this.session.players.get(from)?.name ?? "Someone"} died`); break;
             case "lk": { const p = this.session.players.get(from), o = parseOutfit(e.l); if (p && o) p.look = o; break; }
             case "cm": case "cc": case "cd": case "ce": g.under.remote(e); break;
+            case "ft": case "fc": case "fp": case "fh": case "fo": g.farmEvent(e); break;
             case "fw": g.flowers.pickWild(e.i, true); break;
             case "fa": g.flowers.plant(e.s, e.x, e.y, e.z, { nid: e.n, rot: e.r, remote: true }); break;
             case "fd": g.flowers.unplant(e.n, true); break;

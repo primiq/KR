@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-19 (Pip plays well-known tunes on a flute)
+Last updated: 2027-01-20 (farming: soil beds, five crops, watering, bread)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-19): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-20): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -74,7 +74,7 @@ the player and dropped behind. Chests out there use the deep sea chest system (l
 
 Two worlds: the island, and a small planet you can walk right round (planet mode).
 Survival, gathering, crafting (Essentials first: hand-craftable recipes), building (walls, floors, windows, doors, pools,
-railings), stations (workbench, campfire, furnace with fuel buttons, bed, box), armour slots, fishing, cooking, animals,
+railings), stations (workbench, campfire, furnace with fuel buttons, bed, box), armour slots, fishing, farming, cooking, animals,
 night creatures (Stalker, ghost twins), weather (rain, storms, rainbow), day/night with stars and moon, caves, many levels
 and a campaign, cars, balloons, helicopter, raft (buildable deck), sailing boat, 4-seat submarine with lights and depth
 screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, Arctic with penguins, compass, paintable
@@ -82,6 +82,18 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Farming (2027-01-20).** A hoe turns a metre of open ground into a bed of soil, on a grid of whole metres; potato, carrot, wheat,
+  corn and pumpkin grow in it. There are no seed items on purpose: one of the crop goes in and several come out (`crop` in items.ts
+  is the index into `CROPS`). The rules are plain and tested in `world/crops.ts` (time to ripen 660 to 1400 s watered, half speed
+  dry, `WET_TIME` 600 s, a night slept counts, rain waters), the shapes in `world/cropModels.ts` (a bed of each crop at four
+  stages, near and far copies, and the single things you carry), the beds in `game/farm.ts` (`Farm`: aim, check, till, plant,
+  water, harvest, drawing, capture/restore), and the clicks and prompts in game.ts ("the farm"). Tilling finds wild crops: always
+  potatoes when you have nothing at all, then often a kind you lack. The watering can keeps its water in the slot's `dur` and never
+  breaks. Grass stays off beds through `setBed`/`inCut` in island.ts (`inSlab` is buildings alone) and `Vegetation.regrow`, which
+  only works out the grass of that metre again. Events: `ft` till, `fc` clear, `fp` plant, `fh` harvest, `fo` water; every game
+  grows the beds by itself. Saved as `farm` in the world. At most 300 beds. Measured (software renderer): tilling under 1 ms,
+  refilling 291 beds 2 to 5 ms every few seconds, idle about 0.03 ms a frame. Meals: baked potato, roasted corn, dough to bread
+  (campfire), garden salad. Each villager got one more swap, at the end of its list. First steps has a seventh goal.
 - **Pip's flute (2027-01-19).** At `CONCERTS` (five times a game day: afternoon, and by the fire) Pip (`PIPER`) walks to the fire and
   plays one of the eleven tunes in `game/tunes.ts` (all out of copyright; written as note:beats, `notesOf` gives them timing,
   breath and accents). The sound is `Sfx.flutist()`: six real recorded notes in `public/sounds/flute` (CC BY 3.0, credited in the

@@ -697,6 +697,6 @@ export class CastawayVR {
         this.held.position.set(VR_TOOL_AT.x, VR_TOOL_AT.y, VR_TOOL_AT.z);
         this.held.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -Math.PI / 2 + 0.35);
         // a hatchet's blade leads the swing (turned about its handle: modelled with the blade out the other way)
-        if (ITEMS[id]?.tool?.model === "hatchet") this.held.rotationQuaternion = this.held.rotationQuaternion.multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
+        if (["hatchet", "hoe"].includes(ITEMS[id]?.tool?.model ?? "")) this.held.rotationQuaternion = this.held.rotationQuaternion.multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
     }
 }

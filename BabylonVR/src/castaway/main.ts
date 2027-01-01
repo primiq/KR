@@ -715,6 +715,7 @@ async function main() {
         count: (id) => game.inv.count(id as never),
         built: (...kinds) => game.structures.list.some((s) => kinds.includes(s.kind)),
         afloat: () => game.boats.list.length > 0 || game.inv.count("raft") + game.inv.count("boat") > 0,
+        farm: () => [...game.farm.beds.values()].some((b) => b.crop >= 0),
         touch: input.touch,
     });
     goals.onDone = (title, last) => { game.sfx.craft(); game.hud.message(last ? `You know the ropes now. The ${land()}, and the sea, are yours!` : `Done: ${title}`); };
@@ -961,8 +962,10 @@ async function main() {
             if (params.has("instant")) { weather.overcast = [0, 0.72, 1][k]; weather.rain = [0, 0.55, 1][k]; weather.wind = [1, 1.9, 4.2][k]; weather.rough = [0, 0.25, 1][k]; weather.wet = k ? 1 : 0; weather.apply(); }
         }
     }
+    game.farm.onGround = (x0, z0, x1, z1) => vegetation.regrow(x0, z0, x1, z1);
     game.building.onTerrain = (x0, z0, x1, z1) => {
         terrain.refresh(x0, z0, x1, z1);
+        game.farm.tidy();
         vegetation.reseat(x0, z0, x1, z1);
         desertRef?.terrainChanged(x0, z0, x1, z1);
         game.resources.pickups.reseat(x0, z0, x1, z1, game.building.ground);
@@ -987,7 +990,7 @@ async function main() {
     // (only what matters for it, in its lighter shapes, and only every second or third frame: island/seaMirror.ts)
     const seaRefl = headset ? null : ocean.enableReflection(q.name === "high" ? 0.5 : 0.25, q.name === "high" ? 2 : 3, q.name === "high" ? 0.02 : 0.03, (m) => {
         const n = m.name;
-        if (/^(grass|flower|fern|bigLeaf|pebbles|stump|trunkShadow|dryFronds|pickup_|sea_|rain)/.test(n) || n === "oasisLake" || n === "seaShafts" || n === "seaSnow" || n === "fallsPool" || n === "falls") return true;
+        if (/^(grass|flower|crop_|soil|fern|bigLeaf|pebbles|stump|trunkShadow|dryFronds|pickup_|sea_|rain)/.test(n) || n === "oasisLake" || n === "seaShafts" || n === "seaSnow" || n === "fallsPool" || n === "falls") return true;
         // (you are in it too: the mirror-only copy of you, not the head-less one you see your legs with)
         const md = m.metadata as { viewModel?: boolean; fpBody?: boolean } | null;
         return !!md?.viewModel || !!md?.fpBody;

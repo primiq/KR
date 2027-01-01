@@ -1,4 +1,4 @@
-import { PLANET } from "../world/planet";
+import { near as nearBy, PLANET } from "../world/planet";
 import { type Node, type Scene, Vector3 } from "@babylonjs/core";
 import type { Input } from "../core/input";
 import { clamp } from "../core/noise";
@@ -59,6 +59,8 @@ import type { Weather } from "../world/weather";
 import { FISH_WIGGLE, SeaLife } from "../world/sealife";
 import { deckMaterial, deckWallMaterial, fishMaterial, glassMaterial } from "../render/materials";
 import { Flowers } from "../world/flowers";
+import { Farm } from "./farm";
+import { type Bed, CROPS } from "../world/crops";
 import { isProbablyHeadset } from "../../config";
 import { FLOWERS } from "../world/flowerKinds";
 
@@ -109,6 +111,8 @@ export class Game {
     readonly natureRoot = new THREE.Scene();
     /** wild flowers to pick, and the ones people plant */
     readonly flowers: Flowers;
+    /** the beds of soil people make, and what grows in them */
+    readonly farm: Farm;
     private natureMirror: ThreeMirror;
     private walkers: Walker[] = [];
     /** saplings people plant, growing into trees */
@@ -503,6 +507,10 @@ export class Game {
             const q = o.vegetation.q, vr = isProbablyHeadset();
             this.flowers = new Flowers(o.scene, q.name === "low" ? 46 : 60, o.shadows, vr ? 1400 : q.name === "high" ? 3200 : 2400);
             this.resources.flowers = this.flowers;
+            this.farm = new Farm(o.scene, q.name === "low" ? 46 : 64, q.name === "low" || vr);
+            this.colliders = o.vegetation.colliders;
+            this.farm.blocked = (x, z) => this.bedBlocked(x, z);
+            this.farm.onRipe = (x, y, z) => { if (Math.hypot(x - this.player.pos.x, z - this.player.pos.z) < 30) this.resources.burst(new Vector3(x, y + 0.4, z), "leaf", 5); };
         }
         this.birds = new Birds(o.vegetation);
         this.natureRoot.add(this.prints.mesh, this.birds.group, this.flamingos.group);
@@ -1285,6 +1293,11 @@ export class Game {
         this.subs.showGhost(this.subAim, performance.now() / 1000);
         // a submarine: climb in through the hatch
         const sbt = ug.active || this.boats.atHelm ? null : this.subs.target(eye, dir, 4.5);
+        // a bed on the farm (holding a hoe: the metre of ground it would till)
+        const fm = ug.active ? null : this.farm.find(eye, dir, 3.6);
+        const useBed = !!fm && !useStruct && !useUg && !useDoor && !useWin && !usePaint && !useStone && !useVill && (!t || fm.dist < t.dist + 0.1);
+        const tillAt = def?.tool?.model === "hoe" && !ug.active && !useBed && !useStruct && !t ? this.farm.aim(eye, dir, def.tool.reach + 0.9) : null;
+        this.farm.showGhost(tillAt, player.pos);
         const useSub = !!sbt && (!t || sbt.dist < t.dist) && (!st || sbt.dist < st.dist) && !useDoor;
         // a boat: climb aboard from outside; on deck, the wheel
         let bt = ug.active || this.boats.atHelm ? null : this.boats.target(eye, dir, 4.5);
@@ -1343,6 +1356,9 @@ export class Game {
             const w = wh.piece, open = this.building.windowOpen(w);
             hud.setPrompt(this.building.isStone(w) ? "Stone window" : "Window", `${this.keyLabel("E")} ${open ? "close" : "open"}`, true);
             this.runHold(dt, w, () => { const p = this.player.pos; this.building.setWindow(w, !open, this.building.swingFrom(w, p.x, p.z)); this.sfx.creak(); }, () => {});
+        } else if (useBed) {
+            this.promptBed(fm!.bed, def);
+            this.runHold(dt, fm!.bed, () => this.harvestBed(fm!.bed), () => this.clearBed(fm!.bed));
         } else if (useStruct) {
             const s = st!.s;
             this.promptStructure(s);
@@ -1371,7 +1387,12 @@ export class Game {
             } else if (def?.flower !== undefined && !t) {
                 const fa = this.flowerAim(eye, dir);
                 hud.setPrompt(def.name, fa.why || `${click} plant it here`, !fa.why);
-            } else if (def?.kind === "seed" && !t) {
+            } else if (tillAt) {
+                const why = this.farm.check(tillAt.i, tillAt.j);
+                hud.setPrompt("Hoe", why || `${click} turn this ground into soil`, !why);
+            } else if (def?.can && t?.type === "spring") hud.setPrompt("Fresh spring", held!.dur === def.dur ? "Your can is full" : `${click} fill your watering can`, held!.dur !== def.dur);
+            else if (def?.can && !t) hud.setPrompt(def.name, held!.dur ? "Aim at your farm to water it" : "Empty: fill it at a fresh spring", !!held!.dur);
+            else if (def?.kind === "seed" && !t) {
                 const sp = this.seedAim(eye, dir);
                 hud.setPrompt("Sapling", sp.why || `${click} plant it here`, !sp.why);
             } else this.updatePrompt(t, def);
@@ -1456,6 +1477,9 @@ export class Game {
                     else { this.inv.takeAt(hud.selected, 1); this.sfx.place(); view.place(); this.resources.burst(new Vector3(sp.x, sp.y + 0.1, sp.z), "wood", 6, 2); hud.message("Planted. It will take about a day to grow into a big tree."); }
                 }
             }
+            else if (def?.can && input.attackQueued) this.pour(useBed ? fm!.bed : null, t);
+            else if (def?.crop !== undefined && input.attackQueued && useBed && fm!.bed.crop < 0) this.plantBed(fm!.bed, def.crop);
+            else if (def?.crop !== undefined && def.kind !== "food" && input.attackQueued) { hud.message(useBed ? "Something is growing here already" : "Make soil with a hoe first, then plant it there"); this.sfx.denied(); }
             else if (def?.instrument && input.attackQueued) { this.guitar.click(this.ivEye.set(player.pos.x, player.pos.y, player.pos.z)); view.place(); }
             else if (def?.kind === "food" && this.eatCd <= 0 && input.attackQueued) { this.eatCd = 0.9; this.eatSlot(hud.selected); }
             input.attackQueued = false;
@@ -1463,7 +1487,7 @@ export class Game {
 
         // interact (pick up / forage / drink)
         if (useUg && ugT && input.interactQueued) { ug.interact(ugT); input.interactQueued = false; }
-        if (!useStruct && !useWin && !useUg && !useDoor && !usePaint && !useStone && !useBoat && (input.interactQueued || input.interactHeld)) this.interact(t, dt, input.interactQueued);
+        if (!useStruct && !useWin && !useUg && !useDoor && !usePaint && !useStone && !useBoat && !useBed && (input.interactQueued || input.interactHeld)) this.interact(t, dt, input.interactQueued);
         input.interactQueued = false;
     }
 
@@ -1754,6 +1778,7 @@ export class Game {
             this.dir.set(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp);
         }
         if (def.tool.model === "rod") return;
+        if (def.tool.model === "hoe" && !forced && this.hoe(eye)) return;
         const ug = this.under;
         const t = forced ?? (ug.active ? null : this.resources.findTarget(eye, this.dir, def.tool.reach, this.assist));
         const an = ug.active || forced ? null : this.fauna.raycast(eye, this.dir, def.tool.reach, this.assist);
@@ -2166,6 +2191,7 @@ export class Game {
         }
         this.prints.update(dt, W);
         this.flowers.update(dt, me.x, me.z, onIsland && !north);
+        this.farm.update(dt, me.x, me.z, onIsland && !north, hour, this.weather?.rain ?? 0);
         if (!PLANET.on) { this.openSea.update(dt, me, !onIsland || !!p.cave); this.penguins.update(dt, me, !onIsland || !!p.cave); }
         // seagulls out at sea by day: over the nearest islet, or round you
         { const atSea = onIsland && !p.cave && Math.hypot(me.x, me.z) > 560 && hour > 6 && hour < 19.5; this.gulls.update(dt, atSea ? this.openSea.nearest(me) ?? me : null, atSea); }
@@ -2238,6 +2264,104 @@ export class Game {
             this.offshore.update(dt, me, performance.now() / 1000, wx.rough, 1 - (this.clock.day ?? 1), !onIsland || !!p.cave);
             this.sfx.setWeather(local && !p.underwater ? wx.rain : 0, local ? Math.max(0, Math.min(1, (wx.wind - 1.4) / 2.8)) : 0, this.roofed, dt);
         }
+    }
+
+    // ------------------------------------------------------------ the farm
+    private bedBlocked(x: number, z: number): string {
+        const k = this.building.keepOut, y = heightAt(x, z), near: unknown[] = [];
+        if (k && Math.hypot(PLANET.on ? nearBy(x, k.x) - k.x : x - k.x, PLANET.on ? nearBy(z, k.z) - k.z : z - k.z) < k.r) return k.why;
+        if (this.building.ground(x, z, y + 1) > y + 0.25) return "Not on a building";
+        this.colliders.near(x, z, 0.5, near as never);
+        if (near.length) return "Too close to something";
+        for (const s of this.structures.list) if (Math.abs(s.x - x) < 1.1 && Math.abs(s.z - z) < 1.1 && Math.abs(s.y - y) < 2) return "Something stands here";
+        for (const p of this.saplings.list) if (Math.hypot(p.x - x, p.z - z) < 1.1) return "A tree is growing here";
+        for (const p of this.flowers.planted) if (Math.abs(p.x - x) < 0.6 && Math.abs(p.z - z) < 0.6) return "Somebody planted a flower here";
+        return "";
+    }
+    /** a swing of the hoe: true if it was for the ground */
+    private hoe(eye: Vector3): boolean {
+        if (this.under.active) return false;
+        const f = this.farm, c = f.aim(eye, this.dir, 4.1);
+        if (!c || this.fauna.raycast(eye, this.dir, 3.2, this.assist) || f.get(c.i, c.j)?.crop === undefined && f.find(eye, this.dir, 3.6)) return false;
+        const why = f.check(c.i, c.j);
+        if (why) { this.hud.message(why); this.sfx.denied(); return true; }
+        f.till(c.i, c.j);
+        const m = f.mid(c, eye), at = new Vector3(m.x, m.y + 0.1, m.z);
+        this.resources.burst(at, "sand", 9, 2); this.resources.burst(at, "leaf", 5, 1.6);
+        this.sfx.remove(); this.vr.haptic?.(0.5); this.player.shake(0.15); this.villagers?.notice("plant");
+        // new ground often has something growing wild in it: a kind you have none of yet, if there is one; for sure, if you have none at all
+        const have = (k: number) => this.inv.count(CROPS[k].item) > 0 || [...f.beds.values()].some((b) => b.crop === k);
+        const none = CROPS.map((_c, k) => k).filter((k) => !have(k));
+        if (Math.random() < (none.length === CROPS.length ? 1 : none.length ? 0.4 : 0.15)) {
+            const from = none.length ? none : CROPS.map((_c, k) => k), k = none.length === CROPS.length ? 0 : from[Math.floor(Math.random() * from.length)];
+            this.give(CROPS[k].item, k === 4 ? 1 : 2);
+            this.hud.message(`${CROPS[k].name} were growing wild here! Hold one and click the soil to plant it.`.replace("Wheat were", "Wheat was").replace("Corn were", "Corn was"));
+        }
+        this.wearHeld();
+        return true;
+    }
+    private promptBed(b: Bed, def: import("./items").ItemDef | null) {
+        const E = this.keyLabel("E"), click = `<b>${this.vr.active ? "Trigger" : this.input.touch ? "HIT" : "Click"}</b>`, wet = b.wet > 0;
+        const water = !wet && def?.can ? `${click} water it` : "";
+        if (b.crop < 0) {
+            const hint = def?.crop !== undefined ? `${click} plant ${CROPS[def.crop].name.toLowerCase()}` : water || "Hold a potato, wheat or another crop to plant it";
+            return this.hud.setPrompt(wet ? "Watered soil" : "Soil", `${hint} &nbsp;·&nbsp; hold ${E} let it grow over`, true);
+        }
+        const c = CROPS[b.crop];
+        if (b.grow >= 1) return this.hud.setPrompt(`${c.name}, ripe`, `${E} harvest`, true);
+        this.hud.setPrompt(`${c.name}, ${Math.floor(b.grow * 100)}% grown`, `${water || (wet ? "Watered: growing fast" : "Dry: grows twice as fast when watered")} &nbsp;·&nbsp; hold ${E} pull it up`, true);
+    }
+    private plantBed(b: Bed, crop: number) {
+        if (!this.farm.plant(b.i, b.j, crop)) return;
+        const m = this.farm.mid(b, this.player.pos);
+        this.inv.takeAt(this.hud.selected, 1); this.sfx.place(); this.view.place(); this.vr.haptic?.(0.3);
+        this.resources.burst(new Vector3(m.x, m.y + 0.1, m.z), "sand", 5, 1.2);
+        this.villagers?.notice("plant");
+        if (b.wet <= 0 && !this.farmHint) { this.farmHint = true; this.hud.message("Planted. It grows by itself, and twice as fast if you water it with a watering can."); }
+    }
+    private farmHint = false;
+    private colliders: Vegetation["colliders"];
+    private harvestBed(b: Bed) {
+        if (b.crop < 0) return;
+        if (b.grow < 1) { this.hud.message(`Not ripe yet: ${Math.floor(b.grow * 100)}% grown`); return; }
+        const c = CROPS[b.crop], [lo, hi] = c.yield, m = this.farm.mid(b, this.player.pos);
+        if (!this.farm.harvest(b.i, b.j)) return;
+        this.give(c.item, lo + Math.floor(Math.random() * (hi - lo + 1)));
+        this.sfx.pickup(); this.view.reach(); this.vr.haptic?.(0.35);
+        this.resources.burst(new Vector3(m.x, m.y + c.h * 0.4, m.z), "leaf", 9, 1.6); this.resources.burst(new Vector3(m.x, m.y + 0.08, m.z), "sand", 4, 1);
+    }
+    /** pull up what is growing (you get the one you planted back), or let bare soil grow over again */
+    private clearBed(b: Bed) {
+        if (b.crop >= 0 && b.grow >= 1) { this.harvestBed(b); return; }
+        const crop = b.crop;
+        if (crop >= 0) { this.farm.harvest(b.i, b.j, true); this.farm.onEvent?.({ k: "fh", i: b.i, j: b.j }); this.give(CROPS[crop].item, 1); }
+        else this.farm.clear(b.i, b.j);
+        this.sfx.remove(); this.view.reach();
+    }
+    /** the watering can: over a bed it pours, at a spring it fills */
+    private pour(b: Bed | null, t: Target | null) {
+        const s = this.equipped;
+        if (!s) return;
+        const max = ITEMS[s.id].dur ?? 1, has = s.dur ?? max;
+        if (!b && t?.type === "spring") {
+            if (has >= max) { this.hud.message("Your can is full"); return; }
+            s.dur = max; this.inv.changed(); this.sfx.splash(0.5); this.view.place(); this.vr.haptic?.(0.3);
+            return;
+        }
+        if (!b) { this.hud.message(has ? "Aim at your farm to water it" : "Empty: fill it at a fresh spring"); return; }
+        if (has <= 0) { this.hud.message("The can is empty: fill it at a fresh spring"); this.sfx.denied(); return; }
+        if (!this.farm.water(b.i, b.j)) { this.hud.message("The soil is wet already"); return; }
+        s.dur = has - 1; this.inv.changed();
+        const m = this.farm.mid(b, this.player.pos);
+        this.resources.burst(new Vector3(m.x, m.y + 0.45, m.z), "water", 16, 1.5);
+        this.sfx.splash(0.35); this.view.place(); this.vr.haptic?.(0.25);
+    }
+    /** something another player did on the farm */
+    farmEvent(e: { k: string; i: number; j: number; c?: number }) {
+        if (!Number.isInteger(e.i) || !Number.isInteger(e.j)) return;
+        const f = this.farm;
+        if (e.k === "ft") f.till(e.i, e.j, true); else if (e.k === "fc") f.clear(e.i, e.j, true); else if (e.k === "fh") f.harvest(e.i, e.j, true);
+        else if (e.k === "fo") f.water(e.i, e.j, true); else if (e.k === "fp" && Number.isInteger(e.c)) f.plant(e.i, e.j, e.c!, true);
     }
 
     /** where a sapling would go: the ground along the view ray (natural terrain only) */

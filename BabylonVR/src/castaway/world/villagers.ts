@@ -48,10 +48,10 @@ const NEXT = ['', 'Pip', 'Tuft', 'Barkbeard'];
 
 /** what each of them likes to swap, in turn: what they want, what they give */
 export const SWAPS: [ItemId, number, ItemId, number][][] = [
-  [['berries', 6, 'sapling', 2], ['fiber', 20, 'flower_orchid', 2], ['coconut', 2, 'fiber', 25], ['wood', 60, 'flower_pot', 1]],
-  [['stone', 40, 'coal', 8], ['coconut', 3, 'metal_ore', 12], ['cooked_fish', 2, 'metal', 4], ['wood', 80, 'torch', 2]],
-  [['fiber', 30, 'leather', 3], ['berries', 10, 'cooked_fish', 2], ['raw_fish', 2, 'coconut', 4], ['stone', 60, 'metal', 4]],
-  [['wood', 120, 'metal', 6], ['cooked_fish', 3, 'diamond', 1], ['roasted_coconut', 3, 'leather', 5], ['metal_ore', 30, 'diamond', 1]],
+  [['berries', 6, 'sapling', 2], ['fiber', 20, 'flower_orchid', 2], ['coconut', 2, 'fiber', 25], ['wood', 60, 'flower_pot', 1], ['potato', 6, 'corn', 3]],
+  [['stone', 40, 'coal', 8], ['coconut', 3, 'metal_ore', 12], ['cooked_fish', 2, 'metal', 4], ['wood', 80, 'torch', 2], ['bread', 2, 'metal', 6]],
+  [['fiber', 30, 'leather', 3], ['berries', 10, 'cooked_fish', 2], ['raw_fish', 2, 'coconut', 4], ['stone', 60, 'metal', 4], ['carrot', 6, 'pumpkin', 2]],
+  [['wood', 120, 'metal', 6], ['cooked_fish', 3, 'diamond', 1], ['roasted_coconut', 3, 'leather', 5], ['metal_ore', 30, 'diamond', 1], ['baked_potato', 4, 'wheat', 8]],
 ];
 /** their thanks, once each: for the first house, for its bed and light, for each house after, for the whole village */
 export const GIFTS: { when: (homes: number, need: Need) => boolean; items: [ItemId, number][]; text: string }[] = [

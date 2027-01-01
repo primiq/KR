@@ -10,7 +10,8 @@ export type ItemId =
   | 'building_plan' | 'torch' | 'sapling' | 'picture_frame' | 'flower_pot' | 'rug' | 'lantern' | 'door'
   | 'leather' | 'leather_cap' | 'leather_vest' | 'leather_pants' | 'metal_helmet' | 'metal_chestplate' | 'metal_greaves'
   | 'diamond_helmet' | 'diamond_chestplate' | 'diamond_greaves' | 'boat' | 'raft' | 'submarine' | 'table' | 'cat_bed' | 'lounger' | 'drum' | 'drumsticks'
-  | 'meat_stick' | 'roast_stick' | 'guitar' | 'sand' | 'compass' | 'flag' | 'flute' | 'raft_engine';
+  | 'meat_stick' | 'roast_stick' | 'guitar' | 'sand' | 'compass' | 'flag' | 'flute' | 'raft_engine'
+  | 'hoe' | 'watering_can' | 'potato' | 'baked_potato' | 'carrot' | 'wheat' | 'dough' | 'bread' | 'corn' | 'roasted_corn' | 'pumpkin' | 'garden_salad';
 export type ArmorSlot = 'head' | 'chest' | 'legs';
 export const ARMOR_SLOTS: ArmorSlot[] = ['head', 'chest', 'legs'];
 export const ARMOR_SLOT_LABEL: Record<ArmorSlot, string> = { head: 'Head', chest: 'Chest', legs: 'Legs' };
@@ -27,7 +28,7 @@ export interface ItemDef {
   icon: string;
   /** hits (or casts) before it breaks; omitted = never wears out */
   dur?: number;
-  tool?: { reach: number; gather: Partial<Record<GatherKind, number>>; model: 'rock' | 'hatchet' | 'pickaxe' | 'spear' | 'rod'; dmg: number };
+  tool?: { reach: number; gather: Partial<Record<GatherKind, number>>; model: 'rock' | 'hatchet' | 'pickaxe' | 'spear' | 'rod' | 'hoe'; dmg: number };
   place?: PlaceKind;
   /** worn in one of the three armor slots; `def` is the percentage of attack damage it absorbs */
   armor?: { slot: ArmorSlot; tier: 1 | 2 | 3; def: number };
@@ -48,6 +49,10 @@ export interface ItemDef {
   instrument?: boolean;
   /** the flute: blow it */
   flute?: boolean;
+  /** grows on the farm (index into world/crops.ts CROPS): click tilled soil to plant one */
+  crop?: number;
+  /** holds water for the farm; `dur` is how many pours are in it */
+  can?: boolean;
 }
 
 const svg = (inner: string) => `<svg viewBox="0 0 32 32" aria-hidden="true">${inner}</svg>`;
@@ -263,6 +268,76 @@ export const ITEMS = {
     id: 'sapling', name: 'Sapling', stack: 10, kind: 'seed',
     desc: 'A young tree that fell out of the one you chopped. Hold it and click on open ground to plant it. It grows through four sizes over about a day, then you can chop it for wood (and more saplings).',
     icon: svg('<path d="M16 29V15" stroke="#7a5230" stroke-width="2.4" stroke-linecap="round"/><path d="M16 17c-5 0-9-3-10-8 5-1 9 1 10 8z" fill="#5fae45"/><path d="M16 14c0-5 3-9 9-10 1 6-3 10-9 10z" fill="#7cc95a"/><path d="M8 29h16" stroke="#6b4a2c" stroke-width="2.2" stroke-linecap="round"/><path d="M10 27c2-2 10-2 12 0" fill="#8a6a44"/>'),
+  },
+  hoe: {
+    id: 'hoe', name: 'Hoe', stack: 1, kind: 'tool',
+    desc: 'For making a farm. Hold it and hit open, grassy ground to turn a metre of it into soil (new ground often has something growing wild in it). Then hold a potato, carrot, corn, pumpkin or wheat and click the soil to plant it.',
+    icon: svg('<path d="M7 29 22 8" stroke="#8b5e34" stroke-width="3.4" stroke-linecap="round"/><path d="M18 5l9 3-2 9-4-1 1-6-5-2z" fill="#a9afb5"/><path d="M27 8l-2 9-4-1" stroke="#e3e7ea" stroke-width="1.4" fill="none"/>'),
+    tool: { reach: 3.2, gather: {}, model: 'hoe', dmg: 10 },
+    dur: 120,
+  },
+  watering_can: {
+    id: 'watering_can', name: 'Watering Can', stack: 1, kind: 'resource', can: true, dur: 12,
+    desc: 'Waters a bed and the ones touching it: twelve pours to a can. Crops grow twice as fast in wet soil. Fill it up again at a fresh spring. (Rain waters everything for you.)',
+    icon: svg('<path d="M8 13h13l-1 14H9z" fill="#9a6a3c"/><path d="M8 17h13M8.6 23h12" stroke="#c9ced3" stroke-width="1.6"/><path d="M20 21l6-8" stroke="#8b5e34" stroke-width="3"/><path d="M24 11l5 3" stroke="#c9ced3" stroke-width="2.6" stroke-linecap="round"/><path d="M9 13c0-8 11-8 11 0" stroke="#6b4a2c" stroke-width="2" fill="none"/>'),
+  },
+  potato: {
+    id: 'potato', name: 'Potato', stack: 20, kind: 'food', crop: 0,
+    desc: 'Plant one in tilled soil and dig up a handful. You can eat it raw, but bake it on a campfire first.',
+    icon: svg('<ellipse cx="16" cy="17" rx="12" ry="8.5" transform="rotate(-18 16 17)" fill="#b98f58"/><path d="M7 15c3-5 10-7 15-5" stroke="#d6b07a" stroke-width="2" fill="none"/><circle cx="13" cy="18" r="1" fill="#7d5c34"/><circle cx="20" cy="15" r="1" fill="#7d5c34"/><circle cx="18" cy="21" r="1" fill="#7d5c34"/>'),
+    food: { hunger: 7, thirst: 1 },
+  },
+  baked_potato: {
+    id: 'baked_potato', name: 'Baked Potato', stack: 20, kind: 'food',
+    desc: 'Crisp outside, soft and steaming inside.',
+    icon: svg('<ellipse cx="16" cy="18" rx="12.5" ry="8.5" fill="#8a5a30"/><path d="M7 16c4-4 14-4 18 0-4 4-14 4-18 0z" fill="#f4dc92"/><path d="M12 16c2-1.5 6-1.5 8 0" stroke="#fff3c4" stroke-width="2" fill="none"/><path d="M12 8c-1-2 1-3 0-5M18 8c-1-2 1-3 0-5" stroke="#d9dee3" stroke-width="1.3" fill="none"/>'),
+    food: { hunger: 27, thirst: -1, health: 4 },
+  },
+  carrot: {
+    id: 'carrot', name: 'Carrot', stack: 20, kind: 'food', crop: 1,
+    desc: 'Crunchy and juicy straight from the soil. Plant one to grow more: the quickest crop there is.',
+    icon: svg('<path d="M20 10c4 2 3 5 1 7L6 28c-2 1-3 0-2-2l10-15c2-2 4-3 6-1z" fill="#ef7a1e"/><path d="M15 14l3 3M11 19l3 2" stroke="#b9560f" stroke-width="1.3"/><path d="M20 11c-1-4 1-7 3-8M21 11c2-4 5-5 7-5M21 12c3-1 6 0 8 1" stroke="#5f9a3a" stroke-width="2" fill="none" stroke-linecap="round"/>'),
+    food: { hunger: 13, thirst: 4, health: 1 },
+  },
+  wheat: {
+    id: 'wheat', name: 'Wheat', stack: 40, kind: 'resource', crop: 2,
+    desc: 'A bundle of ripe ears. Three make a ball of dough for bread; one sown in tilled soil grows into a whole patch.',
+    icon: svg('<path d="M16 30V12M12 30l-2-15M20 30l2-15" stroke="#b28b3c" stroke-width="1.8"/><g fill="#e3bb5c"><ellipse cx="16" cy="8" rx="2.4" ry="6"/><ellipse cx="9" cy="11" rx="2.2" ry="5.4" transform="rotate(-12 9 11)"/><ellipse cx="23" cy="11" rx="2.2" ry="5.4" transform="rotate(12 23 11)"/></g><path d="M10 23h12" stroke="#8d7a42" stroke-width="2.6"/>'),
+  },
+  dough: {
+    id: 'dough', name: 'Dough', stack: 20, kind: 'resource',
+    desc: 'Wheat ground between two stones and kneaded. Put it in a burning campfire to bake bread.',
+    icon: svg('<ellipse cx="16" cy="19" rx="12" ry="8" fill="#ead9b0"/><path d="M8 17c3-4 12-5 16-1" stroke="#fbf1d4" stroke-width="2.2" fill="none"/><path d="M14 21c2 1 5 1 7-1" stroke="#c9b27c" stroke-width="1.5" fill="none"/>'),
+  },
+  bread: {
+    id: 'bread', name: 'Bread', stack: 20, kind: 'food',
+    desc: 'A warm, crusty loaf of your own wheat. It keeps you going for a long time.',
+    icon: svg('<path d="M4 20c-1-8 6-11 12-11s13 3 12 11c0 3-2 4-4 4H8c-2 0-4-1-4-4z" fill="#c07f3a"/><path d="M5 17c2-5 7-6.5 11-6.500s9 1.5 11 6.5" stroke="#e7b36c" stroke-width="2" fill="none"/><path d="M11 12l-2 5M17 11l-2 5M23 12l-2 5" stroke="#f3d9a2" stroke-width="1.7"/>'),
+    food: { hunger: 46, thirst: -3, health: 6 },
+  },
+  corn: {
+    id: 'corn', name: 'Corn', stack: 20, kind: 'food', crop: 3,
+    desc: 'A sweet cob in its husk. Roast it on a campfire, or plant it: it grows taller than you.',
+    icon: svg('<path d="M16 3c5 4 6 14 3 22h-6c-3-8-2-18 3-22z" fill="#f3c535"/><path d="M13 9h6M12.3 13h7.400M12 17h8M12.5 21h7M16 5v20" stroke="#c9952a" stroke-width="1"/><path d="M16 30C8 27 7 19 9 13c3 4 5 9 7 17zM16 30c8-3 9-11 7-17-3 4-5 9-7 17z" fill="#7fa94e"/>'),
+    food: { hunger: 9, thirst: 2 },
+  },
+  roasted_corn: {
+    id: 'roasted_corn', name: 'Roasted Corn', stack: 20, kind: 'food',
+    desc: 'Charred in spots, sweet all the way through.',
+    icon: svg('<path d="M16 3c6 5 7 17 3 24h-6c-4-7-3-19 3-24z" fill="#e0a52c"/><path d="M12.5 9h7M11.8 13h8.400M11.5 17h9M12 21h8M16 5v21" stroke="#a8701c" stroke-width="1"/><g fill="#5a3415"><circle cx="14" cy="11" r="1.3"/><circle cx="18" cy="15" r="1.4"/><circle cx="14" cy="19" r="1.4"/><circle cx="18" cy="22" r="1.2"/></g><path d="M16 26v4" stroke="#8b6a3a" stroke-width="2.6"/>'),
+    food: { hunger: 26, thirst: 0, health: 4 },
+  },
+  pumpkin: {
+    id: 'pumpkin', name: 'Pumpkin', stack: 10, kind: 'food', crop: 4,
+    desc: 'Big, round and heavy. Eat it in slices, toss it in a salad, or plant its seeds for more.',
+    icon: svg('<ellipse cx="9" cy="19" rx="6" ry="8.5" fill="#d06a14"/><ellipse cx="23" cy="19" rx="6" ry="8.5" fill="#d06a14"/><ellipse cx="16" cy="19" rx="7" ry="9.5" fill="#ec8420"/><path d="M13 13c-1 4-1 8 0 12M19 13c1 4 1 8 0 12" stroke="#b9560f" stroke-width="1.3" fill="none"/><path d="M16 10c0-3 1-5 4-6" stroke="#6d7a3a" stroke-width="3" fill="none" stroke-linecap="round"/>'),
+    food: { hunger: 18, thirst: 8, health: 2 },
+  },
+  garden_salad: {
+    id: 'garden_salad', name: 'Garden Salad', stack: 5, kind: 'food',
+    desc: 'Carrot, sweet corn and pumpkin from your own beds, in half a coconut shell. Fills you up and takes the edge off your thirst.',
+    icon: svg('<path d="M4 16h24c0 8-5 12-12 12S4 24 4 16z" fill="#6b4a2c"/><path d="M6 16c0-5 4-7 6-5 2-4 7-4 8 0 3-2 7 0 6 5z" fill="#7cb04a"/><circle cx="12" cy="13.5" r="2" fill="#ef7a1e"/><circle cx="19" cy="14" r="2" fill="#ef7a1e"/><circle cx="16" cy="11" r="1.5" fill="#f3c535"/><circle cx="22" cy="12.5" r="1.4" fill="#f3c535"/><path d="M5 18h22" stroke="#8a6540" stroke-width="1.5"/>'),
+    food: { hunger: 48, thirst: 24, health: 10 },
   },
   leather: {
     id: 'leather', name: 'Leather', stack: 20, kind: 'resource',

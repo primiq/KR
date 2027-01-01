@@ -35,6 +35,7 @@ export function captureWorld(g: Game) {
         turtles: g.turtles.capture(),
         flowers: g.flowers.capture(),
         plants: g.saplings.capture(),
+        ...(g.farm.beds.size ? { farm: g.farm.capture() } : {}),
         ...(g.villagers ? { vfish: g.villagers.fish } : {}),
         doors: g.doors.capture(),
         paintings: g.paintings.capture(),
@@ -80,6 +81,7 @@ export function applyWorld(g: Game, snap: any) {
     if (snap.turtles) g.turtles.restore(snap.turtles);
     if (snap.flowers) g.flowers.restore(snap.flowers);
     if (snap.plants) g.saplings.restore(snap.plants);
+    g.farm.restore(snap.farm);
     if (g.villagers) g.villagers.fish = Math.max(0, Math.min(FISH_MAX, Math.floor(Number(snap.vfish) || 0)));
     if (snap.doors) g.doors.restore(snap.doors);
     if (snap.paintings) g.paintings.restore(snap.paintings);

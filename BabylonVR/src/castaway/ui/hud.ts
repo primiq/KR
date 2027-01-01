@@ -211,6 +211,7 @@ export class Hud {
       desc += `${per ? ` Per hit: ${per}.` : ''} Damage ${def.tool.dmg}.`;
       if (def.dur && s.dur !== undefined) desc += ` Durability ${s.dur}/${def.dur}.`;
     }
+    if (def.can && s.dur !== undefined) desc += ` Water left: ${s.dur} of ${def.dur}.`;
     if (def.armor && s.dur !== undefined && def.dur) desc += ` Durability ${Math.max(0, Math.round(s.dur))}/${def.dur}.`;
     if (def.food) {
       const f = def.food, h = f.health ?? 0;
