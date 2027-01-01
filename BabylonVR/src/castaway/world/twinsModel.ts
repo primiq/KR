@@ -1,7 +1,8 @@
 // The twins' shapes: two small sisters in long nightgowns, sculpted with the same clay as the villagers (world/villagerModel.ts).
 // Each is jointed: body, head (with her hair), arms, legs, and a crown of flowers the villagers give her. They look along +Z.
 import * as THREE from 'three';
-import { type Blob, Clay, dice } from './villagerModel';
+import { bodyMaterial } from '../net/playerModel';
+import { type Blob, Clay, dice, type VillagerRig } from './villagerModel';
 
 type V = [number, number, number];
 type Col = V;
@@ -29,7 +30,7 @@ function cloth(C: Clay, y0: number, y1: number, r: (t: number, a: number) => num
 /** `which`: 0 or 1 (her ribbon, and the side her hair is parted) */
 export function buildTwin(which: number, fine: boolean, mat: THREE.Material): TwinRig {
   const r = dice(311 + which * 7), skin = rgb('#dcc3b6'), cool = rgb('#a9a3ad'), blush = rgb('#c98b84'), gown = rgb('#d9dbd8'), fold = rgb('#8d97a8'), ribbon = rgb(which ? '#8d4a55' : '#47658a'), hair = rgb('#1b1412'), shine = rgb('#5b4336'), N = fine ? 44 : 24, q = fine ? 0.0085 : 0.0165;
-  const group = (x: number, y: number, z: number, p?: THREE.Object3D) => { const g = new THREE.Group(); g.position.set(x, y, z); p?.add(g); return g; }, root = new THREE.Group(), body = group(0, 0, 0, root);
+  const group = (x: number, y: number, z: number, p?: THREE.Object3D) => { const g = new THREE.Group(); g.position.set(x, y, z); g.userData.at = [x, y, z]; p?.add(g); return g; }, root = new THREE.Group(), body = group(0, 0, 0, root);
   root.rotation.order = 'YXZ'; const done = (C: Clay) => C.build(mat);
   // ---- the nightgown: falling in folds from a high waist, a frill at its hem, a ribbon tied behind
   const B = new Clay(), G = new Clay(), skirt = group(0, WAIST, 0, body), folds = (a: number, k: number) => 0.55 * Math.sin(a * 9 + which + 1.3 * Math.sin(a * 2)) * k + 0.45 * Math.sin(a * 14 + 2 + which * 2) * k, white = (t: number, f: number, k = 1) => mul(mix(gown, fold, 0.34 - f * 0.55), (0.8 + 0.2 * t) * k);
@@ -92,4 +93,18 @@ export function buildTwin(which: number, fine: boolean, mat: THREE.Material): Tw
     L.sculpt([{ c: [0, -0.32, -0.012], r: [0.018, 0.019, 0.021] }, { c: [0, -0.327, 0.028], r: [0.02, 0.0125, 0.035] }, ...[0, 1, 2, 3, 4].map((k) => ({ c: [s * (-0.0135 + k * 0.0068), -0.331, 0.061 - k * 0.0035] as V, r: [0.0045, 0.0055, 0.0075] as V }))], 0.012, fine ? 0.0055 : 0.01, (p) => mix(skin, blush, p[2] > 0.05 ? 0.35 : 0.12)); g.add(done(L)); return g;
   });
   return { root, body, skirt, head, arms, legs, crown, lids };
+}
+
+/** the same girl as one of the villagers: looking along -Z like them, jointed like them, solid, her crown kept on */
+export function asVillager(t: TwinRig): VillagerRig {
+  const mat = bodyMaterial(), put = (from: THREE.Group, parent: THREE.Object3D | null, up = 0, list: THREE.Object3D[] = from.children) => {
+    const g = new THREE.Group(); g.position.set(-from.userData.at[0], from.userData.at[1] - up, -from.userData.at[2]); parent?.add(g);
+    for (const o of list) if ((o as THREE.Mesh).isMesh) { const q = (o as THREE.Mesh).geometry.clone().rotateY(Math.PI), c = q.getAttribute('color'); for (let i = 0; i < c.count; i++) c.setXYZ(i, c.getX(i) * 0.72, c.getY(i) * 0.72, c.getZ(i) * 0.72); const m = new THREE.Mesh(q, mat); m.castShadow = true; m.frustumCulled = false; g.add(m); }
+    return g;
+  };
+  const root = new THREE.Group(), body = put(t.body, root); body.position.y = TWIN_HIP; for (const m of body.children) (m as THREE.Mesh).geometry.translate(0, -TWIN_HIP, 0);
+  const head = put(t.head, body, TWIN_HIP, t.head.children.filter((o) => !t.lids.includes(o as THREE.Mesh))), skirt = put(t.skirt, body, TWIN_HIP), none = () => { const g = new THREE.Group(); head.add(g); return g; };
+  const shut = put(t.head, null, 0, t.lids), lids = [...shut.children] as THREE.Mesh[]; for (const m of lids) { m.visible = false; head.add(m); }
+  // (turned round, her left is on the other side: so the other way about)
+  return { root, body, head, skirt, arms: [t.arms[1], t.arms[0]].map((a) => put(a, body, TWIN_HIP)), legs: [t.legs[1], t.legs[0]].map((l) => put(l, root)), ears: [none(), none()], eyes: [none()], lids, stick: null, tall: 1.09, hip: TWIN_HIP, elder: false, hand: [0, -0.325, -0.015] };
 }

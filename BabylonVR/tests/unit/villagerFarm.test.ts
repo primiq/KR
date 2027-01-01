@@ -21,7 +21,7 @@ describe("where a field goes", () => {
     expect(plotSpot(home(0.5, 0.5), [home(0.5, 0.5)], [], [], () => true, (x, z) => x + z)).toBeNull();
   });
   it("takes only sensible fields from a save", () => {
-    expect(plotsFrom([[1, 2, 1], ["a", 2], null, [1.5, 2, 0], [3, 4, 0]])).toEqual([{ x: 1, z: 2, alongX: true }]); expect(plotsFrom("x")).toEqual([]);
+    expect(plotsFrom([[1, 2, 1], ["a", 2], null, [1.5, 2, 0], [3, 4, 0]])).toEqual([{ x: 1, z: 2, alongX: true }, { x: 3, z: 4, alongX: false }]); expect(plotsFrom("x")).toEqual([]);
   });
 });
 

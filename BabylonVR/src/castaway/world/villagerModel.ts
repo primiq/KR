@@ -164,6 +164,8 @@ export interface VillagerRig {
   stick: THREE.Group | null;
   /** head height (m), how far its hips are off the ground */
   tall: number; hip: number; elder: boolean;
+  /** a twin who stayed (world/twinsModel.ts): her gown, and where her hand is from the shoulder */
+  skirt?: THREE.Group; hand?: [number, number, number];
 }
 const at = (x: number, y: number, z: number, parent: THREE.Object3D) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
 let EYE: THREE.MeshStandardMaterial | null = null, GLINT: THREE.MeshBasicMaterial | null = null;

@@ -2,14 +2,17 @@
 // Walk up to them and they wait for you: talk to them (E), and on the planet you can ask them to the villagers' camp. They come,
 // the villagers are beside themselves (world/villagers.ts, `company`): flower crowns, a fire, and Pip plays for them while they
 // dance. They stay for a day and a night's start, wander about with the villagers, and fade again with a goodbye.
+// By day they ask for a house of their own: if it stands before midnight they stay for good, as two more villagers (state `home`:
+// from then on world/villagers.ts moves them, `sisters`, and there are no ghosts left to meet).
 // The host simulates, clients mirror: where they are, what they are at (`mode`) and how far the welcome party has come.
 import * as THREE from 'three';
 import { heightAt, slopeAt } from '../world/island';
 import { near, PLANET } from '../world/planet';
+import type { Need } from '../world/villagers';
 import { buildTwin, TWIN_ARM, TWIN_HIP, TWIN_SHOULDER, type TwinRig } from '../world/twinsModel';
 
-type TState = 'hidden' | 'show' | 'fade' | 'guest';
-const CODES: TState[] = ['hidden', 'show', 'fade', 'guest'];
+type TState = 'hidden' | 'show' | 'fade' | 'guest' | 'home';
+const CODES: TState[] = ['hidden', 'show', 'fade', 'guest', 'home'];
 /** what the two are doing: standing hand in hand, dancing in a ring of two, sitting, waving */
 export const enum Mode { Stand, Dance, Sit, Wave }
 type P = [number, number];
@@ -23,8 +26,11 @@ export const FIRE_AT = 15, TUNE_AT = 20;
 const HELLO = ['Oh! You did not run away.', 'Everybody runs away. We only want somebody to sing with.'];
 const COMING = 'A camp? With a fire, and a flute? Yes! Yes please! We will meet you there.', NO_CAMP = 'Thank you for stopping. We will sing for you again another night.', BYE = 'It was the best day we ever had. Thank you for asking us!';
 const CHAT = ['They made us crowns! Real flowers!', 'He played it just for us. Did you hear?', 'We have never stayed up for the daytime before. It is so bright!', 'The little ones asked if we eat grass. We do not.', 'Nobody ever asked us to stay before you did.', 'My sister wants to dance again. So do I.'];
-export const SAYS = [...HELLO, COMING, NO_CAMP, BYE, ...CHAT];
-const S_COMING = 2, S_NO = 3, S_BYE = 4, S_CHAT = 5;
+const ASK = 'We do not want to go back to the dark. Would you build us a house of our own? If it stands before midnight, we will stay for good!', LATE = 'It is getting late. Midnight is not far off now...', MISSED = 'That was midnight. Thank you for trying. Find us in the dark again, and come and ask us once more?';
+const WISHES: Record<Need, string> = { floor: 'It starts with a Foundation, anywhere near the camp. Before midnight, please!', walls: 'A floor, for us! Now it needs walls, all the way round.', door: 'It wants a Doorway too, so that we can come and go like everybody else.', roof: 'Only a roof now! We have never heard the rain from inside.', bed: '', light: '', none: '' };
+const NEEDS: Need[] = ['floor', 'walls', 'door', 'roof'];
+export const SAYS = [...HELLO, COMING, NO_CAMP, BYE, ...CHAT, ASK, LATE, MISSED, ...NEEDS.map((n) => WISHES[n])];
+const S_COMING = 2, S_NO = 3, S_BYE = 4, S_CHAT = 5, S_ASK = S_CHAT + CHAT.length, S_LATE = S_ASK + 1, S_MISSED = S_ASK + 2, S_WISH = S_ASK + 3;
 
 /** the villagers' camp, as the twins see it */
 export interface Camp {
@@ -34,6 +40,9 @@ export interface Camp {
   stroll: () => { at: P; face: P } | null;
   /** is a tune being played; have one played for them */
   playing: () => boolean; play: () => void;
+  /** every finished room near the camp, its squares as x, z, x, z... (null: nobody has looked yet); the first finished house with
+   *  none of these squares in it; does a house stand here; what the one being built needs next */
+  standing: () => number[] | null; built: (but: number[]) => P | null; stands: (at: P) => boolean | null; next: () => Need;
 }
 /** by the fire: where they dance, where they come in from, the fire itself */
 const FLOOR: P = [0.45, -5.3], GATE: P = [1.5, -17], RING: P = [0.3, -3.1];
@@ -51,6 +60,9 @@ export class Twins {
   /** how far you have got talking to them; what they said last (counted, so that the same words can come twice) */
   talked = 0; private said = 0; private line = -1;
   camp: Camp | null = null;
+  /** they have asked for a house (by midnight); which squares had one already; their own house, once they live in it */
+  wish = false; base: number[] = []; home: P | null = null;
+  private chase = 0; private look = 0; private lost = 0; private late = false;
   onSound: ((s: 'sing', x: number, z: number) => void) | null = null;
   nearFire: ((x: number, z: number, r: number) => boolean) | null = null;
   /** somebody else's world: pressing E is the host's to answer */
@@ -76,7 +88,11 @@ export class Twins {
     scene.add(this.group);
   }
 
-  get active() { return this.state !== 'hidden'; }
+  get active() { return this.state !== 'hidden' && this.state !== 'home'; }
+  /** they live here now */
+  get settled() { return this.state === 'home'; }
+  get rigs() { return this.girls; }
+  get quiet() { return !this.bubble; }
   /** they are the villagers' guests, and at the camp */
   get here() { return this.state === 'guest' && this.left > 0; }
   private dist(q: { x: number; z: number }) { return PLANET.on ? Math.hypot(near(q.x, this.x) - this.x, near(q.z, this.z) - this.z) : Math.hypot(q.x - this.x, q.z - this.z); }
@@ -90,6 +106,7 @@ export class Twins {
       this.cool -= sdt;
       if (night && this.cool <= 0 && targets.length) this.trySpawn(targets);
     } else if (this.state === 'guest') this.guest(sdt, targets, h < 20 ? h : 0);
+    else if (this.state === 'home') this.keepHouse(sdt);
     else {
       let d = Infinity, best: Spot | null = null;
       for (const q of targets) { const e = this.dist(q); if (e < d) { d = e; best = q; } }
@@ -109,7 +126,7 @@ export class Twins {
     this.apply(sdt);
   }
   private toward(q: { x: number; z: number }) { return PLANET.on ? Math.atan2(near(q.x, this.x) - this.x, near(q.z, this.z) - this.z) : Math.atan2(q.x - this.x, q.z - this.z); }
-  private hide() { this.alpha = 0; this.state = 'hidden'; this.cool = (this.partied ? 500 : 80) + Math.random() * 100; this.talked = 0; this.wait = 0; this.left = 0; this.party = -1; this.partied = false; this.fire = false; this.mode = Mode.Stand; }
+  private hide() { this.alpha = 0; this.state = 'hidden'; this.cool = (this.partied ? 500 : 80) + Math.random() * 100; this.talked = 0; this.wait = 0; this.left = 0; this.party = -1; this.partied = false; this.fire = false; this.mode = Mode.Stand; this.wish = this.late = false; this.base = []; this.home = null; this.chase = 0; }
 
   private trySpawn(targets: Spot[]) {
     const T = targets[Math.floor(Math.random() * targets.length)];
@@ -136,7 +153,7 @@ export class Twins {
   /** E: a guest in somebody's world asks the host */
   touch() { if (this.remote) { this.onTouch?.(); return; } this.answer(); }
   answer() {
-    if (this.state === 'guest') { if (this.phase === 'stay' && this.party < 0) this.speak(S_CHAT + this.chat++ % CHAT.length); return; }
+    if (this.state === 'guest') { if (this.phase !== 'stay' || this.party >= 0) return; const n = this.wish && this.camp ? NEEDS.indexOf(this.camp.next()) : -1; this.speak(n >= 0 && this.chat++ % 3 < 2 ? S_WISH + n : S_CHAT + this.chat++ % CHAT.length); return; }
     if (this.state !== 'show') return;
     this.wait = 0;
     if (this.talked < 2) { this.speak(this.talked++); return; }
@@ -144,7 +161,7 @@ export class Twins {
     this.speak(S_COMING); this.welcome(STAY); this.phase = 'leave'; this.mode = Mode.Wave;
   }
   /** they are guests from now on, for so many hours */
-  private welcome(hours: number) { this.state = 'guest'; this.left = hours; this.party = -1; this.partied = false; this.fire = false; this.t = 0; this.path = []; this.songs = 0; this.pick = 0; this.face = null; this.onCome?.(); }
+  private welcome(hours: number) { this.wish = this.late = false; this.base = []; this.home = null; this.chase = 0; this.state = 'guest'; this.left = hours; this.party = -1; this.partied = false; this.fire = false; this.t = 0; this.path = []; this.songs = 0; this.pick = 0; this.face = null; this.onCome?.(); }
   private speak(k: number) { this.line = k; this.said = (this.said + 1) % 50; this.bubble = { text: SAYS[k], left: 2.5 + SAYS[k].length * 0.06 }; }
   /** what stands over their heads this frame */
   talking(dt: number): { text: string; x: number; y: number; z: number } | null {
@@ -177,13 +194,16 @@ export class Twins {
     }
     if (this.phase === 'come') { if (this.walk(dt, 1.35)) { this.phase = 'stay'; this.t = 0; } return; }
     if (this.phase === 'bye') { this.mode = Mode.Wave; if (this.t > 6) { this.state = 'fade'; this.t = 0; this.fire = this.fire && dark; } return; }
+    if (this.wish && (this.look -= dt) <= 0) { this.look = 0.5; const c = C.built(this.base); if (c && this.left > 0.01) { this.settle(c); return; } }
+    if (this.left <= 0.01) { this.phase = 'bye'; this.t = 0; this.party = -1; this.path = []; this.speak(this.wish ? S_MISSED : S_BYE); this.wish = false; return; }
     if (this.party >= 0) { this.celebrate(dt, ring, floor); return; }
-    if (this.left <= 0.01) { this.phase = 'bye'; this.t = 0; this.path = []; this.speak(S_BYE); return; }
+    if (this.wish && !this.late && h > 22) { this.late = true; this.speak(S_LATE); }
     this.since += hours;
     // the welcome, as soon as somebody is there to see it; and once more on their second evening
     const seen = targets.some((q) => Math.hypot((PLANET.on ? near(q.x, ring[0]) : q.x) - ring[0], (PLANET.on ? near(q.z, ring[1]) : q.z) - ring[1]) < 27);
     if (seen && (!this.partied || (this.since > 9 && h > 18.3 && h < 19.6))) { this.party = 0; this.songs = 0; this.since = 0; this.go(floor); return; }
     if (!dark) this.fire = false; else if (this.partied) this.fire = true;
+    if (!this.wish && this.partied && h > 6.8 && h < 19 && this.ask(dt, targets)) return;
     // (by the fire after dark, or wherever there is music; by day about the village)
     const tune = C.playing(), want = tune ? 'floor' : dark ? 'fire' : 'day'; if (this.place !== want) { this.place = want; this.pick = 0; }
     this.pick -= dt;
@@ -195,6 +215,29 @@ export class Twins {
     this.mode = this.after; if (this.face !== null) this.yaw = turn(this.yaw, this.face, dt * 2.5);
   }
   private place = ''; private after = Mode.Stand;
+  /** by day, after the party: over to whoever is near, and the big question */
+  private ask(dt: number, targets: Spot[]): boolean {
+    this.chase += dt; if (this.chase < 0) return false;
+    let d = 40, to: P | null = null; for (const q of targets) { const e = this.dist(q); if (e < d && Math.abs(q.y - heightAt(q.x, q.z)) < 4) { d = e; to = PLANET.on ? [near(q.x, this.x), near(q.z, this.z)] : [q.x, q.z]; } }
+    if (!to) { this.chase = 0; return false; }
+    const late = this.chase > 25; if (late && d > 14) { this.chase = -40; this.pick = 0; return false; }
+    if (d > 3 && !late) {
+      if ((this.look -= dt) <= 0) { this.look = 1.5; const k = Math.max(0, 1 - 2.2 / d); this.go([this.x + (to[0] - this.x) * k, this.z + (to[1] - this.z) * k]); }
+      this.mode = Mode.Stand; this.walk(dt, 1.5); return true;
+    }
+    const base = this.camp!.standing(); if (!base) return false;
+    this.wish = true; this.base = base; this.late = false; this.left = 24 - this.hour; this.path = []; this.speak(S_ASK);
+    this.face = Math.atan2(to[0] - this.x, to[1] - this.z); this.after = Mode.Wave; this.place = 'day'; this.pick = 15; return true;
+  }
+  /** the house stands: they stay */
+  private settle(at: P) { this.state = 'home'; this.home = at; this.wish = this.fire = false; this.party = -1; this.left = 0; this.bubble = null; this.path = []; this.lost = 0; this.onCome?.(); }
+  /** living here: if their house is pulled down, the next one that is finished is theirs */
+  private keepHouse(dt: number) {
+    const C = this.camp; if (!C || (this.look -= dt) > 0) return; this.look = 1;
+    if (!this.home) { this.home = C.built(this.base); return; }
+    const s = C.stands(this.home); if (s === null) return; this.lost = s ? 0 : this.lost + 1; if (this.lost < 5) return;
+    const b = C.standing(); if (b) { this.home = null; this.base = b; this.lost = 0; }
+  }
   /** the villagers come running, the elder lights the fire, Pip plays twice and the two dance */
   private celebrate(dt: number, ring: P, floor: P) {
     const C = this.camp!; this.party += dt; const t = this.party, there = this.walk(dt, 1.35);
@@ -211,7 +254,7 @@ export class Twins {
   preview = 0;
   private apply(dt: number) {
     if (this.preview > 0 && this.state === 'hidden') { this.preview--; this.mat.opacity = 0.004; this.group.position.set(this.me.x, this.me.y, this.me.z); for (const g of this.girls) for (const m of [g.crown, ...g.lids]) m.visible = true; this.group.visible = true; return; }
-    this.group.visible = this.state !== 'hidden' && this.alpha > 0.01;
+    this.group.visible = this.active && this.alpha > 0.01;
     if (!this.group.visible) { this.was = [this.x, this.z]; return; }
     const k = this.clock, guest = this.state === 'guest', K = Math.min(1, dt * 5), moved = Math.hypot(this.x - this.was[0], this.z - this.was[1]); this.was = [this.x, this.z];
     this.v = ease(this.v, moved > 3 || dt <= 0 ? 0 : Math.min(2, moved / dt), K); const walk = Math.min(1, this.v / 0.9); this.step += dt * (4 + this.v * 4.5) * walk;
@@ -249,16 +292,23 @@ export class Twins {
 
   // ---------------------------------------------------------------- saved and shared
   /** for the world's save: hours they still stay, and whether they had their welcome */
-  pack(): number[] | null { return this.here ? [+this.left.toFixed(2), this.partied ? 1 : 0] : null; }
-  unpack(d: unknown) {
-    if (this.remote) return; if (this.state === 'guest') this.hide(); const l = Array.isArray(d) ? Number(d[0]) : 0, C = this.camp; if (!C || !(l > 0.01) || l > STAY) return;
-    this.welcome(l); this.partied = !!(d as unknown[])[1]; this.phase = 'stay'; this.alpha = 1; [this.x, this.z] = C.out(...FLOOR); this.y = heightAt(this.x, this.z); this.was = [this.x, this.z]; this.place = ''; this.hour = -1;
+  pack(): number[] | null {
+    if (!this.here && !this.settled) return null; const how = this.settled ? 2 : this.wish ? 1 : 0, d = [+this.left.toFixed(2), this.partied ? 1 : 0];
+    return how ? [...d, how, this.home ? 1 : 0, this.home?.[0] ?? 0, this.home?.[1] ?? 0, ...this.base] : d;
   }
-  exportState(): number[] { return this.state === 'hidden' ? [] : [+this.x.toFixed(2), +this.z.toFixed(2), +this.yaw.toFixed(2), CODES.indexOf(this.state), +Math.min(1, this.alpha).toFixed(2), this.mode, this.party < 0 ? -1 : +this.party.toFixed(1), (this.fire ? 1 : 0) + (this.partied ? 2 : 0), +this.left.toFixed(2), this.talked, this.said * 100 + this.line + 1]; }
+  unpack(d: unknown) {
+    if (this.remote) return; if (this.state === 'guest' || this.settled) this.hide(); const C = this.camp; if (!C || !Array.isArray(d)) return;
+    const l = Number(d[0]), n = d.slice(2).map(Number), ok = n.length >= 4 && n.every(Number.isFinite), base = ok ? n.slice(4, 404) : [];
+    if (ok && n[0] === 2) { this.settle([n[2], n[3]]); this.home = n[1] ? [n[2], n[3]] : null; this.base = base; this.partied = true; this.alpha = 1; [this.x, this.z] = this.home ?? C.out(...FLOOR); return; }
+    if (!(l > 0.01) || l > STAY) return;
+    this.welcome(l); this.wish = ok && n[0] === 1; this.base = base; this.partied = !!(d as unknown[])[1]; this.phase = 'stay'; this.alpha = 1; [this.x, this.z] = C.out(...FLOOR); this.y = heightAt(this.x, this.z); this.was = [this.x, this.z]; this.place = ''; this.hour = -1;
+  }
+  exportState(): number[] { return this.state === 'hidden' ? [] : [+this.x.toFixed(2), +this.z.toFixed(2), +this.yaw.toFixed(2), CODES.indexOf(this.state), +Math.min(1, this.alpha).toFixed(2), this.mode, this.party < 0 ? -1 : +this.party.toFixed(1), (this.fire ? 1 : 0) + (this.partied ? 2 : 0), +this.left.toFixed(2), this.talked, this.said * 100 + this.line + 1, (this.wish ? 1 : 0) + (this.home ? 2 : 0), this.home?.[0] ?? 0, this.home?.[1] ?? 0]; }
   importState(r: number[]) {
     if (!Array.isArray(r) || r.some((v) => !Number.isFinite(v))) return;
-    if (!r.length) { if (this.net) this.net.st = 0; this.left = 0; this.party = -1; this.fire = this.partied = false; return; }
-    const [x, z, yaw, st, a, mode = 0, party = -1, bits = 0, left = 0, talked = 0, word = 0] = r;
+    if (!r.length) { if (this.net) this.net.st = 0; this.left = 0; this.party = -1; this.fire = this.partied = this.wish = false; this.home = null; return; }
+    const [x, z, yaw, st, a, mode = 0, party = -1, bits = 0, left = 0, talked = 0, word = 0, own = 0, hx = 0, hz = 0] = r;
+    this.wish = !!(own & 1); this.home = own & 2 ? [hx, hz] : null;
     if (this.state === 'hidden') { this.x = x; this.z = z; this.yaw = yaw; }
     this.mode = Math.max(0, Math.min(3, mode)) as Mode; if (party < 0 || Math.abs(party - this.party) > 1.5) this.party = party; this.fire = !!(bits & 1); this.partied = !!(bits & 2); this.left = left; this.talked = talked;
     // (something new said; not what was said before you came)
@@ -281,7 +331,8 @@ export class Twins {
   /** the host left and this game goes on without them: guests stay guests */
   promote() {
     this.remote = false; this.net = undefined;
-    if (this.state === 'guest' && this.left > 0) { this.phase = 'stay'; this.party = -1; this.path = []; this.place = ''; return; }
+    if (this.settled) { this.lost = 0; if (!this.home) this.base = this.camp?.standing() ?? []; return; }
+    if (this.state === 'guest' && this.left > 0) { if (this.wish) { const b = this.camp?.standing(); this.wish = !!b; this.base = b ?? []; } this.phase = 'stay'; this.party = -1; this.path = []; this.place = ''; return; }
     this.hide(); this.group.visible = false; this.cool = 60;
   }
 }

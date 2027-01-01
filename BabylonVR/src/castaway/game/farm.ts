@@ -16,7 +16,7 @@ import { type Bed, bedFrom, CROPS, growBed, HOUR, sizeAt, sleptHours, WET_TIME }
 import { cropGeometry, soilGeometry, STAGES } from '../world/cropModels';
 
 interface V3 { x: number; y: number; z: number }
-const MAX_BEDS = 300, ALL_BEDS = MAX_BEDS + 40, SEAT = new Float64Array(3), M = new Float32Array(16);
+const MAX_BEDS = 300, ALL_BEDS = MAX_BEDS + 50, SEAT = new Float64Array(3), M = new Float32Array(16);
 const key = (i: number, j: number) => `${i},${j}`;
 
 export class Farm {

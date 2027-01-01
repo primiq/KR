@@ -29,7 +29,7 @@ export const pathEnds = (p: Plot): [P, P] => [at(p, -0.55, 1.5), at(p, LONG + 0.
 export const inside = (b: Box, x: number, z: number, m = 0) => x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m;
 /** a saved or received list of fields, checked */
 export function plotsFrom(d: unknown): Plot[] {
-  return (Array.isArray(d) ? d.slice(0, 4) : []).filter((r) => Array.isArray(r) && Number.isInteger(r[0]) && Number.isInteger(r[1]) && Math.abs(r[0]) < 1e5 && Math.abs(r[1]) < 1e5).map((r) => ({ x: r[0], z: r[1], alongX: !!r[2] }));
+  return (Array.isArray(d) ? d.slice(0, 5) : []).filter((r) => Array.isArray(r) && Number.isInteger(r[0]) && Number.isInteger(r[1]) && Math.abs(r[0]) < 1e5 && Math.abs(r[1]) < 1e5).map((r) => ({ x: r[0], z: r[1], alongX: !!r[2] }));
 }
 
 interface HomeLike { cells: { x: number; z: number }[]; door: { x: number; z: number; nx: number; nz: number } }

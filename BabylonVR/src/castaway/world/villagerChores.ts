@@ -9,6 +9,8 @@ export const JOBS: { who: number; from: number; to: number; job: Job }[] = [
   { who: 0, from: 7.5, to: 10.5, job: 'flowers' }, { who: 0, from: 14.5, to: 17, job: 'flowers' },
   { who: 1, from: 7, to: 12.4, job: 'fish' }, { who: 2, from: 12.6, to: 17.8, job: 'fish' },
   { who: 3, from: 9, to: 12.5, job: 'tree' },
+  // (the twins, if they live here)
+  { who: 4, from: 11, to: 13.8, job: 'flowers' }, { who: 5, from: 13, to: 16.5, job: 'tree' },
 ];
 export const jobAt = (who: number, hour: number) => JOBS.findIndex((j) => j.who === who && hour >= j.from && hour < j.to);
 /** has the clock gone past `t`, going from `was` to `now`? */

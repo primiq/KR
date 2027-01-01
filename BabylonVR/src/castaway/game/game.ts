@@ -351,7 +351,7 @@ export class Game {
         this.stalkers = new Stalkers(this.natureRoot, o.vegetation.colliders);
         this.twins = new Twins(this.natureRoot, !!o.shadows);
         const speech = new Speech(this.natureRoot, () => this.player.pos); let words: readonly Line[] = [];
-        this.sayAll = (dt) => { const t = this.twins.talking(dt); speech.set(t ? [...words, { id: 4, name: "The twins", more: false, ...t }] : words); };
+        this.sayAll = (dt) => { const t = this.twins.talking(dt); speech.set(t ? [...words, { id: 6, name: "The twins", more: false, ...t }] : words); };
         this.offshore = new Offshore(this.natureRoot);
         this.druids = new Druids(this.natureRoot, o.vegetation.colliders, o.shadows);
         this.druids.say = (t) => this.hud.message(t);
@@ -359,7 +359,7 @@ export class Game {
             const vl = this.villagers = new Villagers(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
             vl.say = (t) => this.hud.message(t);
             vl.onTalk = (l) => { words = l; };
-            this.twins.camp = { out: (x, z) => vl.out(x, z), way: (a, b) => vl.way(a, b), stroll: () => vl.stroll(), playing: () => vl.playing, play: () => vl.encore() };
+            this.twins.camp = { out: (x, z) => vl.out(x, z), way: (a, b) => vl.way(a, b), stroll: () => vl.stroll(), playing: () => vl.playing, play: () => vl.encore(), standing: () => vl.standing(), built: (b) => vl.built(b), stands: (a) => vl.stands(a), next: () => vl.next };
             this.twins.onCome = () => this.vr.haptic?.(0.4);
             vl.pieces = () => { const out: Seen[] = []; for (const p of this.building.pieces) { const g = p.group.position; out.push({ kind: p.kind, x: g.x, z: g.z, H: p.H, L: p.L, axis: p.axis }); } return out; };
             vl.things = () => this.structures.list;
@@ -996,8 +996,9 @@ export class Game {
             this.stalkers.update(dt, ts, nightNow);
             this.twins.update(dt, ts, nightNow, h, p.pos);
             if (this.villagers) {
-                const T = this.twins, c = this.villagers.hearth; this.villagers.company = T.here && T.alpha > 0.5 ? { x: T.x, z: T.z, party: T.party, again: T.partied } : null;
-                this.structures.setHearth({ x: nearBy(c.x, p.pos.x), y: c.y, z: nearBy(c.z, p.pos.z) }, T.fire);
+                const T = this.twins, c = this.villagers.hearth; this.villagers.company = T.here && T.alpha > 0.5 ? { x: T.x, z: T.z, party: T.party, again: T.partied, wish: T.wish, base: T.base, quiet: T.quiet } : null;
+                this.villagers.sisters = T.settled ? Object.assign(this.villagers.sisters ?? { x: T.x, z: T.z, yaw: T.yaw, rigs: T.rigs, home: null }, { home: T.home }) : null;
+                this.structures.setHearth({ x: nearBy(c.x, p.pos.x), y: c.y, z: nearBy(c.z, p.pos.z) }, T.fire || (T.settled && h > 18 && h < 22.3));
             }
             this.turtles.update(dt, h, ts);
             this.updateNature(dt, h, ug.active);

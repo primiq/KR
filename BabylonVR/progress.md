@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-22 (the twins come to stay at the camp)
+Last updated: 2027-01-23 (a house for the twins)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-22): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-23): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -75,13 +75,22 @@ the player and dropped behind. Chests out there use the deep sea chest system (l
 Two worlds: the island, and a small planet you can walk right round (planet mode).
 Survival, gathering, crafting (Essentials first: hand-craftable recipes), building (walls, floors, windows, doors, pools,
 railings), stations (workbench, campfire, furnace with fuel buttons, bed, box), armour slots, fishing, farming, cooking, animals,
-night creatures (Stalker, the ghost twins, who can be invited to the villagers' camp), weather (rain, storms, rainbow), day/night with stars and moon, caves, many levels
+night creatures (Stalker, the ghost twins, who can be invited to the villagers' camp and live there), weather (rain, storms, rainbow), day/night with stars and moon, caves, many levels
 and a campaign, cars, balloons, helicopter, raft (buildable deck), sailing boat, 4-seat submarine with lights and depth
 screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, Arctic with penguins, compass, paintable
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
 
+- **A house for the twins (2027-01-23).** By day after the party (`Twins.ask`, 6:48 to 19:00) they walk up to whoever is near and
+  ask; from then on `wish` is set, `left` runs to midnight, and `base` holds the squares of every house that stood already: the
+  next finished one (`villagers.built`) is theirs. Then the state is `home` for good: the ghosts are gone and the two become
+  numbers 4 and 5 of `villagers.folk` (`sisters`, `moveIn`, shapes by `asVillager` in `world/twinsModel.ts`), so jobs, fields,
+  visits, beds, swaps and bubbles are the villagers' own code. Their house is `survey(..., mine).own`, never one of the four's;
+  `houses` is all of them. Jobs for who 4 and 5 only run with `sisters`. Up to 5 fields, 3 at work at once. If their house is
+  pulled down they sit by the fire at night and the next finished one is theirs. Bucket and basket are numbers 10 and 11 now, the
+  twins' shared bubble is 6. `tw` carries wish and home; the save's `twins` is [hours, welcomed, 0/1 wish/2 home, has house, x, z,
+  ...base].
 - **The twins come to stay (2027-01-22).** `game/twins.ts` (rules), `world/twinsModel.ts` (two sculpted sisters with the villagers'
   `Clay`, a lit see-through material with a depth pass first: `userData.prepass` in the mirror). They no longer vanish when you
   come near: E three times (`talked`), then on the planet they are the villagers' guests (state `guest`, phases leave, come, stay,
