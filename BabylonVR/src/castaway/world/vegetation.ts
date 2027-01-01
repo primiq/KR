@@ -330,6 +330,8 @@ export class Vegetation {
     private grassCards = false;
     private grassLevel = 0;
     readonly nodes: ResNode[] = [];
+    /** where the bushes stand, berries or not (they have nothing to bump into, but no field goes under one) */
+    readonly shrubs: { x: number; z: number }[] = [];
     /** the ground under each tree and rock when it was last placed (so digging under it moves what you hit) */
     private nodeG0 = new Map<ResNode, number>();
     readonly palmPlacements: Placement[] = [];
@@ -938,6 +940,7 @@ export class Vegetation {
             const c = cluster.fbm(x * 0.03 + 3, z * 0.03 + 5, 2) * 0.5 + 0.5;
             return sstep(2.5, 6, h) * (0.3 + 0.7 * c);
         }, [{ x: spawn.x, z: spawn.z, r: 4 }, ...extra]);
+        for (const b of bushes) this.shrubs.push({ x: b.x, z: b.z });
         instanced("bush", bushGeos, bushMat, bushes, -0.05, [0.8, 1.5], false, 0.5, true, [3, 8, 14].map((s) => buildBush(s, "plain", true)), 40);
 
         // ---- berry bushes (harvestable): a full and a picked-bare copy of each
@@ -946,6 +949,7 @@ export class Vegetation {
             if (h < 2.5 || h > 24 || s > 0.5 || rockiness(x, z) > 0.3 || riverDist(x, z) < 4) return 0;
             return sstep(2.5, 5, h) * 0.6;
         }, [{ x: spawn.x, z: spawn.z, r: 6 }, ...extra]);
+        for (const b of berries) this.shrubs.push({ x: b.x, z: b.z });
         const berryFull = instanced("berry", [buildBush(21, "berry"), buildBush(22, "berry")], bushMat, berries, -0.05, [1.0, 1.4], false, 0, false, [21, 22].map((s) => buildBush(s, "berry", true)), 40);
         const berryBare = instanced("berryBare", [buildBush(21, "bare"), buildBush(22, "bare")], bushMat, berries.map((p) => ({ ...p })), -0.05, [0, 0], false, 0, false, [21, 22].map((s) => buildBush(s, "bare", true)), 40);
         berries.forEach((p, i) => {

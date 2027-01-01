@@ -6,6 +6,15 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-21", title: "The villagers keep farms",
+        items: [
+            "On the planet, build the villagers a house and they lay out a field beside it: two rows of crops with a path between. Every house gets its own.",
+            "They look after it themselves: they dig, sow, water, harvest and sow again, each with their own little hoe and watering can.",
+            "What they grow goes into a basket by their fire. Help yourself, just like the fish.",
+            "You can water and harvest their fields too. They walk round houses and fields now, instead of straight through.",
+        ],
+    },
+    {
         date: "2027-01-20", title: "Make a farm",
         items: [
             "Craft a hoe (10 wood, 6 stone, 4 fibre, no workbench needed) and hit open, grassy ground with it: each metre becomes a bed of soil. Beds line up into fields, on the island and on the planet.",

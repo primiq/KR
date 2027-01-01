@@ -715,7 +715,7 @@ async function main() {
         count: (id) => game.inv.count(id as never),
         built: (...kinds) => game.structures.list.some((s) => kinds.includes(s.kind)),
         afloat: () => game.boats.list.length > 0 || game.inv.count("raft") + game.inv.count("boat") > 0,
-        farm: () => [...game.farm.beds.values()].some((b) => b.crop >= 0),
+        farm: () => [...game.farm.beds.values()].some((b) => b.crop >= 0 && !game.farm.theirs?.(b.i + 0.5, b.j + 0.5)),
         touch: input.touch,
     });
     goals.onDone = (title, last) => { game.sfx.craft(); game.hud.message(last ? `You know the ropes now. The ${land()}, and the sea, are yours!` : `Done: ${title}`); };

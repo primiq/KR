@@ -16,7 +16,7 @@ import { type Bed, bedFrom, CROPS, growBed, HOUR, sizeAt, sleptHours, WET_TIME }
 import { cropGeometry, soilGeometry, STAGES } from '../world/cropModels';
 
 interface V3 { x: number; y: number; z: number }
-const MAX_BEDS = 300, SEAT = new Float64Array(3), M = new Float32Array(16);
+const MAX_BEDS = 300, ALL_BEDS = MAX_BEDS + 40, SEAT = new Float64Array(3), M = new Float32Array(16);
 const key = (i: number, j: number) => `${i},${j}`;
 
 export class Farm {
@@ -28,6 +28,9 @@ export class Farm {
   /** sent to the other players: till, clear, plant, harvest, water */
   onEvent: ((e: { k: 'ft' | 'fc' | 'fp' | 'fh' | 'fo'; i: number; j: number; c?: number }) => void) | null = null;
   onRipe: ((x: number, y: number, z: number) => void) | null = null;
+  /** beds that are the villagers' own (up to 40): they do not count towards yours */
+  theirs: ((x: number, z: number) => boolean) | null = null;
+  private full(x: number, z: number) { if (this.beds.size < MAX_BEDS) return false; if (!this.theirs || this.beds.size >= ALL_BEDS) return true; if (this.theirs(x, z)) return false; let n = 0; for (const b of this.beds.values()) if (!this.theirs(b.i + 0.5, b.j + 0.5)) n++; return n >= MAX_BEDS; }
   private soil: Inst[]; private plants: Inst[][];
   private ghost: Mesh;
   private at = { x: 1e9, z: 1e9 }; private dirty = true; private t = 0; private hour = -1;
@@ -36,12 +39,12 @@ export class Farm {
     const earth = foliageMaterial(scene, 'soil', 0), green = foliageMaterial(scene, 'crop', 0.35, true, 0.3);
     earth.roughness = 1; earth.specularIntensity = 0.3;
     this.soil = [false, true].map((wet) => {
-      const m = new Inst(`soil${wet ? '_wet' : ''}`, soilGeometry(wet, lite ? 15 : 23), earth, MAX_BEDS, scene);
+      const m = new Inst(`soil${wet ? '_wet' : ''}`, soilGeometry(wet, lite ? 15 : 23), earth, ALL_BEDS, scene);
       m.count = 0; new LodField(m, lite ? 7 : 12, 3, 3, 1).addFar(`soil_far${wet ? '_wet' : ''}`, soilGeometry(wet, 11), radius + 6);
       return m;
     });
     this.plants = CROPS.map((c, k) => STAGES.map((_s, s) => {
-      const m = new Inst(`crop_${c.item}${s}`, cropGeometry(k, s), green, MAX_BEDS, scene);
+      const m = new Inst(`crop_${c.item}${s}`, cropGeometry(k, s), green, ALL_BEDS, scene);
       m.count = 0; new LodField(m, (lite ? 7 : 13) + (k === 3 ? 3 : 0), 3, 3, 1).addFar(`crop_${c.item}${s}_far`, cropGeometry(k, s, true), radius + 6);
       return m;
     }));
@@ -86,7 +89,7 @@ export class Farm {
     if (inSlab(x, z, 0.5)) return 'Not on a building';
     const why = this.blocked?.(x, z);
     if (why) return why;
-    return this.beds.size >= MAX_BEDS ? 'The farm is as big as it can get' : '';
+    return this.full(x, z) ? 'The farm is as big as it can get' : '';
   }
   showGhost(c: { i: number; j: number } | null, to: { x: number; z: number }) {
     this.ghost.setEnabled(!!c);
@@ -100,7 +103,7 @@ export class Farm {
   tidy() { for (const b of [...this.beds.values()]) if (inSlab(b.i + 0.5, b.j + 0.5, 0.4)) this.clear(b.i, b.j, true); }
   private ground(i: number, j: number, on: boolean) { setBed(i, j, on); this.onGround?.(i - 0.7, j - 0.7, i + 1.7, j + 1.7); this.dirty = true; }
   till(i: number, j: number, remote = false): Bed | null {
-    if (this.get(i, j) || this.beds.size >= MAX_BEDS) return null;
+    if (this.get(i, j) || this.beds.size >= ALL_BEDS) return null;
     const b: Bed = { i, j, crop: -1, grow: 0, wet: 0 };
     this.beds.set(key(i, j), b); this.ground(i, j, true);
     if (!remote) this.onEvent?.({ k: 'ft', i, j });
@@ -177,7 +180,7 @@ export class Farm {
   capture() { return [...this.beds.values()].map((b) => [b.i, b.j, b.crop, +b.grow.toFixed(4), Math.round(b.wet)]); }
   restore(rows: unknown) {
     for (const b of [...this.beds.values()]) { this.beds.delete(key(b.i, b.j)); this.ground(b.i, b.j, false); }
-    for (const r of Array.isArray(rows) ? rows.slice(0, MAX_BEDS) : []) { const b = bedFrom(r); if (b && !this.get(b.i, b.j)) { this.beds.set(key(b.i, b.j), b); this.ground(b.i, b.j, true); } }
+    for (const r of Array.isArray(rows) ? rows.slice(0, ALL_BEDS) : []) { const b = bedFrom(r); if (b && !this.get(b.i, b.j)) { this.beds.set(key(b.i, b.j), b); this.ground(b.i, b.j, true); } }
     this.hour = -1;
   }
 }

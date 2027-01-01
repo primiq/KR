@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-20 (farming: soil beds, five crops, watering, bread)
+Last updated: 2027-01-21 (the villagers keep fields of their own)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-20): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-21): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,16 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The villagers' fields (2027-01-21).** One field for each house they have (up to 4): 5 m by 3, two rows of beds and a path
+  (`world/villagerFarm.ts`, plain and tested: `plotSpot` where, `nextTask` what next, `SOWN` what grows, `wayRound` the way round
+  houses and fields, which every walk uses now). The beds are ordinary beds of `game/farm.ts`; a bed is theirs when it lies in
+  one of `villagers.plots` (`owns`), and does not count towards the player's 300. Anybody may water, sow and harvest there, but
+  not pull up; build on it and the beds go. The host hands out the work (`farming`: whoever has no other job, one to a field, two
+  at a time, a shift of 9 things, then the harvest to the basket) and sends `vp` the fields, `vj` who does what, `vb` the basket; the
+  beds themselves go as the farm's own events. With nobody within 190 m the host does one thing every 9 s (`tendAway`). Saved as
+  `vfarm` {p, b}. Basket: `BASKET` of each, E takes one, some is eaten at 18:36. Beds keep 1.5 m from bushes now
+  (`Vegetation.shrubs`), yours too. Measured with four houses: 0.03 ms a frame, a few ms once when a field is laid out.
+  For pictures turn the real player: plants are only packed for where the player looks, not for a camera set by hand.
 - **Farming (2027-01-20).** A hoe turns a metre of open ground into a bed of soil, on a grid of whole metres; potato, carrot, wheat,
   corn and pumpkin grow in it. There are no seed items on purpose: one of the crop goes in and several come out (`crop` in items.ts
   is the index into `CROPS`). The rules are plain and tested in `world/crops.ts` (time to ripen 660 to 1400 s watered, half speed

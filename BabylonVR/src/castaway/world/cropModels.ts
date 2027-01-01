@@ -58,7 +58,7 @@ function stalk(o: Sheet, a: V, b: V, r0: number, r1: number, col: string, top: n
   const at = (i: number, end: number): [V, V] => { const t = (i / k) * Math.PI * 2, r = end ? r1 : r0, q = end ? b : a; N.copy(u).multiplyScalar(Math.cos(t)).addScaledVector(w, Math.sin(t)); return [[q[0] + N.x * r, q[1] + N.y * r, q[2] + N.z * r], [N.x, N.y + 0.2, N.z]]; };
   for (let i = 0; i < k; i++) {
     const q = [at(i, 0), at(i, 1), at(i + 1, 1), at(i, 0), at(i + 1, 1), at(i + 1, 0)], e = [0, 1, 1, 0, 1, 0];
-    q.forEach(([p, n], m) => { const kk = 0.7 + 0.3 * Math.min(1, p[1] / (top * 0.4)); o.vert(p, n, e[m] ? c2 : c1, kk, swayAt(p[1], top), 0.05); });
+    q.forEach(([p, n], m) => { const kk = 0.7 + 0.3 * Math.max(0, Math.min(1, p[1] / (top * 0.4))); o.vert(p, n, e[m] ? c2 : c1, kk, swayAt(p[1], top), 0.05); });
   }
 }
 /** any closed shape, coloured by a function of where on it (unit size) a point is */

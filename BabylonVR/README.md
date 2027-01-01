@@ -283,6 +283,7 @@ come from Castaway. Rendering, materials, the ocean and the VR controls are rebu
   them), put flowers in pots, and plant saplings that grow into trees.
 - **Farming:** a hoe turns open ground into beds of soil. Grow potatoes, carrots, wheat, corn and
   pumpkins, water them (or let the rain), harvest, and bake potatoes and bread on the campfire.
+  On the planet the little villagers keep a field beside each house you build them.
 - **Wildlife, fishing and the map:** crabs, boars and jaguars are Castaway's procedurally rigged
   animals and their AI, with meat and hides to collect. You can cast a rod for fish, cook on a
   campfire, and use the explored island map (M).

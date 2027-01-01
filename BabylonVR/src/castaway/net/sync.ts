@@ -74,7 +74,7 @@ export class WorldSync {
         game.doors.onToggle = (d) => session.sendEvent({ k: "dt", key: d.key, o: d.open ? 1 : 0, s: d.sign });
         game.doors.onRemove = (d) => session.sendEvent({ k: "dx", key: d.key });
         game.saplings.onPlant = (p) => session.sendEvent({ k: "pl", s: p.slot, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +p.rot.toFixed(2), a: Math.round(p.age) });
-        if (game.villagers) { game.villagers.remote = !session.isHost; game.villagers.onFish = (d) => session.sendEvent({ k: "vk", d }); game.villagers.onTune = (s) => session.sendEvent({ k: "vt", s }); }
+        if (game.villagers) { game.villagers.remote = !session.isHost; game.villagers.onFish = (d) => session.sendEvent({ k: "vk", d }); game.villagers.onTune = (s) => session.sendEvent({ k: "vt", s }); game.villagers.onPlots = (p) => session.sendEvent({ k: "vp", p }); game.villagers.onChore = (c) => session.sendEvent({ k: "vj", ...c }); game.villagers.onBasket = (c, d) => session.sendEvent({ k: "vb", c, d }); }
         game.farm.onEvent = (e) => session.sendEvent(e);
         game.flowers.onPickWild = (i) => session.sendEvent({ k: "fw", i });
         game.flowers.onPlant = (p) => session.sendEvent({ k: "fa", n: p.nid, s: p.k, x: +p.x.toFixed(2), y: +p.y.toFixed(3), z: +p.z.toFixed(2), r: +p.rot.toFixed(2) });
@@ -240,7 +240,7 @@ export class WorldSync {
         this.game.under.onEvent = null;
         this.game.saplings.onPlant = null;
         this.game.farm.onEvent = null;
-        if (this.game.villagers) { this.game.villagers.remote = false; this.game.villagers.onFish = null; this.game.villagers.onTune = null; }
+        if (this.game.villagers) { this.game.villagers.remote = false; this.game.villagers.onFish = null; this.game.villagers.onTune = null; this.game.villagers.onPlots = null; this.game.villagers.onChore = null; this.game.villagers.onBasket = null; }
         this.game.paintings.onPlace = this.game.paintings.onRemove = this.game.paintings.onPaint = null;
         this.game.doors.onHang = this.game.doors.onToggle = this.game.doors.onRemove = null;
         this.game.flowers.onPickWild = this.game.flowers.onPlant = this.game.flowers.onUnplant = null;
@@ -381,6 +381,10 @@ export class WorldSync {
             case "pl": g.saplings.plant(e.x, e.y, e.z, { slot: e.s, rot: e.r, age: e.a, remote: true }); break;
             // (Pip takes up the flute: the host says what it plays)
             case "vt": if (from === 0 && typeof e.s === "number") g.villagers?.playTune(Math.round(e.s)); break;
+            // (the villagers' fields: where, who does what, and their basket: taken from by anybody, filled only by the host)
+            case "vp": if (from === 0) g.villagers?.setPlots(e.p); break;
+            case "vj": if (from === 0) g.villagers?.told(e); break;
+            case "vb": if (Number.isInteger(e.c) && (e.d === -1 || (from === 0 && typeof e.d === "number"))) g.villagers?.addCrop(e.c, Math.round(e.d), true); break;
             // (fish into or out of the villagers' bucket: one taken by anybody, a catch only by the host)
             case "vk": if (e.d === -1 || (from === 0 && typeof e.d === "number")) g.villagers?.addFish(Math.round(e.d), true); break;
             case "da": g.doors.hang(e.key, { open: !!e.o, sign: e.s, remote: true }); break;

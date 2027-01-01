@@ -478,3 +478,41 @@ export function buildPosy(fine: boolean): THREE.Mesh {
   }
   return C.build();
 }
+/** something already made, in their paws */
+export function carried(g: THREE.BufferGeometry): THREE.Mesh { const m = new THREE.Mesh(g, bodyMaterial()); m.castShadow = true; m.frustumCulled = false; return m; }
+// ---------------------------------------------------------------- for their fields: a small hoe, a watering can, the basket
+/** held at the origin, the haft forward (-Z), the blade down at its end */
+export function buildHoe(fine: boolean): THREE.Mesh {
+  const C = new Clay(), wood = rgb('#86643f'), iron = rgb('#6f7476');
+  C.stick([[0, -0.03, 0.17], [0.004, 0, 0], [-0.004, 0.01, -0.2], [0, 0.012, -0.4]], [0.0125, 0.012, 0.011, 0.012], (t, a) => mul(wood, 0.74 + 0.28 * Math.abs(Math.sin(a * 2 + t * 23))), fine ? 8 : 5, fine ? 5 : 3, 0.1);
+  C.add(new THREE.CylinderGeometry(0.018, 0.018, 0.04, fine ? 10 : 6), mul(iron, 0.7), [0, 0.012, -0.395], [Math.PI / 2, 0, 0]);
+  C.add(new THREE.BoxGeometry(0.1, 0.11, 0.009), (p) => mul(iron, p[1] < -0.06 ? 1.35 : 0.85), [0, -0.045, -0.405], [0.22, 0, 0]);
+  return C.build();
+}
+/** a little wooden can, hanging from the hand by its bow; its spout forward (-Z) */
+export function buildCan(fine: boolean): THREE.Mesh {
+  const C = new Clay(), N = 9, n = fine ? 36 : 18, wood = ['#8a6a45', '#7a5c3a', '#96764f'].map(rgb), rope = rgb('#b59a66');
+  const st = (p: V) => { const k = ((Math.atan2(p[2], p[0]) / 6.2832) * N + N * 4) % N, f = k % 1; return mul(wood[(Math.floor(k) * 7) % 3], f < 0.1 || f > 0.9 ? 0.5 : 1); };
+  C.add(new THREE.CylinderGeometry(0.056, 0.066, 0.12, n, 1), (p) => (p[1] > 0.0599 && Math.hypot(p[0], p[2]) < 0.05 ? rgb('#2c4a50') : st(p)), [0, -0.15, 0]);
+  for (const y of [-0.112, -0.185]) C.add(new THREE.TorusGeometry(0.06 - (y + 0.15) * 0.1, 0.005, 5, fine ? 24 : 12), rope, [0, y, 0], [Math.PI / 2, 0, 0]);
+  C.stick([[0, -0.17, -0.05], [0, -0.14, -0.11], [0, -0.085, -0.17]], [0.015, 0.011, 0.009], () => wood[1], fine ? 8 : 5, 3);
+  C.add(new THREE.CylinderGeometry(0.022, 0.011, 0.02, fine ? 12 : 7), wood[2], [0, -0.078, -0.178], [-0.9, 0, 0]);
+  const bow: V[] = []; for (let i = 0; i <= 6; i++) { const a = (i / 6) * Math.PI; bow.push([0, -0.095 + Math.sin(a) * 0.095, Math.cos(a) * 0.056]); } C.stick(bow, [0.0065, 0.0065], () => rope, 6, 3);
+  return C.build();
+}
+/** the basket their harvest goes into, woven; `room`: how many of each kind it shows, `shape`: what one looks like */
+export function buildBasket(room: number[], shape: (k: number) => THREE.BufferGeometry, fine: boolean): { root: THREE.Group; kinds: THREE.Mesh[][] } {
+  const root = new THREE.Group(), C = new Clay(), H = 0.17, R0 = 0.2, R1 = 0.27, n = fine ? 72 : 30, rows = fine ? 9 : 5; root.userData.rig = true;
+  const cane = ['#a98a55', '#96763f', '#b89a63'].map(rgb), weave = (p: V) => { const a = Math.atan2(p[2], p[0]), u = Math.sin(a * 18 + Math.round((p[1] / H) * rows) * Math.PI); return mul(cane[Math.abs(Math.round(p[1] * 90)) % 3], 0.62 + 0.42 * (0.5 + 0.5 * u)); };
+  for (let i = 0; i < rows; i++) { const y = ((i + 0.5) / rows) * H; C.add(new THREE.TorusGeometry(R0 + ((R1 - R0) * y) / H, (H / rows) * 0.56, fine ? 6 : 4, n), (p) => weave([p[0], y, p[2]]), [0, y, 0], [Math.PI / 2, 0, 0]); }
+  for (let i = 0; i < 18; i++) { const a = (i / 18) * 6.2832, c = Math.cos(a), s = Math.sin(a); C.stick([[c * (R0 + 0.008), -0.03, s * (R0 + 0.008)], [c * (R1 + 0.008), H + 0.01, s * (R1 + 0.008)]], [0.006, 0.006], () => cane[1], 4, 1); }
+  C.add(new THREE.TorusGeometry(R1 + 0.003, 0.016, fine ? 7 : 5, n), (p) => mul(cane[2], 0.75 + 0.3 * Math.sin(Math.atan2(p[2], p[0]) * 30)), [0, H, 0], [Math.PI / 2, 0, 0]);
+  { const g = new THREE.CircleGeometry(R1 - 0.03, 20); g.rotateX(-Math.PI / 2); C.add(g, rgb('#4c3a20'), [0, H * 0.45, 0]); }
+  for (const s of [-1, 1]) C.stick([[s * R1, H, -0.07], [s * (R1 + 0.03), H + 0.07, 0], [s * R1, H, 0.07]], [0.011, 0.011], () => cane[0], 6, 4);
+  root.add(C.build());
+  // (each kind has its own side of it: wheat and corn leaning on the rim, the round things in front)
+  const side = [0.5, 1.9, 3.3, 4.5, 5.75], r = dice(53), kinds = room.map((many, k) => { const g = shape(k), m0 = bodyMaterial(); return Array.from({ length: many }, (_, i) => {
+    const m = new THREE.Mesh(g, m0), a = side[k] + (i - (many - 1) / 2) * 0.27, lean = k > 0 && k < 4, d = k === 4 ? 0.13 : lean ? 0.17 : 0.1 + 0.07 * (i % 2), up = k === 4 ? H * 0.92 : lean ? H * 0.95 : H * 0.62 + 0.025 * (i % 2);
+    m.position.set(Math.cos(a) * d, up, Math.sin(a) * d); m.rotation.order = 'YXZ'; m.rotation.set(lean ? (k === 1 ? 2.5 : 0.5) + r() * 0.2 : 0, -a + Math.PI / 2, lean ? 0 : r() * 0.5); m.scale.setScalar(k === 4 ? 0.85 : 1); m.visible = false; m.castShadow = true; root.add(m); return m; }); });
+  return { root, kinds };
+}
