@@ -31,7 +31,7 @@ class Card {
 export class Speech {
     private readonly cards: Card[];
     private shown = 0;
-    constructor(root: THREE.Object3D, private readonly eye: () => { x: number; z: number }) { this.cards = [0, 1, 2, 3].map(() => new Card(root)); }
+    constructor(root: THREE.Object3D, private readonly eye: () => { x: number; z: number }) { this.cards = [0, 1, 2, 3, 4].map(() => new Card(root)); }
 
     set(lines: readonly Line[]) {
         // (there, though empty, for the first few frames: so that everything to draw them is ready before the first word)

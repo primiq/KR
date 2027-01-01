@@ -9,6 +9,7 @@
 // Barkbeard a tree a day, Pip and Tuft go fishing and bring the catch to the bucket by the fire, where anybody may take a fish.
 // With a house they keep fields too (world/villagerFarm.ts): one beside each house, looked after by whoever has nothing else to
 // do; the harvest goes into the basket by the fire, where anybody may take some. The host decides who does what (`onChore`).
+// When the twins come as guests (game/twins.ts) everybody drops what they are doing for the welcome: `company` says how far it is.
 // What they plant is an ordinary flower or tree of the world, and only the host really plants it (and counts the fish).
 // When you are at something close by, one of them may walk over to look and say "wooow" (`notice`, `visitPlan`): that is for you
 // alone, each player has their own visits. At night they lie in the beds of their houses: all four in one, or shared out.
@@ -251,6 +252,8 @@ const turn = (a: number, b: number, k: number) => { let d = b - a; d = Math.atan
 
 export class Villagers {
   readonly group = new THREE.Group();
+  /** the ring of stones before the shelter: where a fire can burn */
+  get hearth() { const [x, z] = this.out(...RING); return { x, y: heightAt(x, z), z }; }
   /** the shelter: where, and which way it faces */
   readonly place: { x: number; z: number; yaw: number };
   private folk: Folk[] = [];
@@ -280,6 +283,10 @@ export class Villagers {
   private tune: { song: number; notes: Note[]; i: number; t: number; over: number; said: boolean; on: boolean } | null = null;
   private lately: number[] = []; private puffs = [0, 1, 2].map((k) => ({ s: puff(k), t: 9 })); private puffK = 0;
   garden: Garden | null = null;
+  /** the twins, when they are their guests: where, how many seconds into the welcome (-1: not now), and is it the second evening's */
+  company: { x: number; z: number; party: number; again: boolean } | null = null;
+  private cheer = -1;
+  private get party() { return this.company ? this.company.party : -1; }
   /** their fields, and what lies in the basket (everybody's: the world's save and the host keep them) */
   field: Field | null = null;
   plots: Plot[] = []; crops = BASKET.map(() => 0);
@@ -310,7 +317,7 @@ export class Villagers {
     for (const [x, z] of [[-1.25, -0.8], [-1.25, 0], [-1.2, 0.8], [1.25, -0.8], [1.25, 0], [1.2, 0.8], [-0.7, 1.35], [0, 1.35], [0.7, 1.35]]) { const p = this.out(x, z), c = { x: p[0], z: p[1], r: 0.24 } as Collider; this.cols.push(c); colliders.add(c); }
   }
   /** a place in the shelter's own frame, out on the map */
-  private out(x: number, z: number): [number, number] { const { yaw } = this.place, c = Math.cos(yaw), s = Math.sin(yaw); return [this.place.x + x * c + z * s, this.place.z - x * s + z * c]; }
+  out(x: number, z: number): [number, number] { const { yaw } = this.place, c = Math.cos(yaw), s = Math.sin(yaw); return [this.place.x + x * c + z * s, this.place.z - x * s + z * c]; }
 
   private spawnOne(i: number) {
     const R = i < 3 ? buildMossling(MOSSLINGS[i], this.fine ? 1 : 0) : buildBarkbeard(this.fine ? 1 : 0), p = this.out(...BEDS[i]);
@@ -347,18 +354,19 @@ export class Villagers {
       this.known = true;
     }
     const pic = this.gift() >= 0 ? 'gift' : this.state.need; if (this.drawn !== pic) { this.drawn = pic; this.bub.draw(pic); }
-    this.visits(dt, hour, mx, my0, mz);
+    this.visits(dt, hour, mx, my0, mz); this.cheers(far);
     let who: Folk | null = null, wd = 7; const P = this.props!; for (const m of Object.values(P)) m.visible = false;
     for (const q of this.tools) { q.hoe.visible = q.can.visible = false; for (const m of q.crops) m.visible = false; }
     this.basket?.kinds.forEach((l, k) => l.forEach((m, i) => { m.visible = i < this.crops[k]; })); this.farming(dt, hour, far);
     if (this.bucket) this.bucket.fish.forEach((m, i) => { m.visible = i < this.fish; });
     for (const f of this.folk) { f.R.root.visible = Math.hypot(f.x - mx, f.z - mz) < 85; this.live(f, Math.min(dt, 0.06), hour, mx, me.y, mz); const d = Math.hypot(f.x - mx, f.z - mz); if (f.doing !== 'sleep' && d < wd) { wd = d; who = f; } }
-    const b = this.bub.s; b.visible = !!who && !who.lines.length && !(this.tune?.on && who.i === PIPER); this.onTalk?.(this.talking(dt, mx, mz)); if (who) b.position.set(who.x, who.y + who.R.tall * who.R.root.scale.y + (who.R.elder ? 0.46 : 0.36) + 0.015 * Math.sin(this.t * 2), who.z);
+    const b = this.bub.s; b.visible = !!who && this.party < 0 && !who.lines.length && !(this.tune?.on && who.i === PIPER); this.onTalk?.(this.talking(dt, mx, mz)); if (who) b.position.set(who.x, who.y + who.R.tall * who.R.root.scale.y + (who.R.elder ? 0.46 : 0.36) + 0.015 * Math.sin(this.t * 2), who.z);
   }
 
   /** what one of them is up to at this hour */
   private plan(f: Folk, hour: number): { goal: string; to: [number, number]; then: Doing; yaw: number | null; inside: boolean; via?: [number, number][] } {
     if (this.tune && f.i === PIPER) { const p = this.out(RING[0] - 0.62, RING[1] - 0.85), c = this.out(...RING); return { goal: 'flute', to: p, then: 'sit', yaw: Math.atan2(p[0] - c[0], p[1] - c[1]) + Math.PI * 0.75, inside: false }; }
+    if (this.party >= 0) return this.partyPlan(f);
     const w = this.workPlan(f, hour) ?? this.chorePlan(f); if (w) return w;
     const hs = this.state.homes, n = hs.length, home = n ? hs[f.i % n] : null, night = hour >= 20 || hour < 6, slot = Math.floor(hour * 5 + f.i * 0.37), r = dice(slot * 31 + f.i * 101 + 7); r();
     if (night) {
@@ -397,7 +405,7 @@ export class Villagers {
   /** a job starts, or its time is up: whatever nobody was there to see gets done all the same */
   private clockJobs(was: number, now: number) {
     // (left off when nobody came near enough to hear it for minutes, and at bedtime)
-    if (this.tune && (performance.now() > this.tune.over || now > 20.2 || now < 6)) this.endTune();
+    if (this.tune && (performance.now() > this.tune.over || (this.party < 0 && (now > 20.2 || now < 6)))) this.endTune();
     if (!this.remote && !this.tune && (now - was + 24) % 24 < 0.3 && CONCERTS.some((h) => passed(was, now, h))) { let s = 0; do s = Math.floor(Math.random() * TUNES.length); while (this.lately.includes(s)); this.playTune(s); this.onTune?.(s); }
     // (supper: some of what lies in the basket)
     if (!this.remote && passed(was, now, 18.6)) this.crops.forEach((n, k) => { if (n > 1) this.addCrop(k, -1); });
@@ -447,7 +455,7 @@ export class Villagers {
   }
   /** they have got there: the job itself, a little at a time */
   private workOn(f: Folk, dt: number, hour: number) {
-    const w = f.work; if (!w || f.path.length || f.doing !== f.then) return; w.t += dt;
+    const w = f.work; if (!w || this.party >= 0 || f.path.length || f.doing !== f.then) return; w.t += dt;
     const { job, to } = JOBS[w.job];
     if (job === 'fish') {
       if (w.leg === 'go') { w.leg = 'fish'; w.t = 0; }
@@ -456,6 +464,31 @@ export class Villagers {
       else if (w.leg === 'back') { w.leg = 'drop'; w.t = 0; }
       else if (w.t > 2.2) { w.leg = 'over'; f.glad = 1.2; this.finish(w.job, w.spot); }
     } else if (w.t > (job === 'tree' ? 8 : 6)) { w.leg = 'over'; f.glad = 1; this.finish(w.job, w.spot); }
+  }
+  // ---------------------------------------------------------------- guests
+  /** everybody round the twins first, then the elder to the fire, and round it when Pip plays */
+  private partyPlan(f: Folk): ReturnType<Villagers['plan']> {
+    const t = this.party, c = this.company!, ring = this.out(...RING), meet = t < 11, at = meet ? ([[-0.75, -4.75], [-0.25, -4.35], [1.65, -4.9], [1.15, -4.3]] as [number, number][])[f.i] : ([[-0.85, -3.0], [RING[0] - 0.62, RING[1] - 0.85], [1.3, -2.6], [0.3, -2.25]] as [number, number][])[f.i], to = this.out(...at), face = meet ? [c.x, c.z] : ring;
+    const light = f.i === 3 && t > 11 && t < 18; return { goal: `party${meet ? 0 : 1}${light ? 'l' : ''}`, to, then: light ? 'forage' : 'stand', yaw: Math.atan2(to[0] - face[0], to[1] - face[1]), inside: false };
+  }
+  /** what they say at it, and how they jump about */
+  private cheers(far: number) {
+    const t = this.party, was = this.cheer; this.cheer = t; if (t < 0 || this.folk.length < 4) return;
+    const SAY: [number, number, string][] = this.company?.again ? [[0.6, 0, 'One more dance! Please, please, one more dance!'], [4, 2, 'Do you really have to go tonight?'], [12.2, 3, 'A fire for our guests, one last time.'], [17.6, 1, 'This one is so you do not forget us.']] : [[0.6, 0, 'Look! LOOK! Visitors! Two of them!'], [3.2, 2, 'Hello! Hello! You are so TALL! Will you stay?'], [6.4, 3, 'Guests, at our own fire! Be welcome, little sisters.'], [9.6, 0, 'I made you crowns! They match your ribbons!'], [12.2, 3, 'It is cold for bare feet. Let me light the fire.'], [17.6, 1, 'I know a song for you two. Listen!']];
+    if (was >= 0 && t > was && far < 60) for (const [at, i, text] of SAY) if (was < at && t >= at) { const f = this.folk[i]; this.hush(f); this.speak(f, text); f.glad = 1.4; }
+    for (const f of this.folk) if (f.glad <= 0 && f.doing !== 'walk' && f.doing !== 'forage' && !f.abed && !(f.i === PIPER && this.tune)) { const u = (t + f.i * 0.9) % (t < 12 ? 2.2 : 3.6); if (u < 0.1) f.glad = f.R.elder ? 0.5 : 0.9; }
+  }
+  /** a tune for them, now */
+  encore() { if (this.remote) return; this.endTune(); let s = 0; do s = Math.floor(Math.random() * TUNES.length); while (this.lately.includes(s)); this.playTune(s); this.onTune?.(s); }
+  get playing() { return !!this.tune; }
+  /** the way from a to b, round the houses and the fields */
+  way(a: [number, number], b: [number, number]) { return wayRound(a, b, this.boxes); }
+  /** somewhere a guest might go by day: beside one of them, or to look at a field */
+  stroll(): { at: [number, number]; face: [number, number] } | null {
+    const r = Math.random(), P = this.plots.length && r < 0.3 ? this.plots[Math.floor(Math.random() * this.plots.length)] : null; if (P) { const e = pathEnds(P); return { at: e[0], face: e[1] }; }
+    const l = this.folk.filter((f) => f.doing !== 'sleep' && !this.homeAt(f.x, f.z) && Math.hypot(f.x - this.place.x, f.z - this.place.z) < 28), f = l[Math.floor(Math.random() * l.length)]; if (!f) return null;
+    for (let k = 0; k < 10; k++) { const a = Math.random() * 6.283, x = f.x + Math.cos(a) * 1.35, z = f.z + Math.sin(a) * 1.35; if (heightAt(x, z) > 1 && !this.colliders.anyIn(x, z, x, z, 0.4) && this.floorAt(x, z, 0.4) === null && !this.boxes.some((b) => inside(b, x, z, 0.3))) return { at: [x, z], face: [f.x, f.z] }; }
+    return null;
   }
   // ---------------------------------------------------------------- their fields
   /** the fields as they are now, for the save and the others */
@@ -494,7 +527,7 @@ export class Villagers {
     for (let u = 0; u < this.plots.length; u++) { const k = (u + f.i) % this.plots.length; if (this.folk.some((q) => q.shift?.plot === k) || !this.taskIn(k, f.x, f.z)) continue; f.shift = { plot: k, left: 9, load: BASKET.map(() => 0) }; this.nextChore(f); return; }
     f.rest = 6;
   }
-  private free(f: Folk) { return f.doing !== 'sleep' && !(f.work && f.work.leg !== 'over') && !(this.tune && f.i === PIPER); }
+  private free(f: Folk) { return this.party < 0 && f.doing !== 'sleep' && !(f.work && f.work.leg !== 'over') && !(this.tune && f.i === PIPER); }
   /** done for now: what they were carrying goes in the basket all the same */
   private knockOff(f: Folk) { f.shift?.load.forEach((n, k) => { if (n) this.addCrop(k, n); }); f.shift = null; f.chore = null; f.rest = 35 + Math.random() * 50; }
   private nextChore(f: Folk) {
@@ -578,7 +611,7 @@ export class Villagers {
   }
   /** what is in their paws: put where the hand is */
   private carry(f: Folk) {
-    const w = f.work, P = this.props; if (!P || !f.R.root.visible || (!f.chore && (!w || w.leg === 'over'))) return;
+    const w = f.work, P = this.props; if (this.party >= 0 || !P || !f.R.root.visible || (!f.chore && (!w || w.leg === 'over'))) return;
     const e = f.R.elder, sc = f.R.root.scale.y, B = f.R.body;
     const put = (m: THREE.Mesh, k: number, pitch: number) => {
       const A = f.R.arms[k], p = (e ? new THREE.Vector3(k ? 0.05 : -0.05, -0.345, -0.05) : new THREE.Vector3(k ? 0.033 : -0.033, -0.175, -0.03)).applyEuler(A.rotation).add(A.position).multiply(B.scale).applyEuler(B.rotation).add(B.position).multiplyScalar(sc).applyEuler(f.R.root.rotation).add(f.R.root.position);
@@ -612,7 +645,7 @@ export class Villagers {
   }
   /** now and then somebody with nothing to do comes over to see what you are up to (sooner when you are building or chopping) */
   private visits(dt: number, hour: number, mx: number, my: number, mz: number) {
-    if (hour < 6.2 || hour > 19.5 || !this.known) return;
+    if (hour < 6.2 || hour > 19.5 || !this.known || this.party >= 0) return;
     this.visitT -= dt * (this.t - this.saw.t < 20 ? 2 : 1); if (this.visitT > 0) return;
     this.visitT = 4; if (this.folk.some((f) => f.visit) || Math.abs(my - heightAt(mx, mz)) > 5 || Math.hypot(mx - this.place.x, mz - this.place.z) > 70) return;
     const l = this.folk.filter((f) => f.doing !== 'sleep' && !(this.tune && f.i === PIPER) && !(f.work && f.work.leg !== 'over') && !f.chore).map((f) => ({ f, d: Math.hypot(f.x - mx, f.z - mz) })).filter((q) => q.d < 28).sort((a, b) => a.d - b.d); if (!l.length) return;
@@ -628,7 +661,7 @@ export class Villagers {
     return comeUp(...s, mx - ((mz - s[1]) / l) * o, mz + ((mx - s[0]) / l) * o, 2.2, [...this.pieces()].map((p) => ({ ...p, x: wx(p.x), z: wz(p.z) })), heightAt);
   }
   private visitPlan(f: Folk, dt: number, hour: number, mx: number, mz: number): ReturnType<Villagers['plan']> | null {
-    const v = f.visit; if (!v) return null; v.t += dt;
+    const v = f.visit; if (!v) return null; v.t += dt; if (this.party >= 0) { f.visit = null; return null; }
     if (v.t > v.until || hour > 19.6 || hour < 6 || Math.hypot(mx - f.x, mz - f.z) > 34) { f.visit = null; return null; }
     if (v.t - v.at > 1.2 && Math.hypot(mx - v.px, mz - v.pz) > 2.2) { v.at = v.t; v.px = mx; v.pz = mz; v.to = this.upTo(f, mx, mz); v.n++; }
     return { goal: `visit${v.n}`, to: v.to, then: 'stand', yaw: Math.atan2(v.to[0] - mx, v.to[1] - mz), inside: false };
@@ -638,7 +671,7 @@ export class Villagers {
     const want = this.visitPlan(f, dt, hour, mx, mz) ?? this.plan(f, hour), dme = Math.hypot(mx - f.x, mz - f.z), busy = (!!f.work && f.work.leg !== 'over') || !!f.chore;
     // (at work they stop for you too, but not for ever)
     f.patience = !busy || dme > 7 ? 0 : dme < 3.4 && f.path.length ? f.patience + dt : f.patience;
-    const close = dme < 3.4 && Math.abs(my - f.y) < 2.5 && want.then !== 'sleep' && f.patience < 5 && !(want.goal === 'flute' && (f.goal !== 'flute' || f.path.length)), vis = f.visit;
+    const close = this.party < 0 && dme < 3.4 && Math.abs(my - f.y) < 2.5 && want.then !== 'sleep' && f.patience < 5 && !(want.goal === 'flute' && (f.goal !== 'flute' || f.path.length)), vis = f.visit;
     if (want.goal !== f.goal) {
       f.goal = want.goal; f.then = want.then; f.yawTo = want.yaw; f.path = []; f.doing = 'walk';
       // (in and out of the house by its door; out of the shelter by its open end)
@@ -665,7 +698,7 @@ export class Villagers {
       const [tx, tz] = f.path[0], dx = tx - f.x, dz = tz - f.z, d = Math.hypot(dx, dz);
       if (d < 0.12) { f.path.shift(); if (!f.path.length) f.doing = f.then; }
       else {
-        f.doing = 'walk'; f.yaw = turn(f.yaw, Math.atan2(-dx, -dz), dt * 5); const facing = Math.max(0, Math.cos(Math.atan2(-dx, -dz) - f.yaw)); v = (f.R.elder ? 0.6 : want.via || vis ? TRIP : 0.85) * facing * Math.min(1, d * 3 + 0.3);
+        f.doing = 'walk'; f.yaw = turn(f.yaw, Math.atan2(-dx, -dz), dt * 5); const facing = Math.max(0, Math.cos(Math.atan2(-dx, -dz) - f.yaw)); v = (f.R.elder ? 0.6 : this.party >= 0 ? 1.55 : want.via || vis ? TRIP : 0.85) * facing * Math.min(1, d * 3 + 0.3);
         let nx = f.x + (dx / d) * v * dt, nz = f.z + (dz / d) * v * dt;
         // (round a tree or a rock in the way)
         if (d > 0.7 && f.path.length === 1 && this.colliders.anyIn(nx, nz, nx, nz, 0.22) && this.floorAt(nx, nz) === null) { nx = f.x + (-dz / d) * 0.6 * dt; nz = f.z + (dx / d) * 0.6 * dt; }
@@ -738,6 +771,7 @@ export class Villagers {
     const n = this.state.need, k = this.state.homes.length, more = n === 'walls' && this.state.left > 1 ? ` (${this.state.left} sides are still open)` : n === 'roof' && this.state.left > 1 ? ` (${this.state.left} tiles to go)` : '';
     const text = n === 'floor' && k > 0 ? (f.R.elder ? `Four of us, ${k === 1 ? 'one house' : `${k} houses`}, and somebody snores. ${NEXT[k] === 'Barkbeard' ? 'I would like one of my own.' : `Could ${NEXT[k]} have one too?`} Start with a Foundation near here.` : `We are a bit squashed! Could ${NEXT[k] === NAMES[f.i] ? 'I' : NEXT[k]} have a house too? A new Foundation, close by?`) : ASK[n][f.R.elder ? 1 : 0] + more;
     this.speak(f, text); f.wave = 1.6; this.spoke = this.t;
+    if (this.company) this.speak(f, ['The sisters are staying with us! I made their crowns myself.', 'They danced to my song! Both of them!', 'They can float a little. I saw it. They said it is nothing.', 'They were lonely, out there in the dark. You did a good thing, friend.'][f.i]);
     if (f.chore) this.speak(f, f.chore.act === 'bring' ? 'Look what we grew! It goes in the basket by the fire. Take some!' : f.chore.act === 'water' ? 'The field is thirsty. I am giving it a drink.' : f.chore.act === 'harvest' ? 'It is ripe! Smell that!' : f.R.elder ? 'I am seeing to our field. Good soil, this.' : 'I am looking after our field. Mind the little plants!');
     if (!swap || !this.bag) return;
     // (no trade until they have a house with a bed: what they are up to, or the fish, instead)

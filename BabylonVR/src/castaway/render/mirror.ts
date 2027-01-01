@@ -184,6 +184,8 @@ export class ThreeMirror {
                 p.alpha = m.opacity;
                 p.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
                 if (!m.depthWrite) p.disableDepthWrite = true;
+                // (a see-through figure: its own far side does not show through it)
+                if (m.userData.prepass) { p.needDepthPrePass = true; p.forceDepthWrite = true; }
             }
             if (m.polygonOffset) p.zOffset = m.polygonOffsetFactor;
             // glow from the vertex colours; emissive / opacity that the game changes over time (a town's windows at night)

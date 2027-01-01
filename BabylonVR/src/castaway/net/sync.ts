@@ -84,7 +84,7 @@ export class WorldSync {
         game.net.lyingOn = (x, z) => { for (const [id, st] of this.session.states) if (id !== this.session.myId && (st.flags & F_LOUNGE) && Math.hypot(st.x - x, st.z - z) < 0.7) return true; return false; };
         // ---- wildlife: the host simulates, clients mirror
         const fauna = game.fauna;
-        if (!session.isHost) { fauna.remote = true; game.turtles.remote = true; game.stalkers.remote = true; game.twins.remote = true; }
+        if (!session.isHost) { fauna.remote = true; game.turtles.remote = true; game.stalkers.remote = true; game.twins.remote = true; game.twins.onTouch = () => session.sendEvent({ k: "ti" }); }
         game.net.hitStalker = (i, px, pz) => session.sendEvent({ k: "sh", i, x: +px.toFixed(1), z: +pz.toFixed(1) });
         // the stone circle and Mario: the host runs him; touches and hits come from anybody
         {
@@ -252,6 +252,7 @@ export class WorldSync {
         if (this.game.turtles.remote) this.game.turtles.promote();
         if (this.game.stalkers.remote) this.game.stalkers.promote();
         if (this.game.twins.remote) this.game.twins.promote();
+        this.game.twins.onTouch = null;
         if (this.game.weather) { this.game.weather.remote = false; this.game.weather.onChange = null; }
         this.game.offshore.remote = false; this.game.offshore.onWhale = this.game.offshore.onShip = null;
         { const iv = this.game.invaders; iv.remote = false; iv.onEvent = null; iv.myId = 0; iv.aimOf = () => null; iv.who = (pid) => ({ name: pid === 0 ? "You" : "Friend", color: "#ffd23f" }); }
@@ -394,6 +395,8 @@ export class WorldSync {
             case "gd": { const p = g.paintings.list.find((q) => q.nid === e.n); if (p) g.paintings.remove(p, true); break; }
             case "sf": { const s = g.structures.list.find((q) => q.nid === e.n); if (s && typeof e.d === "string") g.structures.setFlag(s, e.d, true); break; }
             case "gp": { const p = g.paintings.list.find((q) => q.nid === e.n); if (p && typeof e.d === "string") g.paintings.setData(p, e.d, true); break; }
+            // (somebody in the game talks to the twins: the host answers for them)
+            case "ti": if (this.session.isHost) g.twins.answer(); break;
             case "tw": if (!this.session.isHost) g.twins.importState(e.r); break;
             case "sk": if (!this.session.isHost) g.stalkers.importState(e.r); break;
             case "sh": { const q = this.session.isHost ? g.stalkers.list[e.i] : undefined; if (q) g.stalkers.hit(q, e.x, e.z); break; }

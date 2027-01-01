@@ -10,7 +10,7 @@ import { clothPlane, CLOTH_H, CLOTH_W } from "./flag";
 import { ICE_R0, inSeaWorld } from "../world/arctic";
 import { Gulls } from "../world/gulls";
 import { Penguins } from "../world/penguins";
-import { Speech } from "../ui/speech";
+import { type Line, Speech } from "../ui/speech";
 import { type Seen, Villagers } from "../world/villagers";
 import type { Desert } from "../world/desert";
 import { groundAt } from "../world/desertField";
@@ -120,6 +120,8 @@ export class Game {
     /** night things: the Stalker in the trees, and the twins on the beach */
     readonly stalkers: Stalkers;
     readonly twins: Twins;
+    /** the speech bubbles, villagers' and twins' */
+    private sayAll: (dt: number) => void;
     /** whales and passing ships far out at sea (the host decides when) */
     readonly offshore: Offshore;
     /** the stone circle on the hilltop, and Mario */
@@ -304,6 +306,7 @@ export class Game {
         this.resources = new Resources(o.scene, o.vegetation, o.springSpots, o.shadows);
         this.view = new ViewModel(o.scene, o.camera);
         this.structures = new StructureManager(o.scene, o.vegetation.colliders, o.shadows);
+        if (PLANET.on) this.structures.makeHearth();
         this.building = new BuildingSystem(o.scene, o.vegetation.colliders, o.shadows);
         this.structures.ceilingAt = (x, y, z) => {
             const e = new Vector3(x, y + 0.4, z), hit = this.building.findPiece(e, new Vector3(0, 1, 0), 4.5);
@@ -346,15 +349,18 @@ export class Game {
         this.turtles = new Turtles(this.natureRoot, o.shadows);
         this.saplings = new Saplings(o.vegetation, this.resources);
         this.stalkers = new Stalkers(this.natureRoot, o.vegetation.colliders);
-        this.twins = new Twins(this.natureRoot);
+        this.twins = new Twins(this.natureRoot, !!o.shadows);
+        const speech = new Speech(this.natureRoot, () => this.player.pos); let words: readonly Line[] = [];
+        this.sayAll = (dt) => { const t = this.twins.talking(dt); speech.set(t ? [...words, { id: 4, name: "The twins", more: false, ...t }] : words); };
         this.offshore = new Offshore(this.natureRoot);
         this.druids = new Druids(this.natureRoot, o.vegetation.colliders, o.shadows);
         this.druids.say = (t) => this.hud.message(t);
         if (PLANET.on) {
             const vl = this.villagers = new Villagers(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
             vl.say = (t) => this.hud.message(t);
-            const speech = new Speech(this.natureRoot, () => this.player.pos);
-            vl.onTalk = (l) => speech.set(l);
+            vl.onTalk = (l) => { words = l; };
+            this.twins.camp = { out: (x, z) => vl.out(x, z), way: (a, b) => vl.way(a, b), stroll: () => vl.stroll(), playing: () => vl.playing, play: () => vl.encore() };
+            this.twins.onCome = () => this.vr.haptic?.(0.4);
             vl.pieces = () => { const out: Seen[] = []; for (const p of this.building.pieces) { const g = p.group.position; out.push({ kind: p.kind, x: g.x, z: g.z, H: p.H, L: p.L, axis: p.axis }); } return out; };
             vl.things = () => this.structures.list;
             vl.bag = { count: (id) => this.inv.count(id), take: (id, n) => { this.inv.remove(id, n); }, give: (id, n) => this.give(id, n), name: (id, n) => { const w = ITEMS[id].name.toLowerCase(); return n > 1 && /(sapling|orchid|pot|coconut|diamond|torch)$/.test(w) ? w + (w.endsWith("ch") ? "es" : "s") : w; } };
@@ -484,7 +490,7 @@ export class Game {
         this.stalkers.onBlood = (x, y, z, n) => this.fauna.onBlood?.(x, y, z, n);
         this.twins.onSound = (w, x, z) => this.fauna.onSound?.(w, x, z);
         this.twins.nearFire = (x, z, r) => this.structures.list.some((q) => q.lit && q.kind !== "raft_engine" && Math.hypot(q.x - x, q.z - z) < r);
-        this.stalkers.nearFire = (x, z, r) => this.structures.list.some((q) => q.lit && q.kind !== "raft_engine" && Math.hypot(q.x - x, q.z - z) < r);
+        this.stalkers.nearFire = (x, z, r) => this.structures.hearthNear(x, z, r) || this.structures.list.some((q) => q.lit && q.kind !== "raft_engine" && Math.hypot(q.x - x, q.z - z) < r);
         this.doors = new Doors(o.scene, this.building, o.shadows);
         this.paintings = new Paintings(o.scene, o.shadows);
         this.paintings.raftWorld = (n, key, l, out) => this.boats.raftWallWorld(n, key, l, out);
@@ -642,6 +648,7 @@ export class Game {
         yield* this.view.warm();
         yield* this.resources.cuts.warm();
         yield* this.resources.pickups.warm();
+        this.twins.preview = 4;
     }
 
     menuBoard: ((tab: "map" | "bag" | "craft") => void) | null = null;
@@ -987,7 +994,11 @@ export class Game {
             const ts = ug.active ? [] : (this.net.targets ? this.net.targets() : [{ x: p.pos.x, y: p.pos.y, z: p.pos.z }]).filter((t) => Math.abs(t.x) < 5e5);
             const nightNow = h < 5.4 || h > 19.8;
             this.stalkers.update(dt, ts, nightNow);
-            this.twins.update(dt, ts, nightNow);
+            this.twins.update(dt, ts, nightNow, h, p.pos);
+            if (this.villagers) {
+                const T = this.twins, c = this.villagers.hearth; this.villagers.company = T.here && T.alpha > 0.5 ? { x: T.x, z: T.z, party: T.party, again: T.partied } : null;
+                this.structures.setHearth({ x: nearBy(c.x, p.pos.x), y: c.y, z: nearBy(c.z, p.pos.z) }, T.fire);
+            }
             this.turtles.update(dt, h, ts);
             this.updateNature(dt, h, ug.active);
             this.natureMirror.sync();
@@ -1290,6 +1301,8 @@ export class Game {
         const dz = ug.active ? null : this.druids.target(eye, dir, 3.2);
         const vt = ug.active ? null : this.villagers?.target(eye, dir, 3) ?? null;
         const useVill = !!vt && !useDoor && (!t || vt.dist < t.dist + 0.3) && (!st || vt.dist < st.dist);
+        // the twins, out in the dark or at the camp
+        const tw = ug.active ? null : this.twins.target(eye, dir), useTwins = !!tw && !useDoor && (!t || tw.dist < t.dist + 0.3) && (!st || tw.dist < st.dist) && (!vt || tw.dist < vt.dist);
         const useStone = !!dz && !useDoor && (!t || dz.dist < t.dist + 0.3) && (!st || dz.dist < st.dist);
         // holding a boat: show where it would go in the water
         if (def?.boat && input.rotateQueued) { this.boatTurn += (Math.PI / 4) * input.rotateQueued; input.rotateQueued = 0; }
@@ -1303,7 +1316,7 @@ export class Game {
         const sbt = ug.active || this.boats.atHelm ? null : this.subs.target(eye, dir, 4.5);
         // a bed on the farm (holding a hoe: the metre of ground it would till)
         const fm = ug.active ? null : this.farm.find(eye, dir, 3.6);
-        const useBed = !!fm && !useStruct && !useUg && !useDoor && !useWin && !usePaint && !useStone && !useVill && (!t || fm.dist < t.dist + 0.1);
+        const useBed = !!fm && !useStruct && !useUg && !useDoor && !useWin && !usePaint && !useStone && !useVill && !useTwins && (!t || fm.dist < t.dist + 0.1);
         const tillAt = def?.tool?.model === "hoe" && !ug.active && !useBed && !useStruct && !t ? this.farm.aim(eye, dir, def.tool.reach + 0.9) : null;
         this.farm.showGhost(tillAt, player.pos);
         const useSub = !!sbt && (!t || sbt.dist < t.dist) && (!st || sbt.dist < st.dist) && !useDoor;
@@ -1326,6 +1339,10 @@ export class Game {
                 hud.setPrompt(b.raft ? "Oar" : "Wheel", busy ? "Somebody else is steering" : `${E} take the ${b.raft ? "oar" : "wheel"}`, !busy);
                 this.runHold(dt, b, () => { if (!busy) this.takeHelm(b); }, () => {});
             }
+        } else if (useTwins) {
+            hud.setPrompt("The twins", `${this.keyLabel("E")} ${this.twins.hint()}`, true);
+            this.runHold(dt, null, () => {}, () => {});
+            if (input.interactQueued) { input.interactQueued = false; this.twins.touch(); this.vr.haptic?.(0.4); }
         } else if (useVill && vt) {
             hud.setPrompt(vt.name, `${this.keyLabel("E")} ${this.villagers!.hint(vt.i)}`, true);
             this.runHold(dt, null, () => {}, () => {});
@@ -2243,6 +2260,7 @@ export class Game {
             this.structures.wind = wx.wind;
             this.druids.update(dt, me, onIsland && !p.cave);
             this.villagers?.update(dt, me, hour, !onIsland || !!p.cave);
+            this.sayAll(dt);
             this.updateWarp(dt);
             // the water slide: walk into its ladder or its chute to get on
             if (onIsland && !p.ride && !this.stats.dead && !this.sleeping) {

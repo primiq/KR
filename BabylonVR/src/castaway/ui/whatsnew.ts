@@ -6,6 +6,15 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-22", title: "The twins come to stay",
+        items: [
+            "The two sisters who sing in the dark no longer vanish when you come near. Walk up to them, press E, and hear what they have to say.",
+            "On the planet you can invite them to the villagers' camp. The villagers wake up and come running: flower crowns, a fire, and Pip plays two songs on the flute while the twins dance.",
+            "They stay for a whole day. They wander about with the villagers, sit by the fire, and have one more dance in the evening before they say goodbye.",
+            "They look much better too, and friends see it all with you.",
+        ],
+    },
+    {
         date: "2027-01-21", title: "The villagers keep farms",
         items: [
             "On the planet, build the villagers a house and they lay out a field beside it: two rows of crops with a path between. Every house gets its own.",

@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-21 (the villagers keep fields of their own)
+Last updated: 2027-01-22 (the twins come to stay at the camp)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-21): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-22): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -75,13 +75,24 @@ the player and dropped behind. Chests out there use the deep sea chest system (l
 Two worlds: the island, and a small planet you can walk right round (planet mode).
 Survival, gathering, crafting (Essentials first: hand-craftable recipes), building (walls, floors, windows, doors, pools,
 railings), stations (workbench, campfire, furnace with fuel buttons, bed, box), armour slots, fishing, farming, cooking, animals,
-night creatures (Stalker, ghost twins), weather (rain, storms, rainbow), day/night with stars and moon, caves, many levels
+night creatures (Stalker, the ghost twins, who can be invited to the villagers' camp), weather (rain, storms, rainbow), day/night with stars and moon, caves, many levels
 and a campaign, cars, balloons, helicopter, raft (buildable deck), sailing boat, 4-seat submarine with lights and depth
 screen, deep sea abyss with glowing creatures (GlowLayer) and chests, open sea, Arctic with penguins, compass, paintable
 pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flute, butterflies, gulls, whales, dolphins.
 
 ## Recent work (newest first)
 
+- **The twins come to stay (2027-01-22).** `game/twins.ts` (rules), `world/twinsModel.ts` (two sculpted sisters with the villagers'
+  `Clay`, a lit see-through material with a depth pass first: `userData.prepass` in the mirror). They no longer vanish when you
+  come near: E three times (`talked`), then on the planet they are the villagers' guests (state `guest`, phases leave, come, stay,
+  bye); on the island, with no camp, they say goodbye and fade. They walk off, fade, and come in at the camp's edge. The welcome
+  (`party`, seconds) starts when a player is within 27 m of the ring: the villagers' places, lines and hops all follow from that one
+  number (`villagers.company`, `partyPlan`, `cheers`), so every client shows the same. Fire at 15 s, two tunes from 20 s
+  (`encore`), at most 220 s. By day they stroll (`stroll`), after dark they sit by the fire, they dance to any tune, a second
+  evening party at 18:18, and after 24 game hours they go. The fire is `structures.setHearth`: flames in the ring of stones that
+  borrow a light from the fire pool (no new light). The host runs it: `tw` carries mode, party, fire, hours and words; a guest's E
+  is event `ti`. Saved as `twins` [hours, welcomed]. Speech has a fifth bubble. Costs 0.01 ms a frame; 16 thousand triangles each
+  on Low, 50 on High; drawn once behind the loading screen (`preview`).
 - **The villagers' fields (2027-01-21).** One field for each house they have (up to 4): 5 m by 3, two rows of beds and a path
   (`world/villagerFarm.ts`, plain and tested: `plotSpot` where, `nextTask` what next, `SOWN` what grows, `wayRound` the way round
   houses and fields, which every walk uses now). The beds are ordinary beds of `game/farm.ts`; a bed is theirs when it lies in
