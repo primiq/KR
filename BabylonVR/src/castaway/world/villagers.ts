@@ -16,6 +16,7 @@
 // alone, each player has their own visits. At night they lie in the beds of their houses: all four in one, or shared out.
 // By day they wander, sit about and forage, in the evening they sit round their ring of stones, at night they sleep. What each
 // does goes by the game's clock, so everybody playing together sees about the same.
+import { Festoon, SPELLS } from './calendar';
 import { Friends, type FriendSave, HOUSE, MIDNIGHT, toward, WORTH } from './villagerFriends';
 import * as THREE from 'three';
 import { heightAt, slopeAt } from './island';
@@ -283,7 +284,7 @@ export class Villagers {
   private got = GIFTS.map(() => 0); private swaps = Array(ALL).fill(0) as number[]; private wait = Array(ALL).fill(0) as number[];
   private hour = -1;
   /** how fond of this player each of them is, and what they remember */
-  readonly friends = new Friends(); help: Help | null = null; private toldOf = -1; private jammed = 0; private hailT = 0;
+  readonly friends = new Friends(); help: Help | null = null; private toldOf = -1; private toldSpell = -1; private festoon: Festoon | null = null; /** which spell of the calendar it is, and its how manieth day; is the sky clear */ season = { k: 0, n: 0 }; calm = true; private jammed = 0; private hailT = 0;
   /** fish in the bucket (everybody's: the world's save and the host keep it) */
   fish = 0;
   /** a guest in somebody else's world: the host does the planting and the counting */
@@ -374,10 +375,10 @@ export class Villagers {
     this.group.position.set(gx, 0, gz); this.t += dt;
     // (made when you first come this way, one a frame)
     if (!this.shelter) {
-      const y0 = heightAt(this.place.x, this.place.z); this.shelter = buildShelter((x, z) => heightAt(...this.out(x, z)) - y0, this.fine); this.shelter.position.set(this.place.x, y0, this.place.z); this.shelter.rotation.y = this.place.yaw; this.group.add(this.shelter); this.makeThings(); return;
+      const y0 = heightAt(this.place.x, this.place.z); this.shelter = buildShelter((x, z) => heightAt(...this.out(x, z)) - y0, this.fine); this.shelter.position.set(this.place.x, y0, this.place.z); this.shelter.rotation.y = this.place.yaw; this.group.add(this.shelter); this.makeThings(); this.festoon = new Festoon((x, z) => this.out(x, z), heightAt); this.group.add(this.festoon.group); return;
     }
     if (this.made < 4) { this.spawnOne(this.made++); return; }
-    this.moveIn(far);
+    this.moveIn(far); this.festoon?.update(dt, hour, this.state.homes.length > 0, this.season.k, this.calm);
     // (the way to the water: looked for a little each frame, and again when a new house stands in it)
     if (this.seekFor !== this.houses.length && this.known) { this.seekFor = this.houses.length; this.seek = findShore(...this.out(0, -4.4), heightAt, (x, z) => this.colliders.anyIn(x, z, x, z, 0.45) || this.floorAt(x, z, 0.7) !== null); }
     if (this.seek) { const q = this.seek.next(); if (q.done) { this.seek = null; this.trail = q.value; } }
@@ -411,7 +412,7 @@ export class Villagers {
     const w = this.workPlan(f, hour) ?? this.chorePlan(f); if (w) return w;
     // (the twins cannot hear a tune and stand still)
     if (f.i > 3 && this.tune) { const p = this.out(0.45 + (f.i - 4.5) * 1.3, -5.4); return { goal: 'dance', to: p, then: 'dance', yaw: null, inside: false }; }
-    const hs = f.i > 3 ? this.state.own.slice(0, 1) : this.state.homes, n = hs.length, home = n ? hs[f.i % n] : null, night = hour >= 20 || hour < 6, slot = Math.floor(hour * 5 + f.i * 0.37), r = dice(slot * 31 + f.i * 101 + 7); r();
+    const hs = f.i > 3 ? this.state.own.slice(0, 1) : this.state.homes, n = hs.length, home = n ? hs[f.i % n] : null, night = hour >= (this.merry ? 22.8 : 20) || hour < 6, slot = Math.floor(hour * 5 + f.i * 0.37), r = dice(slot * 31 + f.i * 101 + 7); r();
     if (night) {
       if (f.i > 3) return this.twinBed(f, home);
       // (in a bed: walk up beside it, then climb in)
@@ -861,6 +862,8 @@ export class Villagers {
     // (first the day's hello, what they are to you now, and a friend's favour)
     if (swap && !this.company?.wish) { const t = this.friends.hello(f.i); if (t) this.speak(f, t); this.rise(f); this.doFavour(f); }
     this.speak(f, text); f.wave = 1.6; this.spoke = this.t;
+    // (what days these are: whoever you ask first tells you)
+    if (swap && k > 0 && !this.company?.wish && this.toldSpell !== this.season.k) { this.toldSpell = this.season.k; this.speak(f, { flowers: f.R.elder ? 'Flower days. Everything you harvest gives a little more now.' : 'It is flower days! Did you see our strings? And everything you harvest gives a little more!', rain: f.R.elder ? 'Rain days, until the sky is empty. Hard on the knees, good for the field: it all grows faster.' : 'It is rain days now. Wet feet! But everything grows SO fast.', lanterns: f.R.elder ? 'Lantern nights. Come back after dark and look up, friend.' : 'It is lantern nights! Come after dark, we let them go, up and up! And we swap twice a day, because we are in a good mood.' }[SPELLS[this.season.k].id]); }
     // (the old one knows about the beacons: once for each that is lit)
     const Q = f.i === 3 && swap && k > 0 && !this.company?.wish ? this.help?.beacon(...this.out(0, 0)) : null;
     if (Q && this.toldOf !== Q.lit) {
@@ -878,7 +881,7 @@ export class Villagers {
       return;
     }
     const [w, wn, g, gn] = this.offer(f.i), B = this.bag;
-    if (this.wait[f.i] > 0) { this.speak(f, 'Come back tomorrow and we can swap again.'); return; }
+    if (this.wait[f.i] > 0) { this.speak(f, this.wait[f.i] < 11 ? 'Come back a little later and we can swap again.' : 'Come back tomorrow and we can swap again.'); return; }
     this.speak(f, `And I would swap ${gn} ${B.name(g, gn)} for ${wn} ${B.name(w, wn)}${B.count(w) < wn ? ` (you have ${B.count(w)})` : ''}.`, true);
   }
   /** (family gets half as much again) */
@@ -929,10 +932,12 @@ export class Villagers {
   talkTo(i: number) { if (i === PAIL) { this.takeFish(); return; } if (i === HAMPER) { this.takeCrop(); return; } const f = this.folk[i]; if (!f || this.t - this.spoke < 0.4) return; if (f.doing === 'sleep') { this.spoke = this.t; this.hush(f); this.speak(f, f.R.elder ? 'Hrrrrm... five more minutes...' : i > 3 ? 'Zzz... la la la...' : 'Zzz... leaves... so many leaves...'); return; }
     const f0 = f, k = this.gift(), B = this.bag;
     if (B && k >= 0) { this.got[k] = 1; this.spoke = this.t; f0.glad = 2; this.hush(f); this.speak(f, GIFTS[k].text); for (const [id, n] of GIFTS[k].items) B.give(id, n); this.onGive?.(false); return; }
-    if (B && this.ready(i)) { const [w, wn, g, gn] = this.offer(i); B.take(w, wn); B.give(g, gn); this.swaps[i]++; this.wait[i] = 24; f0.heard = -99; f0.glad = 1.4; this.spoke = this.t; this.hush(f); this.speak(f, f0.R.elder ? 'A fair swap. Good hands, good heart.' : 'Oh, lovely! Thank you!'); this.friends.swapped(i); this.rise(f); this.onGive?.(true); return; }
+    if (B && this.ready(i)) { const [w, wn, g, gn] = this.offer(i); B.take(w, wn); B.give(g, gn); this.swaps[i]++; this.wait[i] = this.season.k === 2 ? 10 : 24; f0.heard = -99; f0.glad = 1.4; this.spoke = this.t; this.hush(f); this.speak(f, f0.R.elder ? 'A fair swap. Good hands, good heart.' : 'Oh, lovely! Thank you!'); this.friends.swapped(i); this.rise(f); this.onGive?.(true); return; }
     // (more to say: E reads on)
     if (f.lines.length > 1) { this.spoke = this.t; this.page(f); return; }
     this.hush(f); this.talk(f);
   }
+  /** a lantern night under a clear sky: they stay up by the fire for it */
+  get merry() { return this.season.k === 2 && this.calm && this.state.homes.length > 0; }
   get need() { return this.state.need; }
 }

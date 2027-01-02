@@ -138,6 +138,8 @@ export class Farm {
     return n;
   }
 
+  /** how fast things grow these days (the planet's calendar) */
+  pace = 1;
   /** `hour`: the time of day, to grow on through a night slept; `rain`: 0..1 */
   update(dt: number, px: number, pz: number, active: boolean, hour: number, rain: number) {
     const slept = this.hour < 0 ? 0 : sleptHours(this.hour, hour) * HOUR; this.hour = hour;
@@ -146,7 +148,7 @@ export class Farm {
       const was = b.wet > 0;
       if (rain > 0.25) b.wet = WET_TIME;
       if (b.crop >= 0 && b.grow < 1) growing = true;
-      if (growBed(b, dt + slept)) { this.dirty = true; const m = this.mid(b); this.onRipe?.(m.x, m.y, m.z); }
+      if (growBed(b, (dt + slept) * this.pace)) { this.dirty = true; const m = this.mid(b); this.onRipe?.(m.x, m.y, m.z); }
       if (was !== b.wet > 0) this.dirty = true;
     }
     this.t += dt + slept;

@@ -6,6 +6,15 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-26", title: "Flower days, rain days, lantern nights",
+        items: [
+            "The planet has a little calendar now. It goes round every thirteen days: five flower days, four rain days, four lantern nights.",
+            "On flower days every harvest gives you one more. On rain days it rains a lot, and crops grow faster.",
+            "On lantern nights the villagers stay up by the fire, let glowing paper lanterns rise into the sky, and swap with you twice a day.",
+            "Once the villagers have a house they put up strings round their camp, with flowers or lanterns on them. Ask them what days it is.",
+        ],
+    },
+    {
         date: "2027-01-25", title: "Three old beacons on the far side",
         items: [
             "Somewhere round the other side of the planet stand three very old places: a tower of stones, a ring by the water, and three giants leaning together. Barkbeard remembers them: ask once the villagers have a house.",

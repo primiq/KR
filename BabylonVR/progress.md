@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-25 (three old beacons)
+Last updated: 2027-01-26 (the calendar)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-25): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-26): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,12 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The planet's calendar (2027-01-26).** `world/calendar.ts`: `Calendar` counts midnights (`game.calendar.day`, the world's save
+  `day`, event `dy` from the host every so often) and `spellOf` gives flower days (5), rain days (4), lantern nights (4). It leans on
+  `weather.mood` (clear and wet lengths, chance of storm, `hold` for clear lantern evenings; the island keeps the defaults),
+  `farm.pace`, one more per harvest, and the swaps' wait. `Festoon` (same file, built with the shelter) is four poles with strings
+  from the first house on: flowers and paper lanterns are all there and only scaled up and down, and 16 lanterns rise on lantern
+  nights. They glow by themselves, no lights. `villagers.season`, `merry` (they stay up until 22:48).
 - **Three old beacons (2027-01-25).** `world/shrines.ts` (planet only, `game.shrines`): `shrineSpots` picks three places from the map,
   over 230 m from the first beach. Each is one merged stone mesh (`sarsen` shapes, the `druidRock` material), a touch point and 14
   moonflowers. Lit with a lantern for good: bits in the world's save (`shrines`), event `ob`, by anybody. Each player's own (the
@@ -95,7 +101,7 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
   sent; an older save starts from its swaps and gifts. `villagers.ts` says it: the day's hello, `rise`, `doFavour` (once a day from
   good friend up; `help` from game.ts knows ore, rain and dry plants), `brought` (presents within 4.5 m of their house), `jam`
   (your instruments during Pip's tune), `hail` (after 48 game hours or 2 real days away). Family gets half as much again in
-  swaps, except diamonds. Never shown as a number and never punished. Next in the owner's backlog: light calendar cycles, village projects, submarine cargo and reef markers, Stalker ward lanterns.
+  swaps, except diamonds. Never shown as a number and never punished. Next in the owner's backlog: village projects, submarine cargo and reef markers, Stalker ward lanterns.
 - **A house for the twins (2027-01-23).** By day after the party (`Twins.ask`, 6:48 to 19:00) they walk up to whoever is near and
   ask; from then on `wish` is set, `left` runs to midnight, and `base` holds the squares of every house that stood already: the
   next finished one (`villagers.built`) is theirs. Then the state is `home` for good: the ghosts are gone and the two become

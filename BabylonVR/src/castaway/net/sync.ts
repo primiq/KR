@@ -170,6 +170,7 @@ export class WorldSync {
                 // the weather, for anyone who joined since it started
                 if (++this.slowTick % 40 === 0) {
                     if (game.weather) session.sendEvent({ k: "we", s: game.weather.kind, l: Math.round(game.weather.left) });
+                    if (game.calendar) session.sendEvent({ k: "dy", d: game.calendar.day });
                     session.sendEvent({ k: "bi", v: game.bioTonight ? 1 : 0 });
                     session.sendEvent({ k: "zp", p: game.druids.phase });
                     const sh = game.offshore.shipState; if (sh) session.sendEvent({ k: "sx", a: sh.a, d: sh.d, p: Math.round(sh.p) });
@@ -376,6 +377,7 @@ export class WorldSync {
             case "lk": { const p = this.session.players.get(from), o = parseOutfit(e.l); if (p && o) p.look = o; break; }
             case "cm": case "cc": case "cd": case "ce": g.under.remote(e); break;
             // (an old beacon lit by anybody)
+            case "dy": if (from === 0) g.calendar?.set(e.d); break;
             case "ob": g.shrines?.light(Number(e.i), true); break;
             case "ft": case "fc": case "fp": case "fh": case "fo": g.farmEvent(e); break;
             case "fw": g.flowers.pickWild(e.i, true); break;

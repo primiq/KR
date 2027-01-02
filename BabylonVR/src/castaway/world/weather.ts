@@ -82,6 +82,8 @@ export class Weather {
     /** what the weather is doing now / how long until it changes (seconds; while clear: until the next shower or storm) */
     kind: WeatherKind = 0;
     left = rnd(420, 900);
+    /** the time of year leans on it (the planet's calendar): how long it stays clear or wet, how often rain is a storm; `hold`: it stays clear just now */
+    mood = { clear: 1, wet: 1, storm: 0.14, hold: false };
     /** the host / solo player runs the clock; clients are told */
     remote = false;
     /** the current (smoothed) look: these ease towards LOOK[kind] */
@@ -193,7 +195,7 @@ export class Weather {
     set(kind: WeatherKind, left?: number) {
         const was = this.kind;
         this.kind = kind;
-        this.left = left ?? (kind === 2 ? rnd(300, 540) : kind === 1 ? rnd(150, 360) : rnd(600, 1500));
+        this.left = left ?? (kind === 2 ? rnd(300, 540) : kind === 1 ? rnd(150, 360) * this.mood.wet : rnd(600, 1500) * this.mood.clear);
         if (kind === 0 && was !== 0) this.afterRain();
         if (!this.remote) this.onChange?.(this.kind, this.left);
     }
@@ -221,7 +223,8 @@ export class Weather {
         if (!this.remote) {
             this.left -= dt;
             if (this.left <= 0) {
-                if (this.kind === 0) this.set(Math.random() < 0.14 ? 2 : 1);
+                if (this.kind === 0 && this.mood.hold) this.left = 20;
+                else if (this.kind === 0) this.set(Math.random() < this.mood.storm ? 2 : 1);
                 else this.set(0);
             }
         } else this.left = Math.max(0, this.left - dt);

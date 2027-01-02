@@ -39,6 +39,7 @@ import { Stalkers } from "./stalker";
 import { Offshore } from "../world/offshore";
 import { Druids } from "../world/druids";
 import { Shrines } from "../world/shrines";
+import { Calendar } from "../world/calendar";
 import { druidMaterial } from "../world/druidView";
 import { Warp } from "../world/warp";
 import { Invaders } from "../world/invaders";
@@ -131,6 +132,8 @@ export class Game {
     readonly villagers: Villagers | null = null;
     /** the planet's old beacons (null on the island) */
     readonly shrines: Shrines | null = null;
+    /** the planet's calendar: flower days, rain days, lantern nights (null on the island) */
+    readonly calendar: Calendar | null = PLANET.on ? new Calendar() : null;
     /** Mario's warp pipe and the secret level */
     readonly warp: Warp;
     private pipeHinted = false;
@@ -1011,7 +1014,9 @@ export class Game {
             if (this.villagers) {
                 const T = this.twins, c = this.villagers.hearth; this.villagers.company = T.here && T.alpha > 0.5 ? { x: T.x, z: T.z, party: T.party, again: T.partied, wish: T.wish, base: T.base, quiet: T.quiet } : null;
                 this.villagers.sisters = T.settled ? Object.assign(this.villagers.sisters ?? { x: T.x, z: T.z, yaw: T.yaw, rigs: T.rigs, home: null }, { home: T.home }) : null;
-                this.structures.setHearth({ x: nearBy(c.x, p.pos.x), y: c.y, z: nearBy(c.z, p.pos.z) }, T.fire || (T.settled && h > 18 && h < 22.3));
+                this.structures.setHearth({ x: nearBy(c.x, p.pos.x), y: c.y, z: nearBy(c.z, p.pos.z) }, T.fire || ((T.settled || this.villagers.merry) && h > 18 && h < 22.3));
+                const C = this.calendar!, sp = C.spell, w = this.weather; C.tick(h); this.villagers.season = C.at; this.farm.pace = sp.grow;
+                if (w) { w.mood.clear = sp.clear; w.mood.wet = sp.wet; w.mood.storm = sp.storm; w.mood.hold = sp.id === "lanterns" && h > 18.5 && h < 23.8; this.villagers.calm = w.kind === 0; }
                 const S = this.shrines!; S.update(dt, h); S.list.forEach((s, i) => this.structures.setBeacon(i, nearBy(s.fire[0], p.pos.x), s.fire[1], nearBy(s.fire[2], p.pos.z), s.size, s.lit));
             }
             this.turtles.update(dt, h, ts);
@@ -2385,7 +2390,7 @@ export class Game {
         if (b.grow < 1) { this.hud.message(`Not ripe yet: ${Math.floor(b.grow * 100)}% grown`); return; }
         const c = CROPS[b.crop], [lo, hi] = c.yield, m = this.farm.mid(b, this.player.pos);
         if (!this.farm.harvest(b.i, b.j)) return;
-        this.give(c.item, lo + Math.floor(Math.random() * (hi - lo + 1)));
+        this.give(c.item, lo + Math.floor(Math.random() * (hi - lo + 1)) + (this.calendar?.spell.extra ?? 0));
         this.sfx.pickup(); this.view.reach(); this.vr.haptic?.(0.35);
         this.resources.burst(new Vector3(m.x, m.y + c.h * 0.4, m.z), "leaf", 9, 1.6); this.resources.burst(new Vector3(m.x, m.y + 0.08, m.z), "sand", 4, 1);
     }
