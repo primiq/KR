@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-23 (a house for the twins)
+Last updated: 2027-01-24 (the villagers remember you)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-23): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-24): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,14 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Villagers remember you (2027-01-24).** `world/villagerFriends.ts` (`Friends`: counting and words only, unit tested): for each of
+  the six a number 0 to 99 that only grows (friend 10, good friend 25, family 45) and a bit mask of memories (house, playing
+  along, home before midnight, one per kind of present). It is each PLAYER'S own, in the character's save (`vil.f`), so nothing is
+  sent; an older save starts from its swaps and gifts. `villagers.ts` says it: the day's hello, `rise`, `doFavour` (once a day from
+  good friend up; `help` from game.ts knows ore, rain and dry plants), `brought` (presents within 4.5 m of their house), `jam`
+  (your instruments during Pip's tune), `hail` (after 48 game hours or 2 real days away). Family gets half as much again in
+  swaps, except diamonds. Never shown as a number and never punished. Next in the owner's backlog: far side landmarks and beacon
+  shrines, light calendar cycles, village projects, submarine cargo and reef markers, Stalker ward lanterns.
 - **A house for the twins (2027-01-23).** By day after the party (`Twins.ask`, 6:48 to 19:00) they walk up to whoever is near and
   ask; from then on `wish` is set, `left` runs to midnight, and `base` holds the squares of every house that stood already: the
   next finished one (`villagers.built`) is theirs. Then the state is `home` for good: the ghosts are gone and the two become

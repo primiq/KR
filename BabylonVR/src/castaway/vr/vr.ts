@@ -542,7 +542,7 @@ export class CastawayVR {
             // (a little out along the fingers)
             const at = g.absolutePosition.add(fwd.scale(0.09));
             const hit = game.guitar.track(dt, this.zone3, _v.set(at.x, at.y, at.z), new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z));
-            if (hit > 0) this.pulse("right", 0.12 + 0.3 * hit);
+            if (hit > 0) { this.pulse("right", 0.12 + 0.3 * hit); game.villagers?.jam(1); }
         } else if (heldId === "guitar") game.guitar.reset();
         if (R) {
             const grip = R.src.grip ?? R.src.pointer;
@@ -654,7 +654,7 @@ export class CastawayVR {
                 // how hard: mostly how fast it came down (a glancing sweep counts a little); a gentle tap is soft, a slam loud
                 const speed = Math.max(0, st.vy) + 0.25 * st.vh;
                 const v = Math.max(0.03, Math.min(1, ((speed - 0.12) / 4.2) ** 0.75));
-                this.game.drum.strike(s, v, Math.min(1, r / DRUM_R));
+                this.game.drum.strike(s, v, Math.min(1, r / DRUM_R)); this.game.villagers?.jam(0.8);
                 this.pulse(h.side, 0.12 + 0.75 * v);
                 st.cd = 0.06;
             }

@@ -6,6 +6,16 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-24", title: "The villagers remember you",
+        items: [
+            "Each villager now makes up their own mind about you. Talk to them, swap with them, build for them and they grow fonder of you, day by day. They tell you when you have become a friend.",
+            "Bring them presents: set a rug, a lantern, a flower pot, a picture or a flower down by their house. They remember what you gave them, and bring it up later.",
+            "Play along on your flute, guitar or drum while Pip plays. Pip will not forget it.",
+            "Good friends do you a favour every day: Tuft can smell when rain is coming, Barkbeard knows where the ore is, Wren waters your plants, and the others keep something nice for you.",
+            "Been away for a while? They are simply glad to see you.",
+        ],
+    },
+    {
         date: "2027-01-23", title: "A house for the twins",
         items: [
             "The morning after their party, the twins come over and ask you for a house of their own, near the camp: a floor, walls all round, a doorway and a roof. The bubble over their heads shows what comes next.",

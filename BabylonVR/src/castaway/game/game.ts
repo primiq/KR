@@ -376,6 +376,11 @@ export class Game {
                 act: (a, x, z, c) => { const [i, j] = bedCell(x, z), f = this.farm; if (a === "till") f.till(i, j); else if (a === "plant") f.plant(i, j, c); else if (a === "harvest") f.harvest(i, j); else if (a === "water") f.water(i, j); },
                 fx: (a, x0, z0) => { const p = this.player.pos, x = nearBy(x0, p.x), z = nearBy(z0, p.z); if (Math.hypot(x - p.x, z - p.z) < 30) this.resources.burst(new Vector3(x, heightAt(x, z) + (a === "water" ? 0.3 : 0.1), z), a === "water" ? "water" : a === "harvest" ? "leaf" : "sand", a === "harvest" ? 6 : 4, a === "water" ? 0.8 : 1.1); },
             };
+            vl.help = {
+                ore: (x, z) => { let b: { dx: number; dz: number } | null = null, d = 1e9; for (const n of o.vegetation.nodes) { if (n.kind !== "ore" || n.depleted) continue; const dx = nearBy(n.x, x) - x, dz = nearBy(n.z, z) - z, q = Math.hypot(dx, dz); if (q < d) { d = q; b = { dx, dz }; } } return b; },
+                rain: () => { const w = this.weather; if (!w) return null; if (w.kind !== 0) return 0; const h = w.left / 62.5; return h < 12 ? h : null; },
+                water: (x, z) => { let n = 0; for (const b of [...this.farm.beds.values()]) { const m = this.farm.mid(b); if (n > 29 || b.crop < 0 || b.grow >= 1 || b.wet > 0 || vl.owns(b.i + 0.5, b.j + 0.5) || Math.hypot(nearBy(m.x, x) - x, nearBy(m.z, z) - z) > 70) continue; n += this.farm.water(b.i, b.j); } return n; },
+            };
             vl.flute = this.sfx.flutist();
             vl.onTake = () => this.sfx.pickup();
             vl.onGive = () => { this.sfx.craft(); this.vr.haptic?.(0.6); };
@@ -1199,7 +1204,7 @@ export class Game {
                         hud.message(this.vr.active ? "Flute: bring it to your lips and squeeze the right trigger to blow. X, Y and the left trigger are your fingers; the left grip plays higher." : input.touch ? "Flute: hold a note button to play it (» held plays higher)" : "Flute: hold the mouse button to blow; keys 1-8 play the notes while you blow, Shift plays higher");
                     }
                 }
-                this.flute.update(dt, breath, note, oct, player.pos);
+                this.flute.update(dt, breath, note, oct, player.pos); if (breath > 0.1) this.villagers?.jam(dt);
             }
             document.body.classList.toggle("holdmode", isTorch && !ug.active);
             document.body.classList.toggle("placemode", this.torchPlace);
@@ -1447,7 +1452,7 @@ export class Game {
                     // (where the crosshair is on the head: the middle booms deep, nearer the rim it rings higher)
                     const top = dr.y + DRUM_TOP, tt = dir.y < -0.05 ? (top - eye.y) / dir.y : -1;
                     const edge = tt > 0 ? Math.min(1, Math.hypot(eye.x + dir.x * tt - dr.x, eye.z + dir.z * tt - dr.z) / DRUM_R) : 0;
-                    this.drum.strike(dr, 0.12 + Math.min(1, (now - this.drum.hold) / 0.5) * 0.88, edge); this.drum.hold = -1; view.place();
+                    this.drum.strike(dr, 0.12 + Math.min(1, (now - this.drum.hold) / 0.5) * 0.88, edge); this.drum.hold = -1; view.place(); this.villagers?.jam(0.8);
                 }
                 input.attackQueued = false;
             } else input.attackQueued = false;
@@ -1481,14 +1486,14 @@ export class Game {
             else if (def?.frame && input.attackQueued && !ug.active) {
                 const fa = this.frameAim;
                 if (!fa || !fa.ok) { hud.message(fa?.reason || "Aim at a plain wall"); this.sfx.denied(); }
-                else { this.paintings.place(fa); this.inv.takeAt(hud.selected, 1); this.sfx.place(); view.place(); hud.message("Hung. Press E on it to paint a picture."); }
+                else { this.paintings.place(fa); this.villagers?.brought("picture_frame", player.pos.x, player.pos.z); this.inv.takeAt(hud.selected, 1); this.sfx.place(); view.place(); hud.message("Hung. Press E on it to paint a picture."); }
             }
             else if (def?.flower !== undefined && input.attackQueued && !ug.active) {
                 const fa = this.flowerAim(eye, dir);
                 if (fa.why) { hud.message(fa.why); this.sfx.denied(); }
                 else {
                     this.flowers.plant(def.flower, fa.x, fa.y, fa.z);
-                    this.villagers?.notice("plant");
+                    this.villagers?.notice("plant"); this.villagers?.brought("flower", fa.x, fa.z);
                     this.inv.takeAt(hud.selected, 1); this.sfx.place(); view.place();
                     this.resources.burst(new Vector3(fa.x, fa.y + 0.05, fa.z), "leaf", 4, 1.2);
                 }
@@ -1498,7 +1503,7 @@ export class Game {
                 if (sp.why) { hud.message(sp.why); this.sfx.denied(); }
                 else {
                     const p = this.saplings.plant(sp.x, sp.y, sp.z);
-                    if (p) this.villagers?.notice("plant");
+                    if (p) { this.villagers?.notice("plant"); this.villagers?.brought("sapling", sp.x, sp.z); }
                     if (!p) { hud.message("Too many young trees already"); this.sfx.denied(); }
                     else { this.inv.takeAt(hud.selected, 1); this.sfx.place(); view.place(); this.resources.burst(new Vector3(sp.x, sp.y + 0.1, sp.z), "wood", 6, 2); hud.message("Planted. It will take about a day to grow into a big tree."); }
                 }
@@ -1506,7 +1511,7 @@ export class Game {
             else if (def?.can && input.attackQueued) this.pour(useBed ? fm!.bed : null, t);
             else if (def?.crop !== undefined && input.attackQueued && useBed && fm!.bed.crop < 0) this.plantBed(fm!.bed, def.crop);
             else if (def?.crop !== undefined && def.kind !== "food" && input.attackQueued) { hud.message(useBed ? "Something is growing here already" : "Make soil with a hoe first, then plant it there"); this.sfx.denied(); }
-            else if (def?.instrument && input.attackQueued) { this.guitar.click(this.ivEye.set(player.pos.x, player.pos.y, player.pos.z)); view.place(); }
+            else if (def?.instrument && input.attackQueued) { this.guitar.click(this.ivEye.set(player.pos.x, player.pos.y, player.pos.z)); view.place(); this.villagers?.jam(1); }
             else if (def?.kind === "food" && this.eatCd <= 0 && input.attackQueued) { this.eatCd = 0.9; this.eatSlot(hud.selected); }
             input.attackQueued = false;
         }
@@ -1618,7 +1623,7 @@ export class Game {
     }
     private placeStructure(kind: PlaceKind, aim: PlaceAim) {
         const s = this.structures.place(kind, aim);
-        if (s) this.villagers?.notice("build");
+        if (s) { this.villagers?.notice("build"); this.villagers?.brought(kind, s.x, s.z); }
         if (!s) return;
         this.inv.takeAt(this.hud.selected, 1);
         this.sfx.place();
