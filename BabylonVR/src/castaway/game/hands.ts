@@ -1,6 +1,7 @@
 // Castaway's first-person hands and held tools (game/viewmodel.ts there), drawn in Babylon by render/mirror.ts.
 import * as THREE from 'three';
 import { produce } from '../world/cropModels';
+import { findGeometry } from "../world/reef";
 import { flowerGeometry, FLOWERS } from '../world/flowers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ARMOR_TIER_COLOR, ITEMS, type ItemId } from './items';
@@ -363,6 +364,10 @@ function build(id: ItemId, left = false): THREE.Group {
       return g;
     }
     case 'potato': case 'carrot': case 'wheat': case 'corn': case 'pumpkin': case 'roasted_corn': return grp(mesh(produce(id, 22), VCOL, 11));
+    case 'pearl': return grp(mesh(paint(new THREE.SphereGeometry(0.02, 18, 12), () => [0.92, 0.87, 0.82]), VCOL, 11));
+    case 'nautilus': return grp(mesh(findGeometry(1).translate(0, -0.16, 0).scale(0.42, 0.42, 0.42), VCOL, 11));
+    case 'reef_marker': return grp(mesh(paint(new THREE.SphereGeometry(0.045, 18, 12), () => [0.2, 0.9, 0.66]), VCOL, 11));
+    case 'mango': { const g = new THREE.SphereGeometry(0.05, 20, 14); g.scale(1, 1.25, 0.9); return grp(mesh(paint(g, (x, y) => { const k = Math.max(0, Math.min(1, 0.5 + y * 9 + x * 6)); return [0.78 - 0.16 * k, 0.36 - 0.24 * k, 0.04]; }), VCOL, 11)); }
     case 'baked_potato': return grp(mesh(paint(produce('potato', 22), (x, y) => (Math.abs(x) < 0.03 && y > 0.022 ? [0.8, 0.58, 0.2] : [0.17, 0.08, 0.03])), VCOL, 11));
     case 'dough': case 'bread': {
       const b = id === 'bread';
@@ -653,7 +658,7 @@ function build(id: ItemId, left = false): THREE.Group {
       g.add(mesh(paint(cloth, (x) => 0.86 + 0.16 * Math.cos(x * 48)), mat('#c9402f', 0.9, { double: true, emis: 0.18 }), 6));
       return g;
     }
-    case 'lantern': {
+    case 'ward_lantern': case 'lantern': {
       // carried by its handle: the lamp hangs under the fist
       const g = toy([[cyl(0.036, 0.04, 0.016, 0, -0.17), 0x3b4046], [cyl(0.022, 0.036, 0.02, 0, -0.065), 0x3b4046], [new THREE.TorusGeometry(0.03, 0.003, 5, 18, Math.PI).translate(0, -0.055, 0), 0x565d64], [cyl(0.006, 0.006, 0.05, 0, -0.012), 0x565d64], ...([0, 1, 2, 3].map((k) => [cyl(0.0022, 0.0022, 0.09, Math.cos(k * 1.571) * 0.034, -0.118, Math.sin(k * 1.571) * 0.034, 5), 0x565d64] as [THREE.BufferGeometry, number]))], 0);
       const lamp = new THREE.MeshBasicMaterial({ color: '#ffd07a' });
@@ -701,12 +706,12 @@ const G_POT: Grip = { ...G_BIG, fit: [0.861, 0.468, 0.466], cy: 0.067, cz: 0.062
 const G_DISC: Grip = { ...G_BIG, fit: [0.882, 0.636, 0.507], cy: 0.089, cz: 0.059, hx: 0.007, th: [0.566, -0.851, 0.346], ty: -0.923 };
 const GRIPS: Record<ItemId, Grip> = {
   rock: G_ROCK, hatchet: G_HANDLE, pickaxe: { ...G_HANDLE, gy: -0.04 }, metal_hatchet: G_HANDLE, metal_pickaxe: { ...G_HANDLE, gy: -0.04 }, diamond_pickaxe: { ...G_HANDLE, gy: -0.04 }, coal: G_COAL, diamond: G_GEM,
-  wood: G_LOG, stone: G_STONE, metal_ore: G_ORE, metal: G_BAR, fiber: G_BUNDLE, coconut: G_CUP, berries: G_BERRY, roasted_coconut: G_CUP, turtle_egg: G_EGG, picture_frame: G_BIG, flower_pot: G_POT, rug: G_ROLL, lantern: G_HANDLE, compass: G_DISC, raft_engine: G_BIG, flag: G_HANDLE, flute: G_HANDLE, table: G_BIG, cat_bed: G_BIG, lounger: G_BIG, drum: G_BIG, drumsticks: { ...G_HANDLE, gy: -0.03 }, door: G_BIG, flower_daisy: G_HANDLE, flower_poppy: G_HANDLE, flower_bluebell: G_HANDLE, flower_sunflower: G_HANDLE, flower_hibiscus: G_HANDLE, flower_lavender: G_HANDLE, flower_orchid: G_HANDLE, flower_paradise: G_HANDLE,
+  wood: G_LOG, stone: G_STONE, metal_ore: G_ORE, metal: G_BAR, fiber: G_BUNDLE, coconut: G_CUP, berries: G_BERRY, roasted_coconut: G_CUP, turtle_egg: G_EGG, picture_frame: G_BIG, flower_pot: G_POT, rug: G_ROLL, lantern: G_HANDLE, ward_lantern: G_HANDLE, compass: G_DISC, raft_engine: G_BIG, flag: G_HANDLE, flute: G_HANDLE, table: G_BIG, cat_bed: G_BIG, lounger: G_BIG, drum: G_BIG, drumsticks: { ...G_HANDLE, gy: -0.03 }, door: G_BIG, flower_daisy: G_HANDLE, flower_poppy: G_HANDLE, flower_bluebell: G_HANDLE, flower_sunflower: G_HANDLE, flower_hibiscus: G_HANDLE, flower_lavender: G_HANDLE, flower_orchid: G_HANDLE, flower_paradise: G_HANDLE,
   spear: { ...G_HANDLE, gy: -0.08, cy: 0.07 }, fishing_rod: { ...G_HANDLE, gy: -0.06, fit: [1.3, 1.0, 0.95] }, raw_meat: G_MEAT, frozen_meat: G_MEAT, cooked_meat: G_MEAT, raw_fish: G_BUNDLE, cooked_fish: G_BUNDLE,
   sapling: G_STEM, campfire: G_LOGS, torch: { ...G_HANDLE, gy: -0.03 }, furnace: G_BIG, workbench: { ...G_HANDLE, gy: -0.04 }, bed: G_ROLL, sleeping_bag: G_ROLL, box: G_BIG, building_plan: G_LOG,
   leather: G_BUNDLE, leather_cap: G_BIG, leather_vest: G_BIG, leather_pants: G_BIG, metal_helmet: G_BIG, metal_chestplate: G_BIG, metal_greaves: G_BIG,
   diamond_helmet: G_BIG, diamond_chestplate: G_BIG, diamond_greaves: G_BIG, boat: G_BIG, raft: G_BIG, submarine: G_BIG,
-  hoe: { ...G_HANDLE, gy: -0.05 }, watering_can: G_POT, potato: { ...G_STONE, fit: [1.0, 0.62, 0.5], cz: 0.045 }, baked_potato: { ...G_STONE, fit: [1.0, 0.62, 0.5], cz: 0.045 }, carrot: G_BUNDLE, wheat: G_BUNDLE, dough: G_MEAT, bread: G_MEAT, corn: { ...G_LOG }, roasted_corn: { ...G_LOG }, pumpkin: G_BIG, garden_salad: G_CUP,
+  hoe: { ...G_HANDLE, gy: -0.05 }, watering_can: G_POT, potato: { ...G_STONE, fit: [1.0, 0.62, 0.5], cz: 0.045 }, pearl: G_GEM, nautilus: { ...G_STONE, cz: 0.045 }, reef_marker: { ...G_STONE, cz: 0.045 }, mango: { ...G_STONE, fit: [0.72, 0.86, 0.62], cz: 0.045 }, baked_potato: { ...G_STONE, fit: [1.0, 0.62, 0.5], cz: 0.045 }, carrot: G_BUNDLE, wheat: G_BUNDLE, dough: G_MEAT, bread: G_MEAT, corn: { ...G_LOG }, roasted_corn: { ...G_LOG }, pumpkin: G_BIG, garden_salad: G_CUP,
   meat_stick: { ...G_HANDLE, gy: 0.0 }, roast_stick: { ...G_HANDLE, gy: 0.0 }, guitar: { ...G_HANDLE, gy: -0.02 }, sand: G_BERRY,
 };
 const DESK_POSE: Partial<Record<ItemId, [number, number, number]>> = { drumsticks: [0.9, 0, 0], meat_stick: [1.2, 0, -0.4], roast_stick: [1.2, 0, -0.4], guitar: [1.1, 0.35, 0.5] };

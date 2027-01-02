@@ -40,6 +40,8 @@ import { Offshore } from "../world/offshore";
 import { Druids } from "../world/druids";
 import { Shrines } from "../world/shrines";
 import { Calendar } from "../world/calendar";
+import { KINDS as FOUND, Reef } from "../world/reef";
+import { PLANS, Projects, TOP, TOWER } from "../world/projects";
 import { druidMaterial } from "../world/druidView";
 import { Warp } from "../world/warp";
 import { Invaders } from "../world/invaders";
@@ -48,7 +50,7 @@ import { Flute, NOTE_NAMES } from "./flute";
 import { Drum } from "./drum";
 import { Slide } from "../world/slide";
 import { type Boat, Boats, type RaftAim } from "../world/boat";
-import { type Sub, Subs } from "../world/sub";
+import { RACK, type Sub, Subs } from "../world/sub";
 import { type DeepChest, DeepSea } from "../world/deepsea";
 import { Butterflies } from "../world/butterflies";
 import { skyMirrorMaterial } from "../world/skyView";
@@ -132,6 +134,10 @@ export class Game {
     readonly villagers: Villagers | null = null;
     /** the planet's old beacons (null on the island) */
     readonly shrines: Shrines | null = null;
+    /** what lies on the planet's sea floor, and the lights dropped there (null on the island) */
+    readonly reef: Reef | null = null;
+    /** what the village builds together (null on the island) */
+    readonly projects: Projects | null = null;
     /** the planet's calendar: flower days, rain days, lantern nights (null on the island) */
     readonly calendar: Calendar | null = PLANET.on ? new Calendar() : null;
     /** Mario's warp pipe and the secret level */
@@ -239,7 +245,6 @@ export class Game {
         /** the host tells everybody whether the sea glows tonight; clients just follow */
         bio?: (on: boolean) => void;
         bioRemote?: boolean;
-        hitStalker?: (idx: number, px: number, pz: number) => void;
         /** washed up after the wreck: ask the host for fine weather */
         calm?: () => void;
     } = {};
@@ -366,6 +371,8 @@ export class Game {
             vl.say = (t) => this.hud.message(t);
             this.shrines = new Shrines(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, { ...vl.place, r: 30 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
             this.shrines.list.forEach((s, i) => this.structures.setBeacon(i, ...s.fire, s.size, false));
+            const pr = this.projects = new Projects(this.natureRoot, o.vegetation.colliders, o.shadows, o.shadows, o.spawn); vl.projects = pr;
+            this.structures.setBeacon(3, 0, -50, 0, 2.6, false, true); pr.onDone = (k) => vl.cheerFor(PLANS[k].done);
             vl.onTalk = (l) => { words = l; };
             this.twins.camp = { out: (x, z) => vl.out(x, z), way: (a, b) => vl.way(a, b), stroll: () => vl.stroll(), playing: () => vl.playing, play: () => vl.encore(), standing: () => vl.standing(), built: (b) => vl.built(b), stands: (a) => vl.stands(a), next: () => vl.next };
             this.twins.onCome = () => this.vr.haptic?.(0.4);
@@ -457,6 +464,7 @@ export class Game {
         this.subs.sfx = this.sfx as never;
         this.subs.shake = (a) => this.player.shake(a);
         this.deepSea = new DeepSea(this.natureRoot);
+        if (PLANET.on) { const rf = this.reef = new Reef(this.natureRoot); this.subs.blips = (x, z, r) => rf.blips(x, z, r); }
         this.openSea = new OpenSea(this.natureRoot, this.deepSea, o.vegetation.colliders);
         o.vegetation.groundShown = (x, z) => this.openSea.shows(x, z);
         this.openSea.onChange = () => o.vegetation.recull();
@@ -500,8 +508,10 @@ export class Game {
         this.druids.drone = () => this.sfx.summonDrone();
         this.druids.sound = (k, v) => { if (k === "bonk") this.sfx.bonk(); else if (k === "hop") this.sfx.hop(v); else if (k === "poof") this.sfx.poof(v); else if (k === "touch") this.sfx.hum(v); else this.sfx.whoosh(); };
         this.offshore.sound = (k, v) => { if (k === "blow") this.sfx.blow(v); else if (k === "splash") this.sfx.bigSplash(v); else this.sfx.horn(v); };
-        this.stalkers.onSound = (w, x, z) => this.fauna.onSound?.(w, x, z);
-        this.stalkers.onBlood = (x, y, z, n) => this.fauna.onBlood?.(x, y, z, n);
+        // (on the planet it makes no sound at all: you see it on the horizon, the ward lanterns turn blue, the villagers say so)
+        this.stalkers.onSound = PLANET.on ? null : (w, x, z) => this.fauna.onSound?.(w, x, z);
+        this.stalkers.safe = (x, y, z) => this.structures.warded(x, z) || this.structures.ceilingAt?.(x, y, z) != null;
+        this.stalkers.onFar = () => this.villagers?.warn();
         this.twins.onSound = (w, x, z) => this.fauna.onSound?.(w, x, z);
         this.twins.nearFire = (x, z, r) => this.structures.list.some((q) => q.lit && q.kind !== "raft_engine" && Math.hypot(q.x - x, q.z - z) < r);
         this.stalkers.nearFire = (x, z, r) => this.structures.hearthNear(x, z, r) || this.structures.list.some((q) => q.lit && q.kind !== "raft_engine" && Math.hypot(q.x - x, q.z - z) < r);
@@ -1009,14 +1019,18 @@ export class Game {
             this.faunaMirror.sync();
             const ts = ug.active ? [] : (this.net.targets ? this.net.targets() : [{ x: p.pos.x, y: p.pos.y, z: p.pos.z }]).filter((t) => Math.abs(t.x) < 5e5);
             const nightNow = h < 5.4 || h > 19.8;
-            this.stalkers.update(dt, ts, nightNow);
+            this.stalkers.update(dt, ts, nightNow); this.structures.wards(dt, this.stalkers.out);
             this.twins.update(dt, ts, nightNow, h, p.pos);
             if (this.villagers) {
                 const T = this.twins, c = this.villagers.hearth; this.villagers.company = T.here && T.alpha > 0.5 ? { x: T.x, z: T.z, party: T.party, again: T.partied, wish: T.wish, base: T.base, quiet: T.quiet } : null;
                 this.villagers.sisters = T.settled ? Object.assign(this.villagers.sisters ?? { x: T.x, z: T.z, yaw: T.yaw, rigs: T.rigs, home: null }, { home: T.home }) : null;
                 this.structures.setHearth({ x: nearBy(c.x, p.pos.x), y: c.y, z: nearBy(c.z, p.pos.z) }, T.fire || ((T.settled || this.villagers.merry) && h > 18 && h < 22.3));
-                const C = this.calendar!, sp = C.spell, w = this.weather; C.tick(h); this.villagers.season = C.at; this.farm.pace = sp.grow;
+                const C = this.calendar!, sp = C.spell, w = this.weather; C.tick(h); this.reef?.update(dt, C.day); this.villagers.season = C.at; this.farm.pace = sp.grow;
                 if (w) { w.mood.clear = sp.clear; w.mood.wet = sp.wet; w.mood.storm = sp.storm; w.mood.hold = sp.id === "lanterns" && h > 18.5 && h < 23.8; this.villagers.calm = w.kind === 0; }
+                // (the finished well is a spring like the others; the tower's fire burns from dusk to dawn)
+                const J = this.projects!, tw = J.done(TOWER) ? J.list[TOWER] : null, sp0 = this.resources.springs.springs, w0 = J.done(0) ? J.list[0] : null; J.update(h);
+                if (this.wellAt !== w0) { if (this.wellAt) { const i = sp0.findIndex((q) => q.x === this.wellAt!.x && q.z === this.wellAt!.z); if (i >= 0) sp0.splice(i, 1); } if (w0) sp0.push({ x: w0.x, y: w0.y + 0.4, z: w0.z }); this.wellAt = w0; }
+                this.structures.setBeacon(3, tw ? nearBy(tw.x, p.pos.x) : 0, tw ? tw.y + TOP - 0.34 : -50, tw ? nearBy(tw.z, p.pos.z) : 0, 2.6, !!tw && (h > 18 || h < 6));
                 const S = this.shrines!; S.update(dt, h); S.list.forEach((s, i) => this.structures.setBeacon(i, nearBy(s.fire[0], p.pos.x), s.fire[1], nearBy(s.fire[2], p.pos.z), s.size, s.lit));
             }
             this.turtles.update(dt, h, ts);
@@ -1098,7 +1112,9 @@ export class Game {
             if (this.vr.active) { dir.copyFrom(this.vr.dir); eye.copyFrom(this.vr.eye); }
             else { eye.copyFrom(player.eye); const cp = Math.cos(player.pitch); dir.set(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp); }
             const sw = this.subs.switchHit(eye, dir) !== null;
-            const ctr = this.subs.centre(sb, new Vector3()), chest = this.deepSea.near(ctr.x, ctr.y, ctr.z, 7);
+            const ctr = this.subs.centre(sb, new Vector3()), chest = this.deepSea.near(ctr.x, ctr.y, ctr.z, 7), find = this.reef?.near(ctr.x, ctr.y, ctr.z, 6.5) ?? null;
+            // (at the controls: drop a light here, or take the one beside you back)
+            const mk = drv && this.reef ? this.reef.markNear(ctr.x, ctr.y, ctr.z, 7.5) : -1, lights = mk >= 0 ? "take the marker back" : drv && this.reef && this.inv.count("reef_marker") > 0 ? `drop a marker (${this.inv.count("reef_marker")})` : "";
             const flip = () => { this.subs.setLights(sb, !sb.lights); this.sfx.pickup(); this.vr.haptic?.(0.3); };
             // (VR: poke it with a finger)
             const poke = this.vr.active && [this.vr.handL, this.vr.handR].some((h) => !!h && this.subs.switchTouch(h));
@@ -1106,11 +1122,16 @@ export class Game {
             this.pokeWas = poke;
             if (sw) hud.setPrompt("Lights", `${clk} or ${E} switch the floodlights ${sb.lights ? "off" : "on"}`, true);
             else if (chest) hud.setPrompt("Treasure chest", `${E} loot it`, true);
-            else hud.setPrompt("Submarine", `${up ? `${E} climb out` : "Surface to open the hatch"}${free ? ` &nbsp;·&nbsp; ${R} take the controls` : ""}`, true);
+            else if (find) hud.setPrompt(ITEMS[FOUND[find.kind]].name, sb.cargo.length < RACK ? `${E} take it aboard (${sb.cargo.length} of ${RACK} jars full)` : "All four jars are full: take it up and climb out with it", sb.cargo.length < RACK);
+            else hud.setPrompt("Submarine", `${up ? `${E} climb out${sb.cargo.length ? " with what you found" : ""}` : "Surface to open the hatch"}${lights ? ` &nbsp;·&nbsp; ${R} ${lights}` : ""}${free ? ` &nbsp;·&nbsp; ${R} take the controls` : ""}`, true);
             this.hideBuildUi(); view.visible(false);
             if (sw && input.attackQueued) { input.attackQueued = false; flip(); }
-            if (input.interactQueued) { input.interactQueued = false; if (sw) flip(); else if (chest) this.lootDeep(chest); else this.leaveSub(); }
-            if (input.rotateQueued) { input.rotateQueued = 0; if (free && this.subs.takeControls()) this.subHint(); }
+            if (input.interactQueued) { input.interactQueued = false; if (sw) flip(); else if (chest) this.lootDeep(chest); else if (find) { if (sb.cargo.length < RACK && this.reef!.take(find.i)) { this.subs.setCargo(sb, [...sb.cargo, find.kind]); this.sfx.pickup(); this.vr.haptic?.(0.5); } else this.sfx.denied(); } else this.leaveSub(); }
+            if (input.rotateQueued) { input.rotateQueued = 0;
+                if (mk >= 0 && this.inv.add("reef_marker", 1) === 0) { this.reef!.unmark(mk); this.sfx.pickup(); }
+                else if (mk < 0 && lights) { if (this.reef!.mark(sb.x + Math.sin(sb.yaw) * 4.8, sb.z + Math.cos(sb.yaw) * 4.8)) { this.inv.remove("reef_marker", 1); this.sfx.place(); } else this.sfx.denied(); }
+                else if (free && this.subs.takeControls()) this.subHint();
+            }
             input.attackQueued = false; input.hotbarDelta = 0; input.hotbarSelect = null;
             return;
         }
@@ -1324,6 +1345,7 @@ export class Game {
         // the twins, out in the dark or at the camp
         const tw = ug.active ? null : this.twins.target(eye, dir), useTwins = !!tw && !useDoor && (!t || tw.dist < t.dist + 0.3) && (!st || tw.dist < st.dist) && (!vt || tw.dist < vt.dist);
         const sh = ug.active ? null : this.shrines?.target(eye, dir) ?? null, useShrine = !!sh && !useDoor && (!t || sh.dist < t.dist + 0.3) && (!st || sh.dist < st.dist);
+        const pj = ug.active ? null : this.projects?.target(eye, dir) ?? null, useProject = !!pj && !useDoor && !useVill && (!t || pj.dist < t.dist + 0.3) && (!st || pj.dist < st.dist);
         const useStone = !!dz && !useDoor && (!t || dz.dist < t.dist + 0.3) && (!st || dz.dist < st.dist);
         // holding a boat: show where it would go in the water
         if (def?.boat && input.rotateQueued) { this.boatTurn += (Math.PI / 4) * input.rotateQueued; input.rotateQueued = 0; }
@@ -1370,6 +1392,8 @@ export class Game {
             if (input.interactQueued) { input.interactQueued = false; this.villagers!.talkTo(vt.i); this.vr.haptic?.(0.4); }
         } else if (useShrine && sh) {
             this.atShrine(sh.i, dt);
+        } else if (useProject && pj) {
+            this.atProject(pj.k, dt);
         } else if (useStone && dz) {
             const pr = this.druids.prompt(dz.i);
             hud.setPrompt(pr.name, pr.hint.replace(/^E /, `${this.keyLabel("E")} `), this.druids.phase === "idle");
@@ -1424,7 +1448,7 @@ export class Game {
             else if (an && (!t || an.dist < t.dist)) {
                 const a = an.a, hostile = a.kind === "boar" && a.state === "chase";
                 hud.setPrompt(`${a.def.name}  ${Math.max(1, Math.ceil(a.hp))}/${a.def.hp}`, def?.tool && an.dist <= def.tool.reach ? `${click} attack` : an.dist > (def?.tool?.reach ?? 0) ? "Move closer" : "", hostile);
-            } else if (sk && (!an || sk.dist < an.dist) && (!t || sk.dist < t.dist)) hud.setPrompt("The Stalker", def?.tool && sk.dist <= def.tool.reach ? `${click} attack` : "It watches you", true);
+            } else if (sk && (!an || sk.dist < an.dist) && (!t || sk.dist < t.dist)) hud.setPrompt("The Stalker", "It watches you", true);
             else if (this.boatAim) {
                 const ba = this.boatAim;
                 const turnKey = this.vr.active ? "X" : this.input.touch ? "⟳" : this.keyLabel("R");
@@ -1638,6 +1662,22 @@ export class Game {
         this.pieceIdx = (this.pieceIdx + d + PIECES.length * 4) % PIECES.length;
         this.sfx.pickup();
     }
+    private wellAt: { x: number; z: number } | null = null;
+    /** the board where the village builds: bring what it wants; or a tree of the orchard */
+    private atProject(k: number, dt: number) {
+        const J = this.projects!, E = this.keyLabel("E"), P = PLANS[k], word = (id: ItemId, n: number) => this.villagers!.bag!.name(id, n);
+        if (J.done(k)) this.hud.setPrompt("Mango tree", J.fruit ? `${E} pick some` : "Picked. There will be more tomorrow", J.fruit);
+        else {
+            const left = J.wants(k), have = left.filter(([id]) => this.inv.count(id) > 0), list = left.map(([id, n]) => `${n} ${word(id, n)}`).join(", ");
+            this.hud.setPrompt(P.name, have.length ? `${E} give ${have.map(([id, n]) => { const c = Math.min(n, this.inv.count(id)); return `${c} ${word(id, c)}`; }).join(", ")} (wanted: ${list})` : `Still wanted: ${list}`, have.length > 0);
+        }
+        this.runHold(dt, null, () => {}, () => {});
+        if (!this.input.interactQueued) return; this.input.interactQueued = false;
+        if (J.done(k)) { if (!J.fruit) return; J.pick(); this.give("mango", 4); this.sfx.pickup(); this.vr.haptic?.(0.4); return; }
+        const left = new Map(J.wants(k)), n = P.need.map(([id]) => Math.min(left.get(id) ?? 0, this.inv.count(id)));
+        if (!n.some(Boolean)) { this.sfx.denied(); return; }
+        P.need.forEach(([id], j) => { if (n[j]) this.inv.remove(id, n[j]); }); this.sfx.place(); this.vr.haptic?.(0.6); this.villagers?.notice("build"); J.bring(k, n); this.villagers?.helped();
+    }
     /** one of the old beacons: light it, take what lies in its bowl, or make it the place you come back to */
     private atShrine(i: number, dt: number) {
         const S = this.shrines!, s = S.list[i], E = this.keyLabel("E"), lamp = this.inv.count("lantern") > 0;
@@ -1700,7 +1740,7 @@ export class Game {
         if (s.kind === "raft_engine") return this.hud.setPrompt(name + (s.lit ? " (running)" : ""), `${this.keyLabel("E")} switch ${s.lit ? "off" : "on"} &nbsp;·&nbsp; hold ${this.keyLabel("E")} pick up`, true);
         if (s.kind === "lounger") return this.hud.setPrompt(name, `${this.keyLabel("E")} ${this.lounger === s ? "get up" : "lie down"} &nbsp;·&nbsp; hold ${this.keyLabel("E")} pick up`, true);
         const tap = s.kind === "bed" || s.kind === "sleeping_bag" ? "sleep / set respawn" : s.kind === "workbench" ? "craft" : s.kind === "flower_pot" ? (s.inv?.slots[0] ? "change the flower" : "plant a flower") : "open";
-        if (s.kind === "torch" || s.kind === "rug" || s.kind === "lantern" || s.kind === "table" || s.kind === "cat_bed") return this.hud.setPrompt(name, `hold ${this.keyLabel("E")} pick up`, true);
+        if (s.kind === "torch" || s.kind === "rug" || s.kind === "lantern" || s.kind === "ward_lantern" || s.kind === "table" || s.kind === "cat_bed") return this.hud.setPrompt(name, `hold ${this.keyLabel("E")} pick up`, true);
         this.hud.setPrompt(name, hint(tap), true);
     }
 
@@ -1855,8 +1895,6 @@ export class Game {
             this.wearHeld();
             return;
         }
-        const sk = ug.active || forced ? null : this.stalkers.raycast(eye, this.dir, def.tool.reach, this.assist);
-        if (sk && (!an || sk.dist < an.dist) && (!t || (t.type !== "node" && t.type !== "log") || sk.dist < t.dist)) { this.hitStalker(sk.s); return; }
         const md = ug.active || forced ? null : this.druids.raycast(eye, this.dir, def.tool.reach);
         if (md !== null && (!an || md < an.dist) && (!t || (t.type !== "node" && t.type !== "log") || md < t.dist)) {
             this.druids.hit(def.tool.dmg, player.pos.x, player.pos.z);
@@ -2085,13 +2123,19 @@ export class Game {
         else this.hud.message(`You sit down in the submarine. ${vr ? "X" : touch ? "⟳" : "R"} takes the controls if nobody has them.`);
     }
     private leaveSub(force = false) {
-        const p = this.player;
+        const p = this.player, sb = this.subs.mine;
         const why = this.subs.leave(p.pos, force);
         if (why) { this.hud.message(why); this.sfx.denied(); return; }
-        p.ride = null; p.eyeAt = null; p.onGround = true; p.vel.set(0, 0, 0); p.lastY = p.pos.y;
+        p.ride = null; p.eyeAt = null; p.onGround = true; p.vel.set(0, 0, 0); p.lastY = p.pos.y; if (sb && !force) this.unload(sb);
+    }
+    /** what was found down there comes up with whoever climbs out first (what does not fit stays in the jars) */
+    private unload(sb: Sub) {
+        if (!sb.cargo.length) return; const left = sb.cargo.filter((k) => this.inv.add(FOUND[k], 1) > 0);
+        if (left.length < sb.cargo.length) { this.subs.setCargo(sb, left); this.sfx.pickup(); }
     }
     private pickupSub(sb: Sub) {
         if (this.subs.occupied(sb)) { this.hud.message("Somebody is inside"); this.sfx.denied(); return; }
+        this.unload(sb); if (sb.cargo.length) { this.hud.message("No room in your pockets"); this.sfx.denied(); return; }
         if (this.inv.add("submarine", 1) > 0) { this.hud.message("No room in your pockets"); this.sfx.denied(); return; }
         this.subs.remove(sb); this.sfx.pickup(); this.hud.message("Submarine picked up");
     }
@@ -2453,13 +2497,6 @@ export class Game {
         if (!found) return { x, y, z, why: "Aim at the ground" };
         if (this.building.ground(x, z, y + 1) > y + 0.25) return { x, y, z, why: "Flowers grow in the ground, not on floors" };
         return { x, y, z, why: this.flowers.check(x, z) };
-    }
-
-    private hitStalker(s: Stalkers["list"][number]) {
-        const p = this.player;
-        if (this.stalkers.remote) { this.net.hitStalker?.(this.stalkers.indexOf(s), p.pos.x, p.pos.z); this.fauna.onBlood?.(s.x, s.y + 1.4, s.z, 6); }
-        else this.stalkers.hit(s, p.pos.x, p.pos.z);
-        this.sfx.thwack(); this.vr.haptic?.(0.8); p.shake(0.3); this.wearHeld();
     }
 
     private hitAnimal(a: Animal, dmg: number) {

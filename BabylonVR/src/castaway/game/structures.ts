@@ -1,5 +1,5 @@
 import { type AbstractMesh, Color3, Quaternion, Constants, DynamicTexture, type Material, PBRMaterial, PointLight, type Scene, StandardMaterial, TransformNode, Vector3 } from "@babylonjs/core";
-import { nearSeam, SEAM_WHY } from "../world/planet";
+import { near, nearSeam, SEAM_WHY } from "../world/planet";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { bakeGroup, disposeBaked, tok } from "../render/bake";
@@ -22,7 +22,7 @@ const S_TOK = {
   stone: tok("stone"), log: tok("log"), logEnd: tok("logEnd"), char: tok("char"), steel: tok("steel"), iron: tok("iron"),
   cream: tok("cream"), pillow: tok("pillow"), blanket: tok("blanket"), rope: tok("rope"), soot: tok("soot"), ash: tok("ash"),
   coal: tok("coal"), flameOuter: tok("flameOuter"), flameMid: tok("flameMid"), flameIn: tok("flameIn"), furnaceGlow: tok("furnaceGlow"),
-  glow: tok("glow"), clay: tok("clay"), soil: tok("soil"), lamp: tok("lamp"), catbed: tok("catbed"), denim: tok("denim"),
+  glow: tok("glow"), clay: tok("clay"), soil: tok("soil"), lamp: tok("lamp"), ward: tok("ward"), catbed: tok("catbed"), denim: tok("denim"),
 };
 const W_TOK = { wall: tok("wall"), slab: tok("slab"), beam: tok("beam"), pile: tok("pile") };
 
@@ -60,6 +60,7 @@ function matFor(scene: Scene, key: string, local = false): Material {
     case "flameIn": return flameMaterial(scene, "#ffe49a", 0.9);
     case "furnaceGlow": return glowMat(scene, "#ff9a3a", 0.9);
     case "glow": return glowCard(scene);
+    case "ward": return WARD = glowMat(scene, "#ffb040");
     case "lamp": return glowMat(scene, "#ffc46a");
     case "skirt": return solid(scene, "#7a6850", 1);
     case "brass": return solid(scene, "#c99a3c", 0.35, 0.9);
@@ -131,6 +132,10 @@ function flameMaterial(scene: Scene, hex: string, op: number): StandardMaterial 
 }
 let GLOWCARD: StandardMaterial | null = null;
 /** the warm pool of light a fire throws on the ground round it */
+/** how far a ward lantern keeps the Stalker off (m) */
+export const WARD_R = 40;
+let WARD: StandardMaterial | null = null;
+const WARD_COLD = Color3.FromHexString("#3fb4ff"), WARD_WARM = Color3.FromHexString("#ffb040");
 function glowCard(scene: Scene): StandardMaterial {
   if (GLOWCARD) return GLOWCARD;
   const m = new StandardMaterial("fireGlow", scene);
@@ -188,6 +193,7 @@ const FOOT: Record<PlaceKind, Foot> = {
   torch: { cols: [[0, 0, 0.1]], hits: [[0, 0.6, 0, 0.3], [0, 1.15, 0, 0.3]] },
   flower_pot: { cols: [[0, 0, 0.2]], hits: [[0, 0.25, 0, 0.32]] },
   rug: { cols: [], hits: [[-0.5, 0.05, 0, 0.45], [0.5, 0.05, 0, 0.45], [0, 0.05, 0, 0.45]] },
+  ward_lantern: { cols: [[0, 0, 0.14]], hits: [[0, 1.5, 0, 0.3]] },
   lantern: { cols: [[0, 0, 0.1]], hits: [[0, 1.5, 0, 0.3]] },
   table: { cols: [[0, 0, 0.42]], hits: [[0, 0.5, 0, 0.5]] },
   cat_bed: { cols: [[0, 0, 0.3]], hits: [[0, 0.12, 0, 0.4]] },
@@ -210,7 +216,7 @@ export const F_LOUNGE = 1 << 24;
 export const DRUM_TOP = 0.86, DRUM_R = 0.33;
 const ON_TABLE: PlaceKind[] = ['flower_pot', 'cat_bed', 'lantern'];
 
-export const STRUCT_NAME: Record<PlaceKind, string> = { campfire: 'Campfire', furnace: 'Furnace', workbench: 'Workbench', bed: 'Bed', sleeping_bag: 'Sleeping Bag', box: 'Storage Box', torch: 'Torch', flower_pot: 'Clay Pot', rug: 'Rug', lantern: 'Lantern', table: 'Small Table', cat_bed: 'Cat Bed', lounger: 'Sun Lounger', drum: 'Drum', compass: 'Compass', flag: 'Flag', raft_engine: 'Raft Engine' };
+export const STRUCT_NAME: Record<PlaceKind, string> = { campfire: 'Campfire', furnace: 'Furnace', workbench: 'Workbench', bed: 'Bed', sleeping_bag: 'Sleeping Bag', box: 'Storage Box', torch: 'Torch', flower_pot: 'Clay Pot', rug: 'Rug', lantern: 'Lantern', ward_lantern: 'Ward Lantern', table: 'Small Table', cat_bed: 'Cat Bed', lounger: 'Sun Lounger', drum: 'Drum', compass: 'Compass', flag: 'Flag', raft_engine: 'Raft Engine' };
 
 
 export interface PlaceAim { ok: boolean; reason: string; x: number; y: number; z: number; yaw: number }
@@ -219,6 +225,8 @@ const flameGeo = (() => {
   const pts = [[0.0, 0], [0.14, 0.05], [0.2, 0.2], [0.17, 0.45], [0.09, 0.72], [0.0, 1]].map(([r, y]) => new THREE.Vector2(r, y));
   return new THREE.LatheGeometry(pts, 10);
 })();
+/** the soft glow card's upper half, stretched: bright at the foot, gone at the top and the sides */
+const shaftGeo = () => { const g = new THREE.PlaneGeometry(2.6, 20, 1, 8); g.translate(0, 10.1, 0); const u = g.attributes.uv, q = g.attributes.position; for (let i = 0; i < u.count; i++) { q.setX(i, q.getX(i) * (0.1 + 0.9 * Math.sqrt(u.getY(i)))); u.setY(i, 0.5 + u.getY(i) * 0.5); } return g; };
 const glowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const shared = () => S_TOK;
 const woodMaterials = () => W_TOK;
@@ -366,6 +374,17 @@ function buildModel(kind: PlaceKind, shadows: boolean, hook = 0): { group: THREE
       add(m);
       break;
     }
+    case 'ward_lantern': {
+      // a crooked post with a big iron lamp on its arm, stones round its foot and little bones on strings that turn in the wind
+      const lx = 0.5, ly = 1.72;
+      add(mesh(cyl(0.05, 0.075, 2.5, 7), S.log, 0, 1.2, 0, shadows)); const arm = mesh(cyl(0.03, 0.042, 0.86, 6), S.log, 0.3, 2.3, 0, shadows); arm.rotation.z = -1.35; add(arm); const brace = mesh(cyl(0.022, 0.022, 0.5, 6), S.log, 0.16, 2.1, 0, false); brace.rotation.z = -0.75; add(brace);
+      for (let k = 0; k < 5; k++) { const a = k * 1.257, q = mesh(new THREE.DodecahedronGeometry(0.13 + 0.03 * (k % 2), 0), S.stone, Math.cos(a) * 0.17, 0.05, Math.sin(a) * 0.17, shadows); q.rotation.set(k, k * 2, 0); add(q); }
+      add(mesh(cyl(0.008, 0.008, 0.34, 5), S.iron, lx, 2.12, 0, false)); add(mesh(new THREE.ConeGeometry(0.19, 0.16, 6), S.iron, lx, ly + 0.26, 0, shadows)); add(mesh(cyl(0.15, 0.12, 0.05, 6), S.iron, lx, ly - 0.2, 0, false));
+      for (let k = 0; k < 6; k++) { const a = k * 1.047; add(mesh(cyl(0.009, 0.009, 0.38, 4), S.iron, lx + Math.cos(a) * 0.135, ly, Math.sin(a) * 0.135, false)); }
+      for (const [x, l] of [[0.16, 0.3], [0.27, 0.42]] as const) { add(mesh(cyl(0.004, 0.004, l, 3), S.rope, x, 2.26 - l / 2, 0.02, false)); const q = mesh(cyl(0.011, 0.011, 0.1, 5), S.cream, x, 2.26 - l, 0.02, false); q.rotation.z = 1.2; add(q); }
+      const glass = mesh(new THREE.SphereGeometry(0.1, 14, 10).scale(1, 1.5, 1), S.ward, lx, ly - 0.01, 0, false); add(glass); flames.push(glass); g.userData.lamp = new THREE.Vector3(lx, ly, 0);
+      break;
+    }
     case 'lantern': {
       // a little iron cage with warm glass, on a chain from the ceiling, or from the hook of its own post
       const top = hook > 0 ? hook : 2.0, ly = top - 0.55;
@@ -505,7 +524,7 @@ function poseFlame(f: { n: TransformNode; base: THREE.Quaternion }, sx: number, 
  * and cat beds. Placement rules, footprints and station timing are Castaway's.
  */
 /** a fire that nobody built: `k`: how far it has caught, 0 to 1 */
-type Fire = Structure & { k: number; size: number };
+type Fire = Structure & { k: number; size: number; shaft: TransformNode | null };
 
 /** a lamp that is not a structure: where it is, how strong, how far it reaches */
 export interface ExtraLight { x: number; y: number; z: number; power: number; range: number }
@@ -521,13 +540,15 @@ export class StructureManager {
   private hearth: Fire | null = null; private beacons: Fire[] = [];
   /** the villagers' fire, and the old beacons' (world/shrines.ts) */
   makeHearth() { this.hearth = this.makeFire(); }
-  private makeFire(size = 1): Fire {
+  private makeFire(size = 1, tall = false): Fire {
     const node = new TransformNode("hearth", this.scene), part = (name: string, geo: THREE.BufferGeometry, tk: string) => { const m = meshFromThree(name, geo, this.scene); m.material = matFor(this.scene, tk); m.parent = node; m.isPickable = false; return m; };
     const flames = ["flameOuter", "flameMid", "flameIn"].map((t, k) => { const m = part(`hearth_${t}`, flameGeo, t); m.position.set((k - 1) * 0.03, 0.05, 0); m.rotationQuaternion = Quaternion.Identity(); return { n: m as TransformNode, base: new THREE.Quaternion() }; }), glow = part("hearth_glow", glowGeo, "glow"); glow.position.y = 0.06;
-    node.setEnabled(false); return { kind: "campfire", x: 0, y: 0, z: 0, yaw: 0, lit: false, phase: 2.4, hits: [], node, flames, glow, emberT: 0, k: 0, size } as unknown as Fire;
+    // (the tower's: its light goes up into the night air, tall enough to stand over the planet's edge from far off)
+    const shaft = tall ? part("beacon_shaft", shaftGeo(), "glow") : null;
+    node.setEnabled(false); return { shaft, kind: "campfire", x: 0, y: 0, z: 0, yaw: 0, lit: false, phase: 2.4, hits: [], node, flames, glow, emberT: 0, k: 0, size } as unknown as Fire;
   }
   setHearth(at: { x: number; y: number; z: number }, lit: boolean) { const h = this.hearth; if (h) { h.x = at.x; h.y = at.y; h.z = at.z; h.lit = lit; } }
-  setBeacon(i: number, x: number, y: number, z: number, size: number, lit: boolean) { const h = this.beacons[i] ??= this.makeFire(size); h.x = x; h.y = y; h.z = z; h.lit = lit; }
+  setBeacon(i: number, x: number, y: number, z: number, size: number, lit: boolean, tall = false) { const h = this.beacons[i] ??= this.makeFire(size, tall); h.x = x; h.y = y; h.z = z; h.lit = lit; }
   /** is there such a fire burning within `r` of here? */
   hearthNear(x: number, z: number, r: number) { const on = (h: Fire | null) => !!h && h.lit && Math.hypot(h.x - x, h.z - z) < r; return on(this.hearth) || this.beacons.some(on); }
   private burn(h: Fire | null, dt: number, t: number, px: number, pz: number, cands: { s: Structure; d: number }[]) {
@@ -537,6 +558,7 @@ export class StructureManager {
     h.node.position.set(h.x, h.y, h.z); h.node.scaling.setAll(h.size);
     h.flames.forEach((f, k) => { const base = [[0.62, 0.36], [0.46, 0.27], [0.3, 0.19]][k], w = t * (9 + k * 3) + h.phase + k * 2, fl = 1 + 0.18 * Math.sin(w) + 0.1 * Math.sin(w * 2.3 + 1); poseFlame(f, base[1] * 1.6 * h.k * (1 - 0.06 * Math.sin(w * 1.7)), base[0] * h.k * fl, base[1] * 1.6 * h.k * (1 + 0.06 * Math.sin(w * 1.3)), Math.cos(w * 0.9) * 0.07, Math.sin(w * 0.7) * 0.07); });
     h.glow?.scaling.setAll(3.2 * h.k * (1 + 0.05 * Math.sin(t * 8)));
+    if (h.shaft) { h.shaft.rotation.y = Math.atan2(px - h.x, pz - h.z); h.shaft.scaling.set(Math.max(0.16, Math.min(1, d / 70)), h.k * (1 + 0.02 * Math.sin(t * 1.3)), 1); }
     if (d < 22 && h.k > 0.5) { h.emberT -= dt; if (h.emberT <= 0) { h.emberT = 0.3 + Math.random() * 0.4; this.onEmber?.(h.x + (Math.random() - 0.5) * 0.2, h.y + 0.4, h.z + (Math.random() - 0.5) * 0.2); } this.fireNear = Math.max(this.fireNear, Math.max(0, 1 - d / 18) * h.k); }
     if (h.lit && h.k > 0.3) cands.push({ s: h, d });
   }
@@ -564,6 +586,15 @@ export class StructureManager {
   ground: (x: number, z: number, y?: number) => number = heightAt;
   touchesBuilding: ((x: number, z: number, r: number, y: number) => boolean) | null = null;
   ceilingAt: ((x: number, y: number, z: number) => number | null) | null = null;
+  /** is this in the light of a ward lantern? (the Stalker keeps out of it) */
+  warded(x: number, z: number) { return this.list.some((s) => s.kind === "ward_lantern" && Math.hypot(near(s.x, x) - x, near(s.z, z) - z) < WARD_R); }
+  /** how cold the ward lanterns burn: 0 as they should, 1 with the Stalker about (`at`: where it stands) */
+  wardK = 0;
+  wards(dt: number, at: { x: number; z: number }[]) {
+    const on = at.length > 0 && this.list.some((s) => s.kind === "ward_lantern" && at.some((a) => Math.hypot(near(s.x, a.x) - a.x, near(s.z, a.z) - a.z) < WARD_R + 45));
+    if (!on && this.wardK < 0.001) return; this.wardK += ((on ? 1 : 0) - this.wardK) * Math.min(1, dt * 1.5); if (!on && this.wardK < 0.004) this.wardK = 0;
+    if (WARD) { const t = performance.now() / 1000, k = 1 - this.wardK * (0.3 + 0.25 * Math.sin(t * 17) * Math.sin(t * 5.3)); Color3.LerpToRef(WARD_WARM, WARD_COLD, this.wardK, WARD.emissiveColor); WARD.emissiveColor.scaleInPlace(k); }
+  }
 
   constructor(private readonly scene: Scene, private colliders: ColliderGrid, private shadows: boolean) {
     this.lights = Array.from({ length: StructureManager.POOL }, (_, i) => {
@@ -781,9 +812,9 @@ export class StructureManager {
       id: this.nextId++, nid: nid ?? this.freshNid(), kind, x: a.x, y: a.y, z: a.z, yaw: a.yaw, node, cols, hits, inv,
       // a new campfire is built with a few logs already burning
       deck, dial, cloth, wings: m.wings ? makeWings(m.wings, baked.kept) : undefined,
-      fuel: kind === "campfire" ? 3 * WOOD_BURN.campfire : 0, lit: kind === "torch" || kind === "lantern" || kind === "campfire", prog: 0, flames, glow, lamp, phase: Math.random() * 10, emberT: 0,
+      fuel: kind === "campfire" ? 3 * WOOD_BURN.campfire : 0, lit: kind === "torch" || kind === "lantern" || kind === "ward_lantern" || kind === "campfire", prog: 0, flames, glow, lamp, phase: Math.random() * 10, emberT: 0,
     };
-    if (kind === "lantern" && lamp) {
+    if ((kind === "lantern" || kind === "ward_lantern") && lamp) {
       hits.length = 0;
       hits.push({ x: a.x + lamp.x * cs, y: a.y + lamp.y, z: a.z - lamp.x * sn, r: 0.3 });
     }
@@ -901,9 +932,9 @@ export class StructureManager {
       if (s.cloth) { if (Math.hypot(s.x - px, s.z - pz) < 90) waveCloth(s.cloth, t, this.wind, this.stillFlag === s); continue; }
       if (s.dial) { if (Math.hypot(s.x - px, s.z - pz) < 80) updateDial(s.dial, s.x, s.z, s.yaw, dt); continue; }
       if (s.wings) { if (Math.hypot(s.x - px, s.z - pz) < 60) flapWings(s.wings, t, s.lit); continue; }
-      if (s.kind === "lantern") {
+      if (s.kind === "lantern" || s.kind === "ward_lantern") {
         const d = Math.hypot(s.x - px, s.z - pz);
-        s.glow?.setEnabled(d < 350);
+        s.glow?.setEnabled(d < 350); for (const f of s.flames) f.n.setEnabled(d < 350);
         if (d < 250) cands.push({ s, d });
         continue;
       }
@@ -1004,16 +1035,16 @@ export class StructureManager {
       const n = this.lightFor[i], L = this.lights[i];
       let target = 0;
       const lamp = n && (n as unknown as ExtraLight).power !== undefined ? (n as unknown as ExtraLight) : null;
-      L.diffuse.copyFrom(lamp ? LAMP_WHITE : FIRE_ORANGE);
+      const ward = n?.kind === "ward_lantern"; L.diffuse.copyFrom(lamp ? LAMP_WHITE : FIRE_ORANGE); if (ward) Color3.LerpToRef(FIRE_ORANGE, WARD_COLD, this.wardK, L.diffuse);
       if (lamp && top.includes(n!)) { L.position.set(lamp.x, lamp.y, lamp.z); target = lamp.power; L.range = lamp.range; }
       else if (n && top.includes(n)) {
         if (n.kind === "furnace") L.position.set(n.x + Math.sin(n.yaw) * 1.0, n.y + 0.6, n.z + Math.cos(n.yaw) * 1.0);
-        else if (n.kind === "lantern") { const h = n.hits[0]; L.position.set(h.x, h.y, h.z); }
+        else if (n.kind === "lantern" || ward) { const h = n.hits[0]; L.position.set(h.x, h.y, h.z); }
         else L.position.set(n.x, n.y + (n.kind === "torch" ? 1.45 : n === this.hearth ? 0.6 : this.beacons.includes(n as Fire) ? 0.9 * (n as Fire).size : 0.9), n.z);
         const fl = 0.85 + 0.15 * Math.sin(t * 13 + n.phase) + 0.08 * Math.sin(t * 31.7 + n.phase);
         // (physical inverse-square falloff: these light the ground a few metres round them, not just the flame)
-        target = (n.kind === "furnace" ? 20 : n.kind === "torch" ? 30 : n.kind === "lantern" ? 20 : n === this.hearth ? 17 * this.hearth.k : this.beacons.includes(n as Fire) ? 40 * (n as Fire).k : 45) * fl;
-        L.range = n.kind === "campfire" ? 40 : n.kind === "torch" ? 30 : n.kind === "lantern" ? 22 : 24;
+        target = (ward ? 34 * (1 - 0.45 * this.wardK) : n.kind === "furnace" ? 20 : n.kind === "torch" ? 30 : n.kind === "lantern" ? 20 : n === this.hearth ? 17 * this.hearth.k : this.beacons.includes(n as Fire) ? 40 * (n as Fire).k : 45) * fl;
+        L.range = ward ? 34 : n.kind === "campfire" ? 40 : n.kind === "torch" ? 30 : n.kind === "lantern" ? 22 : 24;
       }
       this.lightFade[i] += (target - this.lightFade[i]) * Math.min(1, dt * 6);
       L.intensity = this.lightFade[i];

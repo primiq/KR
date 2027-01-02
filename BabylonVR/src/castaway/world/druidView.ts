@@ -1,5 +1,6 @@
-import { Color3, Constants, Effect, type Material, type Scene, ShaderMaterial, VertexBuffer } from "@babylonjs/core";
+import { Color3, Constants, Effect, type Material, PBRMaterial, type Scene, ShaderMaterial, VertexBuffer } from "@babylonjs/core";
 import type * as THREE from "three";
+import { leafTexture } from "../render/leaves";
 import { rockMaterial } from "../render/materials";
 
 // Castaway's node-material effects for the stone circle, as GLSL: a carved spiral that glows (pink when the sky is cursed),
@@ -61,6 +62,11 @@ function glowMaterial(scene: Scene, frag: "druidRune" | "druidVortex", uniforms:
 /** the Babylon material for one of the stone circle's three.js stand-ins (or null: the mirror's default) */
 export function druidMaterial(scene: Scene, src: THREE.Material): Material | null {
     if (src.name === "druidRock") return rockMaterial(scene, false);
+    // (the crowns of the villagers' orchard: the bushes' leaf cards and picture, standing still)
+    if (src.name === "orchardLeaf") {
+        const m = new PBRMaterial("orchardLeaf", scene); m.metallic = 0; m.roughness = 0.82; m.metallicF0Factor = 0.2; m.backFaceCulling = false; m.twoSidedLighting = false;
+        m.albedoTexture = leafTexture(scene); m.useAlphaFromAlbedoTexture = true; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST; m.alphaCutOff = 0.4; return m;
+    }
     const u = src.userData as { glow?: { value: number }; hex?: string; curse?: { value: number }; vortex?: { value: number } };
     if (src.name === "rune" && u.glow) {
         const hue = Color3.FromHexString(u.hex ?? "#ffffff");

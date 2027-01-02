@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { heightAt } from './island';
 import { keepInSea } from './arctic';
 import { STORM_R0, WRECK_R } from './boat';
+import { findGeometry } from './reef';
 
 /** a position (Babylon's Vector3 here) */
 interface PV { x: number; y: number; z: number; set(x: number, y: number, z: number): unknown }
@@ -33,7 +34,9 @@ const BUTTON: [number, number, number] = [-0.24, -0.4, -2.1];
 /** how far from the middle of the island a submarine may go under water (the sea floor's edge) */
 const DEEP_R = 1e9;   // (the deep sea floor now runs on to the edge of the world: no limit under water)
 
-export interface SubRow { n: string; x: number; z: number; r: number }
+export interface SubRow { n: string; x: number; z: number; r: number; c?: number[] }
+/** how many finds fit in its racks, and where the jars stand (behind the two middle seats) */
+export const RACK = 4; const JARS: [number, number][] = [[-1.02, 0.86], [-0.98, 1.24], [1.02, 0.86], [0.98, 1.24]];
 
 export class Sub {
   group = new THREE.Group();
@@ -53,6 +56,8 @@ export class Sub {
   screenCv: HTMLCanvasElement | null = null; screenTex: THREE.CanvasTexture | null = null; screenKey = '';
   /** the floodlights at bow and stern, and what shows them: the lamps lit, the beams in the water, the console button */
   lights = false;
+  /** what it carries (the numbers of world/reef.ts KINDS), and the jars it stands in */
+  cargo: number[] = []; jars: THREE.Object3D[][] = [];
   lit: THREE.Object3D[] = [];
   unlit: THREE.Object3D[] = [];
   constructor(public nid: string, public x: number, public z: number, public yaw: number) { this.tx = x; this.tz = z; this.tyaw = yaw; }
@@ -82,6 +87,7 @@ function mats() {
 /** the egg's half width (x) at height y and length z, or 0 */
 const halfX = (y: number, z: number) => SAX * Math.sqrt(Math.max(0, 1 - (y / SAY) ** 2 - (z / SAZ) ** 2));
 
+const JARGEO: THREE.BufferGeometry[] = [], FINDMAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, side: THREE.DoubleSide });
 function makeModel(ghost: THREE.Material | null, shadows: boolean, s: Sub | null): THREE.Group {
   const M = mats(), g = new THREE.Group();
   const add = (geo: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = g) => {
@@ -114,6 +120,9 @@ function makeModel(ghost: THREE.Material | null, shadows: boolean, s: Sub | null
     add(new THREE.BoxGeometry(0.52, 0.62, 0.1).rotateX(-0.12).translate(x, CUSH + 0.3, z + 0.29), M.seat);
     add(new THREE.CylinderGeometry(0.06, 0.1, CUSH - 0.12 - FLOOR, 8).translate(x, (CUSH - 0.12 + FLOOR) / 2, z), M.steel);
   }
+  // the racks: four jars on two shelves, and in each of them either kind of find (only what is aboard is shown)
+  for (const sd of [-1, 1]) { add(new THREE.BoxGeometry(0.36, 0.04, 0.8).translate(sd, 0.0, 1.05), M.steel); add(new THREE.CylinderGeometry(0.03, 0.03, 0.94, 8).translate(sd * 0.9, -0.48, 1.05), M.steel); }
+  const jars = JARS.map(([x, z]) => { add(new THREE.CylinderGeometry(0.15, 0.15, 0.03, 16).translate(x, 0.035, z), M.dark); add(new THREE.CylinderGeometry(0.15, 0.15, 0.03, 16).translate(x, 0.365, z), M.hull); if (!s) return []; return [0, 1].map((k) => { const o = add((JARGEO[k] ??= findGeometry(k).scale(0.42, 0.42, 0.42)), FINDMAT); o.position.set(x, 0.06, z); o.visible = false; return o; }); });
   // the console in front of the driver: a pedestal, a sloping panel with a screen, a yoke
   add(new THREE.BoxGeometry(0.56, 0.4, 0.26).translate(0, FLOOR + 0.2, -2.1), M.dark);
   add(new THREE.BoxGeometry(0.62, 0.05, 0.34).rotateX(0.7).translate(0, FLOOR + 0.44, -2.04), M.dark);
@@ -150,7 +159,7 @@ function makeModel(ghost: THREE.Material | null, shadows: boolean, s: Sub | null
   for (let k = 0; k < 3; k++) add(new THREE.BoxGeometry(0.06, 0.42, 0.02).translate(0, 0.21, 0).rotateY(0.4).rotateZ(k * Math.PI * 2 / 3), M.steel, prop);
   for (const sd of [-1, 1]) add(new THREE.BoxGeometry(0.5, 0.04, 0.3).translate(sd * 0.3, -0.3, SAZ + 0.05), M.hull);
   if (s) {
-    s.lid = hinge; s.prop = prop; s.yoke = yoke; s.screen = screen; s.lit = lit; s.unlit = unlit;
+    s.jars = jars; s.lid = hinge; s.prop = prop; s.yoke = yoke; s.screen = screen; s.lit = lit; s.unlit = unlit;
     // the driver's screen: its own canvas, showing how deep it is (and how fast it goes)
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 136;
     const tex = new THREE.CanvasTexture(cv);
@@ -460,6 +469,14 @@ export class Subs {
   private sayT = 0;
   private sayOnce(t: string) { const n = performance.now(); if (n < this.sayT) return; this.sayT = n + 3000; this.say?.(t); }
 
+  // -------------------------------------------------------------- what it carries
+  setCargo(s: Sub, c: unknown, remote = false) {
+    s.cargo = (Array.isArray(c) ? c : []).map(Number).filter((k) => k === 0 || k === 1).slice(0, RACK); s.jars.forEach((j, i) => j.forEach((o, k) => { o.visible = s.cargo[i] === k; }));
+    if (!remote) this.onEvent?.({ op: 'cargo', n: s.nid, c: s.cargo });
+  }
+  /** (set by the game, on the planet) what lies round here, for the driver's screen: [dx, dz, find or light] */
+  blips: ((x: number, z: number, r: number) => [number, number, number][]) | null = null;
+
   // -------------------------------------------------------------- the floodlights
   setLights(s: Sub, on: boolean, remote = false) {
     if (s.lights === on) return;
@@ -507,12 +524,21 @@ export class Subs {
   private drawScreen(s: Sub) {
     const cv = s.screenCv, tex = s.screenTex; if (!cv || !tex) return;
     const depth = Math.max(0, Math.round(s.depth)), kn = Math.round(Math.abs(s.v) * 1.94);
-    const key = `${depth}|${kn}|${s.lights ? 1 : 0}`;
+    const B = this.blips && s === this.mine ? this.blips(s.x, s.z, 48) : null, sn = Math.sin(s.yaw), cs = Math.cos(s.yaw), dots = B?.map(([x, z, k]) => [Math.round((x * cs - z * sn) * 1.1), Math.round((x * sn + z * cs) * 1.1), k]);
+    const key = `${depth}|${kn}|${s.lights ? 1 : 0}|${s.cargo.join('')}|${dots ? dots.join(';') : '-'}`;
     if (key === s.screenKey) return;
     s.screenKey = key;
     const g = cv.getContext('2d')!;
     g.fillStyle = '#062a24'; g.fillRect(0, 0, cv.width, cv.height);
     g.strokeStyle = '#2fd6a6'; g.lineWidth = 4; g.strokeRect(4, 4, cv.width - 8, cv.height - 8);
+    if (dots) {
+      // (on the planet: how deep and what is aboard on the left, the sea floor round you on the right, ahead is up)
+      g.fillStyle = '#7dffd6'; g.textAlign = 'left'; g.textBaseline = 'top'; g.font = 'bold 40px system-ui, sans-serif'; g.fillText(`${depth} m`, 14, 14); g.font = 'bold 17px system-ui, sans-serif'; g.fillText(`${kn} kn${s.lights ? '  LIGHTS' : ''}`, 16, 60);
+      for (let i = 0; i < RACK; i++) { g.strokeStyle = '#2fd6a6'; g.lineWidth = 2; g.strokeRect(16 + i * 27, 94, 21, 24); if (s.cargo[i] !== undefined) { g.fillStyle = s.cargo[i] ? '#ffb27a' : '#fdf6ec'; g.beginPath(); g.arc(26.5 + i * 27, 106, 7, 0, 7); g.fill(); } }
+      const X = 190, Y = 68; g.strokeStyle = '#1c8a6b'; g.lineWidth = 2; for (const r of [27, 54]) { g.beginPath(); g.arc(X, Y, r, 0, 7); g.stroke(); } g.fillStyle = '#7dffd6'; g.beginPath(); g.moveTo(X, Y - 8); g.lineTo(X + 5, Y + 6); g.lineTo(X - 5, Y + 6); g.fill();
+      for (const [x, y, k] of dots) { g.fillStyle = k ? '#3dffc0' : '#ffe9a0'; g.beginPath(); if (k) g.rect(X + x - 4, Y + y - 4, 8, 8); else g.arc(X + x, Y + y, 4.5, 0, 7); g.fill(); }
+      tex.needsUpdate = true; return;
+    }
     g.fillStyle = '#7dffd6'; g.font = 'bold 22px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
     g.fillText('DEPTH', 16, 12);
     g.textAlign = 'right'; g.fillText(`${kn} kn`, cv.width - 16, 12);
@@ -571,18 +597,19 @@ export class Subs {
         break;
       }
       case 'mv': if (s && !(s === this.mine && this.seat === 0)) { s.tx = +e.x; s.tz = +e.z; s.tyaw = +e.r; s.tv = +e.v || 0; s.tdepth = Math.max(0, +e.d || 0); } break;
+      case 'cargo': if (s) this.setCargo(s, e.c, true); break;
       case 'lights': if (s) this.setLights(s, !!e.on, true); break;
       case 'warp': if (s && Number.isFinite(+e.x) && Number.isFinite(+e.z)) this.warp(s, +e.x, +e.z, +e.r || 0); break;
     }
   }
 
   // -------------------------------------------------------------- save
-  capture(): SubRow[] { return this.list.map((s) => ({ n: s.nid, x: +s.x.toFixed(2), z: +s.z.toFixed(2), r: +s.yaw.toFixed(3) })); }
+  capture(): SubRow[] { return this.list.map((s) => ({ n: s.nid, x: +s.x.toFixed(2), z: +s.z.toFixed(2), r: +s.yaw.toFixed(3), ...(s.cargo.length ? { c: s.cargo } : {}) })); }
   /** who sits where, for someone joining (seat rows: [sub, seat, player]) */
   seatRows() { const out: [string, number, number][] = []; for (const s of this.list) s.seats.forEach((p, i) => { if (p !== null) out.push([s.nid, i, p]); }); return out; }
   restore(rows: SubRow[] | undefined, seats?: [string, number, number][]) {
     for (const s of [...this.list]) this.remove(s, true);
-    if (Array.isArray(rows)) for (const r of rows) if (r && typeof r.n === 'string') this.add(r.n, +r.x, +r.z, +r.r || 0, true);
+    if (Array.isArray(rows)) for (const r of rows) if (r && typeof r.n === 'string') { const q = this.add(r.n, +r.x, +r.z, +r.r || 0, true); if (q && r.c) this.setCargo(q, r.c, true); }
     if (Array.isArray(seats)) for (const [n, i, p] of seats) { const s = this.byId(n); if (s && i >= 0 && i < 4 && p !== this.myId) s.seats[i] = p; }
   }
 }

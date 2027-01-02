@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-26 (the calendar)
+Last updated: 2027-01-29 (ward lanterns)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-26): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-29): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,24 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **The Stalker, and ward lanterns (2027-01-29).** `game/stalker.ts`: nobody can hit it any more (no `hit`, no event `sh`). A new
+  state `far`: it first stands 28 to 36 m off in the open, seen over the ground between (`standFar`), and comes to a tree later.
+  `safe` (set in game.ts) keeps it away from a roof and from any `ward_lantern` within 40 m (`Structures.warded`, `WARD_R`). The
+  ward's glass and light go from amber to blue while it is out (`Structures.wards`, `wardK`), and a villager close by says so
+  (`Villagers.warn`). On the planet it makes no sound (the owner does not want made-up noises). Found on the way: the glass of
+  every lantern was switched off when placed and never on again.
+- **Something to dive for (2027-01-28).** `world/reef.ts` (planet only, `game.reef`): twelve finds on the sea floor (pearl,
+  nautilus; the same places for everybody, back after two days) and up to twelve light markers. The world's save `reef`, event
+  `rf`. The submarine holds four (`Sub.cargo`, saved in its row as `c`, event `su` op `cargo`), shown in jars in the cabin and on
+  the driver's screen, which on the planet is also a small map (`Subs.blips`). Whoever climbs out first takes them along.
+- **Village projects (2027-01-27).** `world/projects.ts` (planet only, `game.projects`): well, orchard, night light, one at a time
+  once four houses stand. The host's villagers choose the place (`Villagers.sites`, `siteFor`: level, clear of pieces, doors, fields,
+  the way to the water and colliders). Kept and sent as a few numbers each (x, z, yaw, how much of each thing): the world's save
+  `village`, events `pw` (places, host) and `pg` (somebody brought things). Three steps per build, shown by what has been brought.
+  The well is pushed into `resources.springs.springs` when done; the tower's fire is `setBeacon(3)` with a `shaft` (a tall glow
+  card, the fire glow's own material) because the planet's curve hides the tower itself from about 60 m. The orchard's crowns are
+  the bushes' leaf cards (`orchardLeaf` in druidView.ts), with a speck at the start so the shader is ready. Mangos are each
+  player's own, once in 20 game hours (the character's save, `mango`).
 - **The planet's calendar (2027-01-26).** `world/calendar.ts`: `Calendar` counts midnights (`game.calendar.day`, the world's save
   `day`, event `dy` from the host every so often) and `spellOf` gives flower days (5), rain days (4), lantern nights (4). It leans on
   `weather.mood` (clear and wet lengths, chance of storm, `hold` for clear lantern evenings; the island keeps the defaults),
@@ -101,7 +119,7 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
   sent; an older save starts from its swaps and gifts. `villagers.ts` says it: the day's hello, `rise`, `doFavour` (once a day from
   good friend up; `help` from game.ts knows ore, rain and dry plants), `brought` (presents within 4.5 m of their house), `jam`
   (your instruments during Pip's tune), `hail` (after 48 game hours or 2 real days away). Family gets half as much again in
-  swaps, except diamonds. Never shown as a number and never punished. Next in the owner's backlog: village projects, submarine cargo and reef markers, Stalker ward lanterns.
+  swaps, except diamonds. Never shown as a number and never punished.
 - **A house for the twins (2027-01-23).** By day after the party (`Twins.ask`, 6:48 to 19:00) they walk up to whoever is near and
   ask; from then on `wish` is set, `left` runs to midnight, and `base` holds the squares of every house that stood already: the
   next finished one (`villagers.built`) is theirs. Then the state is `home` for good: the ghosts are gone and the two become

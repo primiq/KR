@@ -7,15 +7,15 @@ export type ItemId =
   | 'flower_daisy' | 'flower_poppy' | 'flower_bluebell' | 'flower_sunflower' | 'flower_hibiscus' | 'flower_lavender' | 'flower_orchid' | 'flower_paradise'
   | 'spear' | 'fishing_rod' | 'raw_meat' | 'frozen_meat' | 'cooked_meat' | 'raw_fish' | 'cooked_fish'
   | 'campfire' | 'furnace' | 'workbench' | 'bed' | 'sleeping_bag' | 'box'
-  | 'building_plan' | 'torch' | 'sapling' | 'picture_frame' | 'flower_pot' | 'rug' | 'lantern' | 'door'
+  | 'building_plan' | 'torch' | 'sapling' | 'picture_frame' | 'flower_pot' | 'rug' | 'lantern' | 'ward_lantern' | 'door'
   | 'leather' | 'leather_cap' | 'leather_vest' | 'leather_pants' | 'metal_helmet' | 'metal_chestplate' | 'metal_greaves'
   | 'diamond_helmet' | 'diamond_chestplate' | 'diamond_greaves' | 'boat' | 'raft' | 'submarine' | 'table' | 'cat_bed' | 'lounger' | 'drum' | 'drumsticks'
   | 'meat_stick' | 'roast_stick' | 'guitar' | 'sand' | 'compass' | 'flag' | 'flute' | 'raft_engine'
-  | 'hoe' | 'watering_can' | 'potato' | 'baked_potato' | 'carrot' | 'wheat' | 'dough' | 'bread' | 'corn' | 'roasted_corn' | 'pumpkin' | 'garden_salad';
+  | 'hoe' | 'watering_can' | 'potato' | 'baked_potato' | 'carrot' | 'wheat' | 'dough' | 'bread' | 'corn' | 'roasted_corn' | 'pumpkin' | 'garden_salad' | 'mango' | 'pearl' | 'nautilus' | 'reef_marker';
 export type ArmorSlot = 'head' | 'chest' | 'legs';
 export const ARMOR_SLOTS: ArmorSlot[] = ['head', 'chest', 'legs'];
 export const ARMOR_SLOT_LABEL: Record<ArmorSlot, string> = { head: 'Head', chest: 'Chest', legs: 'Legs' };
-export type PlaceKind = 'campfire' | 'furnace' | 'workbench' | 'bed' | 'sleeping_bag' | 'box' | 'torch' | 'flower_pot' | 'rug' | 'lantern' | 'table' | 'cat_bed' | 'lounger' | 'drum' | 'compass' | 'flag' | 'raft_engine';
+export type PlaceKind = 'campfire' | 'furnace' | 'workbench' | 'bed' | 'sleeping_bag' | 'box' | 'torch' | 'flower_pot' | 'rug' | 'lantern' | 'ward_lantern' | 'table' | 'cat_bed' | 'lounger' | 'drum' | 'compass' | 'flag' | 'raft_engine';
 export type GatherKind = 'wood' | 'stone' | 'ore';
 export type ItemKind = 'resource' | 'tool' | 'food' | 'placeable' | 'plan' | 'armor' | 'seed';
 
@@ -333,6 +333,27 @@ export const ITEMS = {
     icon: svg('<ellipse cx="9" cy="19" rx="6" ry="8.5" fill="#d06a14"/><ellipse cx="23" cy="19" rx="6" ry="8.5" fill="#d06a14"/><ellipse cx="16" cy="19" rx="7" ry="9.5" fill="#ec8420"/><path d="M13 13c-1 4-1 8 0 12M19 13c1 4 1 8 0 12" stroke="#b9560f" stroke-width="1.3" fill="none"/><path d="M16 10c0-3 1-5 4-6" stroke="#6d7a3a" stroke-width="3" fill="none" stroke-linecap="round"/>'),
     food: { hunger: 18, thirst: 8, health: 2 },
   },
+  pearl: {
+    id: 'pearl', name: 'Pearl', stack: 20, kind: 'resource',
+    desc: 'From an oyster on the sea floor. The villagers have never seen anything so round, and the old one pays well for it.',
+    icon: svg('<path d="M3 19c2 7 8 10 13 10s11-3 13-10c-8 3-18 3-26 0z" fill="#6f625a"/><path d="M4 19c8 4 16 4 24 0" stroke="#a89a8f" stroke-width="2" fill="none"/><circle cx="16" cy="14" r="8" fill="#f4ece4"/><circle cx="13" cy="11" r="2.6" fill="#ffffff"/>'),
+  },
+  nautilus: {
+    id: 'nautilus', name: 'Nautilus Shell', stack: 10, kind: 'resource',
+    desc: 'A striped shell, wound up like a little staircase, from the sea floor. Some of the villagers would love one.',
+    icon: svg('<path d="M28 20c-2 6-8 9-14 8C7 27 3 21 4 15 5 8 11 4 17 5c5 1 8 5 8 9 0 4-3 7-7 7-3 0-5-2-5-5" fill="#efdcc2" stroke="#8a4a24" stroke-width="1.5"/><path d="M6 11l6 4M10 6l4 7M18 5l-2 8M24 10l-7 5" stroke="#a5532a" stroke-width="2.4"/>'),
+  },
+  reef_marker: {
+    id: 'reef_marker', name: 'Reef Marker', stack: 12, kind: 'resource',
+    desc: 'A glowing glass float on a line with a stone at the end. Drop it from the controls of a submarine to mark a place on the sea floor.',
+    icon: svg('<path d="M16 14v12" stroke="#9a977c" stroke-width="2"/><path d="M9 26h14l-2 4H11z" fill="#6a6d69"/><circle cx="16" cy="9" r="7" fill="#4dffc4"/><circle cx="14" cy="7" r="2.4" fill="#eafff8"/>'),
+  },
+  mango: {
+    id: 'mango', name: 'Mango', stack: 20, kind: 'food',
+    desc: "Ripe and heavy, from the villagers' own trees. Sweet, and the juice runs down your arm.",
+    icon: svg('<path d="M9 8c6-5 15-1 17 7 2 7-3 13-10 13S4 23 5 16c0-3 2-6 4-8z" fill="#e8901f"/><path d="M9 8c6-5 15-1 17 7 0-6-9-9-17-7z" fill="#d4502a"/><path d="M8 15c0-3 2-5 4-6" stroke="#ffd98a" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M10 7c0-2 1-4 3-5" stroke="#6b4a2c" stroke-width="2" fill="none"/><path d="M13 3c4-2 8-1 9 1-3 2-6 2-9-1z" fill="#5f8c3a"/>'),
+    food: { hunger: 16, thirst: 12, health: 3 },
+  },
   garden_salad: {
     id: 'garden_salad', name: 'Garden Salad', stack: 5, kind: 'food',
     desc: 'Carrot, sweet corn and pumpkin from your own beds, in half a coconut shell. Fills you up and takes the edge off your thirst.',
@@ -378,6 +399,11 @@ export const ITEMS = {
     id: 'cat_bed', name: 'Cat Bed', stack: 5, kind: 'placeable', place: 'cat_bed',
     desc: 'A small, soft, round bed. Put it somewhere cosy: now and then one of the island’s cats finds it and curls up on it for a nap.',
     icon: svg('<ellipse cx="16" cy="20" rx="13" ry="7" fill="#c4634f"/><ellipse cx="16" cy="18.5" rx="9.5" ry="4.6" fill="#f0e2c6"/><path d="M8 18c2-3 6-4 9-3 3 1 5 3 4 4" fill="#e39a4a"/><path d="M9 17l1-3 2 2M14 15l1-3 1 3" fill="#e39a4a"/>'),
+  },
+  ward_lantern: {
+    id: 'ward_lantern', name: 'Ward Lantern', stack: 5, kind: 'placeable', place: 'ward_lantern',
+    desc: 'The Stalker will not come anywhere near its light. If the flame turns cold and blue, it is out there, looking at you.',
+    icon: svg('<path d="M9 30V4h11" stroke="#6b4a2c" stroke-width="3" fill="none"/><path d="M20 4v5" stroke="#3b4046" stroke-width="1.5"/><path d="M14 11h12l-2 12h-8z" fill="#2b3138"/><path d="M16 13h8l-1.500 8h-5z" fill="#ffb84a"/><path d="M20 14c2 2 1.500 5 0 6-1.500-1-2-4 0-6z" fill="#8fe0ff"/><path d="M13 27l3-2 3 2" stroke="#c9b68a" stroke-width="1.5" fill="none"/>'),
   },
   lantern: {
     id: 'lantern', name: 'Lantern', stack: 5, kind: 'placeable', place: 'lantern',

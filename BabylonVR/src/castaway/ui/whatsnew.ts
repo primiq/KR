@@ -6,6 +6,36 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-29", title: "Ward lanterns",
+        items: [
+            "New at the workbench: the ward lantern. The Stalker does not come anywhere near its light.",
+            "If its flame turns cold and blue, the Stalker is out there, looking at you.",
+            "The Stalker now shows itself far off first, a thin shape on the horizon, before it ever comes close. A roof over your head keeps it away too.",
+            "Nobody can hit it any more, and it still hurts nobody. It only watches.",
+            "Ordinary lanterns have their glowing glass back."
+        ]
+    },
+    {
+        date: "2027-01-28", title: "Something to dive for",
+        items: [
+            "Pearl oysters and nautilus shells lie on the planet's sea floor. Take the submarine down beside one and press E to take it aboard.",
+            "The submarine has four jars behind the seats, so you can see what you carry. Climb out at the surface and it comes with you.",
+            "Some of the villagers will swap for them, and the old one pays in diamonds. New ones grow after two days.",
+            "New at the workbench: reef markers. Press R at the controls to drop a glowing float and mark a place.",
+            "On the planet, the driver's screen shows the finds and markers around you."
+        ]
+    },
+  {
+        date: "2027-01-27", title: "Build something for the whole village",
+        items: [
+            "Once all four of their houses stand, the villagers ask for something everybody can share. One thing at a time, and a board stands where it will be.",
+            "First a well: fresh water to drink and fill your watering can with, right by their home.",
+            "Then an orchard of six mango trees. You can pick four mangos there every day.",
+            "Last a night light: a tower with a fire on top. It lights itself at dusk, and its glow shows you the way home from far off.",
+            "Look at the board and press E to give what you have. Friends can all bring things to the same board."
+        ]
+    },
+  {
         date: "2027-01-26", title: "Flower days, rain days, lantern nights",
         items: [
             "The planet has a little calendar now. It goes round every thirteen days: five flower days, four rain days, four lantern nights.",

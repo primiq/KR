@@ -53,7 +53,7 @@ export function bakeGroup(name: string, g: THREE.Group, scene: Scene, mat: (key:
         bm.parent = parent;
         bm.isPickable = false;
         bm.receiveShadows = !ghost;
-        if (shadows && !ghost && !key.startsWith("flame") && !key.includes("glow") && key !== "lamp") shadowCasters.add(bm);
+        if (shadows && !ghost && !key.startsWith("flame") && !key.includes("glow") && key !== "lamp" && key !== "ward") shadowCasters.add(bm);
     };
     for (const [k, geos] of buckets) make(k, geos, node);
     // the kept parts: their own node with their transform relative to the group, children baked inside them

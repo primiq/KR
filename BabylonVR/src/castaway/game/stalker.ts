@@ -1,14 +1,16 @@
-// The Stalker: a tall black shape that only comes at night. It stands half behind a tree trunk and watches you with pale eyes.
-// Get close, or hit it, and it bolts into the dark. The host simulates; clients just mirror the rows it sends.
+// The Stalker: a tall black shape that only comes at night. First it stands far off in the open, half over the horizon, and
+// looks at you; some time later it is nearer, half behind a tree trunk, watching with pale eyes. Get close and it bolts into
+// the dark. Nobody can hurt it and it hurts nobody: it is kept away by firelight, a roof, and best of all by a ward lantern. The host simulates; clients just mirror the rows it sends.
 // Babylon port: Castaway's code, drawn by render/mirror.ts.
 import * as THREE from 'three';
 import { Mesher } from '../net/playerModel';
 import { heightAt } from '../world/island';
+import { PLANET, PLANET_R } from '../world/planet';
 import type { Collider, ColliderGrid } from '../world/vegetation';
 
 export type StalkerSound = 'creep' | 'hiss';
-type SState = 'hidden' | 'peek' | 'flee';
-const CODES: SState[] = ['hidden', 'peek', 'flee'];
+type SState = 'hidden' | 'peek' | 'flee' | 'far';
+const CODES: SState[] = ['hidden', 'peek', 'flee', 'far'];
 const POOL = 2;
 const RUN = 11.5;          // faster than a sprinting player
 const SPOOK = 4.2;         // gets this close and it bolts
@@ -16,7 +18,7 @@ const SPOOK = 4.2;         // gets this close and it bolts
 interface Stalker {
   root: THREE.Group; body: THREE.Mesh; eyes: THREE.Mesh;
   state: SState; x: number; z: number; y: number; yaw: number; t: number;
-  tree: Collider | null; side: number; out: number; outTo: number; near: number; sound: number; hits: number; fx: number; fz: number; fade: number;
+  tree: Collider | null; side: number; out: number; outTo: number; near: number; sound: number; stay: number; fx: number; fz: number; fade: number;
   net?: { x: number; z: number; yaw: number; st: number; out: number };
 }
 
@@ -48,8 +50,13 @@ export class Stalkers {
   readonly list: Stalker[] = [];
   remote = false;
   onSound: ((s: StalkerSound, x: number, z: number) => void) | null = null;
-  onBlood: ((x: number, y: number, z: number, n: number) => void) | null = null;
   nearFire: ((x: number, z: number, r: number) => boolean) | null = null;
+  /** (set by the game) is somebody here under a roof or in a ward lantern's light? Then it does not come at all */
+  safe: ((x: number, y: number, z: number) => boolean) | null = null;
+  /** it has just shown itself far off (the villagers say so) */
+  onFar: (() => void) | null = null;
+  /** it has shown itself far off tonight: next time it comes closer */
+  private seen = false;
   private clock = 0;
   private cool = 25;
   private tmp: Collider[] = [];
@@ -61,7 +68,7 @@ export class Stalkers {
       root.add(body, eyes);
       root.visible = false;
       this.group.add(root);
-      this.list.push({ root, body, eyes, state: 'hidden', x: 0, z: 0, y: 0, yaw: 0, t: 0, tree: null, side: 1, out: 0, outTo: 0.2, near: 0, sound: 0, hits: 0, fx: 0, fz: 1, fade: 0 });
+      this.list.push({ root, body, eyes, state: 'hidden', x: 0, z: 0, y: 0, yaw: 0, t: 0, tree: null, side: 1, out: 0, outTo: 0.2, near: 0, sound: 0, stay: 0, fx: 0, fz: 1, fade: 0 });
     }
     scene.add(this.group);
   }
@@ -87,7 +94,7 @@ export class Stalkers {
     for (const s of this.list) this.apply(s);
   }
 
-  private nearest(s: Stalker, targets: { x: number; z: number }[]) {
+  private nearest(s: Stalker, targets: { x: number; y: number; z: number }[]) {
     let best = targets[0], bd = Infinity;
     for (const t of targets) { const d = Math.hypot(t.x - s.x, t.z - s.z); if (d < bd) { bd = d; best = t; } }
     return { t: best, d: bd };
@@ -97,17 +104,32 @@ export class Stalkers {
     const s = this.list.find((q) => q.state === 'hidden');
     if (!s) return;
     const T = targets[Math.floor(Math.random() * targets.length)];
-    if (Math.abs(T.x) > 5e5) { this.cool = 8; return; } // that player is underground / in a side room
+    if (Math.abs(T.x) > 5e5 || this.safe?.(T.x, T.y, T.z)) { this.cool = 8; return; } // (underground, in a side room, or safe)
+    if (!this.seen) { this.seen = true; if (this.standFar(s, T)) return; }
     const cand = this.colliders.near(T.x, T.z, 24, (this.tmp.length = 0, this.tmp)).filter((c) => {
       const d = Math.hypot(c.x - T.x, c.z - T.z);
-      return d > 11 && c.r > 0.18 && c.r < 0.75 && heightAt(c.x, c.z) > 0.9 && !this.nearFire?.(c.x, c.z, 16);
+      return d > 11 && c.r > 0.18 && c.r < 0.75 && heightAt(c.x, c.z) > 0.9 && !this.nearFire?.(c.x, c.z, 16) && !this.safe?.(c.x, heightAt(c.x, c.z), c.z);
     });
     if (!cand.length) { this.cool = 6; return; }
     const c = cand[Math.floor(Math.random() * cand.length)];
     s.tree = c; s.side = Math.random() < 0.5 ? -1 : 1;
-    s.out = -0.12; s.outTo = 0.03 + Math.random() * 0.08; s.hits = 0;
-    s.state = 'peek'; s.t = 0; s.near = 0; s.sound = 3 + Math.random() * 5; s.fade = 0;
+    s.out = -0.12; s.outTo = 0.03 + Math.random() * 0.08;
+    s.state = 'peek'; this.seen = false; s.t = 0; s.near = 0; s.sound = 3 + Math.random() * 5; s.fade = 0;
     this.place(s, T);
+  }
+
+  /** In the open, far enough to be only a shape against the sky (on the planet: half sunk behind the horizon). */
+  private standFar(s: Stalker, T: { x: number; y: number; z: number }) {
+    const a0 = Math.random() * 6.283, R = PLANET.on ? PLANET_R : 1e9, eye = heightAt(T.x, T.z) + 1.6;
+    for (let k = 0; k < 14; k++) {
+      const a = a0 + k * 2.4, d = 28 + Math.random() * 8, x = T.x + Math.cos(a) * d, z = T.z + Math.sin(a) * d, y = heightAt(x, z), top = y + 1.9 - (d * d) / (2 * R);
+      if (y < 1 || this.nearFire?.(x, z, 18) || this.safe?.(x, y, z) || this.colliders.near(x, z, 1.5, (this.tmp.length = 0, this.tmp)).length) continue;
+      // (somewhere its head and shoulders show over the ground between)
+      let open = true; for (let t = 0.1; t < 0.95 && open; t += 0.1) open = heightAt(T.x + (x - T.x) * t, T.z + (z - T.z) * t) - (d * t) ** 2 / (2 * R) < eye + (top - eye) * t;
+      if (!open) continue;
+      s.tree = null; s.x = x; s.z = z; s.y = y; s.yaw = Math.atan2(T.x - x, T.z - z); s.state = 'far'; s.t = 0; s.stay = 14 + Math.random() * 10; s.fade = 0; s.side = 1; this.onFar?.(); return true;
+    }
+    return false;
   }
 
   /** Stand half behind the trunk, as seen from the player. */
@@ -125,6 +147,12 @@ export class Stalkers {
   private think(s: Stalker, dt: number, targets: { x: number; y: number; z: number }[], night: boolean) {
     s.t += dt;
     const { t: T, d } = this.nearest(s, targets);
+    if (s.state === 'far') {
+      // it only stands and looks. Walk towards it and it is gone before you get there
+      s.yaw = Math.atan2(T.x - s.x, T.z - s.z);
+      if (!night || s.t > s.stay || d < 17 || d > 55 || this.safe?.(T.x, T.y, T.z)) this.bolt(s, T, true);
+      return;
+    }
     if (s.state === 'peek') {
       s.out += (s.outTo - s.out) * Math.min(1, dt * 0.7);
       this.place(s, T);
@@ -132,40 +160,33 @@ export class Stalkers {
       s.sound -= dt;
       if (s.sound <= 0 && d < 30) { this.onSound?.('creep', s.x, s.z); s.sound = 6 + Math.random() * 8; }
       if (s.t > 0.9) s.near += d < SPOOK ? dt : -s.near * dt; // spooked when someone walks up on it
-      const gone = !night || this.nearFire?.(s.x, s.z, 12) || d > 40 || s.t > 16 + (s.hits ? 0 : 6);
-      if (s.near > 0.25 || d < 2.2 || gone) this.bolt(s, T, gone ? 0.4 : 1);
+      const gone = !night || this.nearFire?.(s.x, s.z, 12) || d > 40 || s.t > 22 || this.safe?.(T.x, T.y, T.z);
+      if (s.near > 0.25 || d < 2.2 || gone) this.bolt(s, T);
       return;
     }
     // flee: run straight away from whoever scared it, then dissolve in the dark
-    const sp = RUN * (s.hits ? 1.15 : 1);
+    const sp = RUN;
     s.x += s.fx * sp * dt; s.z += s.fz * sp * dt;
     const gy = heightAt(s.x, s.z);
     if (gy < 0.2) { s.fx = -s.fx; s.fz = -s.fz; } // never into the sea
     s.y = gy;
     s.yaw = Math.atan2(s.fx, s.fz);
     s.fade += dt;
-    if (d > 38 || s.fade > 3.2) { s.state = 'hidden'; s.tree = null; this.cool = 55 + Math.random() * 70 + (s.hits >= 2 ? 90 : 0); }
+    if (d > 55 || s.fade > 3.2) { s.state = 'hidden'; s.tree = null; this.cool = this.seen ? 14 + Math.random() * 16 : 55 + Math.random() * 70; }
   }
 
-  private bolt(s: Stalker, T: { x: number; z: number }, calm: number) {
+  private bolt(s: Stalker, T: { x: number; z: number }, quiet = false) {
     s.state = 'flee'; s.fade = 0;
     let dx = s.x - T.x, dz = s.z - T.z; const d = Math.hypot(dx, dz) || 1;
     dx /= d; dz /= d;
     // slip off sideways around the trunk first, then away
     s.fx = dx * 0.9 + (-dz) * s.side * 0.45; s.fz = dz * 0.9 + dx * s.side * 0.45;
     const n = Math.hypot(s.fx, s.fz) || 1; s.fx /= n; s.fz /= n;
-    this.onSound?.('hiss', s.x, s.z);
-    void calm;
+    if (!quiet) this.onSound?.('hiss', s.x, s.z);
   }
 
-  /** Someone swung at it. Returns true when the blow connected. */
-  hit(s: Stalker, px: number, pz: number) {
-    if (this.remote || s.state === 'hidden') return;
-    s.hits++;
-    this.onBlood?.(s.x, s.y + 1.4, s.z, 8);
-    this.bolt(s, { x: px, z: pz }, 1);
-    s.fade = 0;
-  }
+  /** where it is right now, if it is out (the ward lanterns feel it) */
+  get out() { return this.list.filter((s) => s.state === 'peek' || s.state === 'far'); }
 
   raycast(eye: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, reach: number, assist = 1): { s: Stalker; dist: number; point: THREE.Vector3 } | null {
     let best: { s: Stalker; dist: number; point: THREE.Vector3 } | null = null, bt = reach;
@@ -193,7 +214,7 @@ export class Stalkers {
     r.position.set(s.x, s.y, s.z);
     r.rotation.set(0, s.yaw, 0);
     const k = this.clock;
-    if (s.state === 'peek') {
+    if (s.state !== 'flee') {
       // a slow lean out from behind the trunk, head cocked
       r.rotation.z = -s.side * (0.08 + Math.sin(k * 0.7 + s.x) * 0.02);
       s.eyes.visible = true;
@@ -205,7 +226,7 @@ export class Stalkers {
       const f = Math.max(0, 1 - Math.max(0, s.fade - 2.4) / 0.8);
       r.scale.setScalar(0.4 + 0.6 * f);
     }
-    if (s.state === 'peek') { r.rotation.x = 0; r.scale.set(1, 1, 1); }
+    if (s.state !== 'flee') { r.rotation.x = 0; if (s.state === 'far') r.rotation.z = 0.05 * Math.sin(k * 0.5); r.scale.set(1, 1, 1); }
   }
 
   // ------------------------------------------------------------ multiplayer

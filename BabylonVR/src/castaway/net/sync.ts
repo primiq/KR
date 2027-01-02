@@ -76,6 +76,8 @@ export class WorldSync {
         game.saplings.onPlant = (p) => session.sendEvent({ k: "pl", s: p.slot, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +p.rot.toFixed(2), a: Math.round(p.age) });
         if (game.villagers) { game.villagers.remote = !session.isHost; game.villagers.onFish = (d) => session.sendEvent({ k: "vk", d }); game.villagers.onTune = (s) => session.sendEvent({ k: "vt", s }); game.villagers.onPlots = (p) => session.sendEvent({ k: "vp", p }); game.villagers.onChore = (c) => session.sendEvent({ k: "vj", ...c }); game.villagers.onBasket = (c, d) => session.sendEvent({ k: "vb", c, d }); }
         game.farm.onEvent = (e) => session.sendEvent(e);
+        if (game.reef) game.reef.onEvent = (e) => session.sendEvent({ k: "rf", ...e });
+        if (game.projects) { const pr = game.projects; pr.onBring = (i, n) => session.sendEvent({ k: "pg", i, n }); pr.onSite = session.isHost ? () => session.sendEvent({ k: "pw", p: pr.pack() }) : null; }
         if (game.shrines) game.shrines.onLight = (i) => session.sendEvent({ k: "ob", i });
         game.flowers.onPickWild = (i) => session.sendEvent({ k: "fw", i });
         game.flowers.onPlant = (p) => session.sendEvent({ k: "fa", n: p.nid, s: p.k, x: +p.x.toFixed(2), y: +p.y.toFixed(3), z: +p.z.toFixed(2), r: +p.rot.toFixed(2) });
@@ -86,7 +88,6 @@ export class WorldSync {
         // ---- wildlife: the host simulates, clients mirror
         const fauna = game.fauna;
         if (!session.isHost) { fauna.remote = true; game.turtles.remote = true; game.stalkers.remote = true; game.twins.remote = true; game.twins.onTouch = () => session.sendEvent({ k: "ti" }); }
-        game.net.hitStalker = (i, px, pz) => session.sendEvent({ k: "sh", i, x: +px.toFixed(1), z: +pz.toFixed(1) });
         // the stone circle and Mario: the host runs him; touches and hits come from anybody
         {
             const dr = game.druids;
@@ -243,6 +244,8 @@ export class WorldSync {
         this.game.saplings.onPlant = null;
         this.game.farm.onEvent = null;
         if (this.game.shrines) this.game.shrines.onLight = null;
+        if (this.game.reef) this.game.reef.onEvent = null;
+        if (this.game.projects) this.game.projects.onBring = this.game.projects.onSite = null;
         if (this.game.villagers) { this.game.villagers.remote = false; this.game.villagers.onFish = null; this.game.villagers.onTune = null; this.game.villagers.onPlots = null; this.game.villagers.onChore = null; this.game.villagers.onBasket = null; }
         this.game.paintings.onPlace = this.game.paintings.onRemove = this.game.paintings.onPaint = null;
         this.game.doors.onHang = this.game.doors.onToggle = this.game.doors.onRemove = null;
@@ -377,6 +380,11 @@ export class WorldSync {
             case "lk": { const p = this.session.players.get(from), o = parseOutfit(e.l); if (p && o) p.look = o; break; }
             case "cm": case "cc": case "cd": case "ce": g.under.remote(e); break;
             // (an old beacon lit by anybody)
+            // (what the village builds: a new place for it, from the host; things brought by anybody)
+            case "pw": if (from === 0 && !this.session.isHost) g.projects?.unpack(e.p); break;
+            // (the sea floor: a find taken, a light dropped or taken up again)
+            case "rf": g.reef?.net(e); break;
+            case "pg": g.projects?.bring(Number(e.i), e.n, true); break;
             case "dy": if (from === 0) g.calendar?.set(e.d); break;
             case "ob": g.shrines?.light(Number(e.i), true); break;
             case "ft": case "fc": case "fp": case "fh": case "fo": g.farmEvent(e); break;
@@ -405,7 +413,6 @@ export class WorldSync {
             case "ti": if (this.session.isHost) g.twins.answer(); break;
             case "tw": if (!this.session.isHost) g.twins.importState(e.r); break;
             case "sk": if (!this.session.isHost) g.stalkers.importState(e.r); break;
-            case "sh": { const q = this.session.isHost ? g.stalkers.list[e.i] : undefined; if (q) g.stalkers.hit(q, e.x, e.z); break; }
             case "wh": if (!this.session.isHost) g.offshore.startWhale(+e.x, +e.z, +e.h, +e.s); break;
             case "sx": if (!this.session.isHost && !g.offshore.shipActive) g.offshore.startShip(+e.a, e.d < 0 ? -1 : 1, +e.p || 0); break;
             case "iv": g.invaders.net(e, from); break;

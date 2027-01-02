@@ -39,6 +39,8 @@ export function captureWorld(g: Game) {
         ...(g.twins.pack() ? { twins: g.twins.pack() } : {}),
         ...(g.villagers ? { vfish: g.villagers.fish, vfarm: g.villagers.packField() } : {}),
         ...(g.calendar?.day ? { day: g.calendar.day } : {}),
+        ...(g.reef?.pack() ? { reef: g.reef.pack() } : {}),
+        ...(g.projects?.list.length ? { village: g.projects.pack() } : {}),
         ...(g.shrines?.pack() ? { shrines: g.shrines.pack() } : {}),
         doors: g.doors.capture(),
         paintings: g.paintings.capture(),
@@ -89,6 +91,8 @@ export function applyWorld(g: Game, snap: any) {
     g.twins.unpack(snap.twins);
     g.shrines?.unpack(snap.shrines);
     g.calendar?.set(snap.day);
+    g.projects?.unpack(snap.village);
+    g.reef?.unpack(snap.reef, g.calendar?.day ?? 0);
     if (g.villagers) g.villagers.fish = Math.max(0, Math.min(FISH_MAX, Math.floor(Number(snap.vfish) || 0)));
     if (snap.doors) g.doors.restore(snap.doors);
     if (snap.paintings) g.paintings.restore(snap.paintings);
@@ -107,6 +111,7 @@ export function captureChar(g: Game) {
         bed: g.bedNid,
         ...(g.villagers ? { vil: g.villagers.pack() } : {}),
         ...(g.shrines ? { rest: g.shrines.packMine() } : {}),
+        ...(g.projects?.packMine() ? { mango: g.projects.packMine() } : {}),
     };
 }
 
@@ -121,4 +126,5 @@ export function applyChar(g: Game, c: any) {
     g.setBedByNid(c.bed);
     g.villagers?.unpack(c.vil);
     g.shrines?.unpackMine(c.rest);
+    g.projects?.unpackMine(c.mango);
 }

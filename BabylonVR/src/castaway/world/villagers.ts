@@ -17,6 +17,7 @@
 // By day they wander, sit about and forage, in the evening they sit round their ring of stones, at night they sleep. What each
 // does goes by the game's clock, so everybody playing together sees about the same.
 import { Festoon, SPELLS } from './calendar';
+import { PLANS, type Projects } from './projects';
 import { Friends, type FriendSave, HOUSE, MIDNIGHT, toward, WORTH } from './villagerFriends';
 import * as THREE from 'three';
 import { heightAt, slopeAt } from './island';
@@ -62,10 +63,10 @@ const NEXT = ['', 'Pip', 'Tuft', 'Barkbeard'];
 export const SWAPS: [ItemId, number, ItemId, number][][] = [
   [['berries', 6, 'sapling', 2], ['fiber', 20, 'flower_orchid', 2], ['coconut', 2, 'fiber', 25], ['wood', 60, 'flower_pot', 1], ['potato', 6, 'corn', 3]],
   [['stone', 40, 'coal', 8], ['coconut', 3, 'metal_ore', 12], ['cooked_fish', 2, 'metal', 4], ['wood', 80, 'torch', 2], ['bread', 2, 'metal', 6]],
-  [['fiber', 30, 'leather', 3], ['berries', 10, 'cooked_fish', 2], ['raw_fish', 2, 'coconut', 4], ['stone', 60, 'metal', 4], ['carrot', 6, 'pumpkin', 2]],
-  [['wood', 120, 'metal', 6], ['cooked_fish', 3, 'diamond', 1], ['roasted_coconut', 3, 'leather', 5], ['metal_ore', 30, 'diamond', 1], ['baked_potato', 4, 'wheat', 8]],
-  [['flower_orchid', 2, 'metal', 4], ['berries', 8, 'leather', 3], ['bread', 2, 'diamond', 1]],
-  [['fiber', 25, 'flower_orchid', 3], ['coconut', 3, 'coal', 8], ['cooked_fish', 2, 'sapling', 3]],
+  [['fiber', 30, 'leather', 3], ['berries', 10, 'cooked_fish', 2], ['raw_fish', 2, 'coconut', 4], ['stone', 60, 'metal', 4], ['carrot', 6, 'pumpkin', 2], ['nautilus', 1, 'leather', 12]],
+  [['wood', 120, 'metal', 6], ['cooked_fish', 3, 'diamond', 1], ['roasted_coconut', 3, 'leather', 5], ['metal_ore', 30, 'diamond', 1], ['baked_potato', 4, 'wheat', 8], ['pearl', 1, 'diamond', 2]],
+  [['flower_orchid', 2, 'metal', 4], ['berries', 8, 'leather', 3], ['bread', 2, 'diamond', 1], ['nautilus', 1, 'metal', 15]],
+  [['fiber', 25, 'flower_orchid', 3], ['coconut', 3, 'coal', 8], ['cooked_fish', 2, 'sapling', 3], ['pearl', 1, 'mango', 8]],
 ];
 /** their thanks, once each: for the first house, for its bed and light, for each house after, for the whole village */
 export const GIFTS: { when: (homes: number, need: Need, sisters?: boolean) => boolean; items: [ItemId, number][]; text: string }[] = [
@@ -284,7 +285,7 @@ export class Villagers {
   private got = GIFTS.map(() => 0); private swaps = Array(ALL).fill(0) as number[]; private wait = Array(ALL).fill(0) as number[];
   private hour = -1;
   /** how fond of this player each of them is, and what they remember */
-  readonly friends = new Friends(); help: Help | null = null; private toldOf = -1; private toldSpell = -1; private festoon: Festoon | null = null; /** which spell of the calendar it is, and its how manieth day; is the sky clear */ season = { k: 0, n: 0 }; calm = true; private jammed = 0; private hailT = 0;
+  readonly friends = new Friends(); help: Help | null = null; /** what the village builds together, once everybody has a house */ projects: Projects | null = null; private siteT = 5; private toldOf = -1; private toldSpell = -1; private festoon: Festoon | null = null; /** which spell of the calendar it is, and its how manieth day; is the sky clear */ season = { k: 0, n: 0 }; calm = true; private jammed = 0; private hailT = 0;
   /** fish in the bucket (everybody's: the world's save and the host keep it) */
   fish = 0;
   /** a guest in somebody else's world: the host does the planting and the counting */
@@ -378,7 +379,7 @@ export class Villagers {
       const y0 = heightAt(this.place.x, this.place.z); this.shelter = buildShelter((x, z) => heightAt(...this.out(x, z)) - y0, this.fine); this.shelter.position.set(this.place.x, y0, this.place.z); this.shelter.rotation.y = this.place.yaw; this.group.add(this.shelter); this.makeThings(); this.festoon = new Festoon((x, z) => this.out(x, z), heightAt); this.group.add(this.festoon.group); return;
     }
     if (this.made < 4) { this.spawnOne(this.made++); return; }
-    this.moveIn(far); this.festoon?.update(dt, hour, this.state.homes.length > 0, this.season.k, this.calm);
+    this.spotOf = [mx, mz]; this.moveIn(far); this.festoon?.update(dt, hour, this.state.homes.length > 0, this.season.k, this.calm);
     // (the way to the water: looked for a little each frame, and again when a new house stands in it)
     if (this.seekFor !== this.houses.length && this.known) { this.seekFor = this.houses.length; this.seek = findShore(...this.out(0, -4.4), heightAt, (x, z) => this.colliders.anyIn(x, z, x, z, 0.45) || this.floorAt(x, z, 0.7) !== null); }
     if (this.seek) { const q = this.seek.next(); if (q.done) { this.seek = null; this.trail = q.value; } }
@@ -396,7 +397,7 @@ export class Villagers {
       this.known = true;
     }
     const wish = !!this.company?.wish, pic = wish ? this.state.next : this.gift() >= 0 ? 'gift' : this.state.need; if (this.drawn !== pic) { this.drawn = pic; this.bub.draw(pic); }
-    this.visits(dt, hour, mx, my0, mz); this.cheers(far); this.hail(dt, mx, mz);
+    this.visits(dt, hour, mx, my0, mz); this.cheers(far); this.hail(dt, mx, mz); this.sites(dt, mx, mz);
     let who: Folk | null = null, wd = 7; const P = this.props!; for (const m of Object.values(P)) m.visible = false;
     for (const q of this.tools) { q.hoe.visible = q.can.visible = false; for (const m of q.crops) m.visible = false; }
     this.basket?.kinds.forEach((l, k) => l.forEach((m, i) => { m.visible = i < this.crops[k]; })); this.farming(dt, hour, far);
@@ -712,6 +713,31 @@ export class Villagers {
   }
   /** more than it was to you before: it says so */
   private rise(f: Folk) { const t = this.friends.risen(f.i); if (t) { this.speak(f, t); f.glad = Math.max(f.glad, 1.6); } }
+  /** the host: when everybody has a house and nothing is being built, they choose a place for the next thing */
+  private sites(dt: number, mx: number, mz: number) {
+    const J = this.projects; if (!J || this.remote || (this.siteT -= dt) > 0) return; this.siteT = 6; const k = J.next; if (k < 0 || this.state.homes.length < HOUSES || this.party >= 0 || this.company?.wish) return;
+    const s = this.siteFor(PLANS[k]); if (!s) { this.siteT = 60; return; } J.add(s);
+    const f = this.nearest(mx, mz, 40, 4); if (f) { f.glad = 1.4; this.hush(f); this.speak(f, PLANS[k].ask); }
+  }
+  /** the nearest level ground with room, clear of everything built, grown and walked on */
+  private siteFor(P: (typeof PLANS)[number]): { x: number; z: number; yaw: number } | null {
+    const wx = (v: number) => (PLANET.on ? near(v, this.place.x) : v), wz = (v: number) => (PLANET.on ? near(v, this.place.z) : v), T = (this.trail?.path ?? []).flatMap((p, i, l) => { const q = l[i + 1] ?? p, n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1])) || 1; return Array.from({ length: n }, (_, j) => ({ x: p[0] + ((q[0] - p[0]) * j) / n, z: p[1] + ((q[1] - p[1]) * j) / n, r: 0.9 })); });
+    const no = [...[...this.pieces()].map((p) => ({ x: wx(p.x), z: wz(p.z), r: 2.4 })), ...[...this.things()].map((p) => ({ x: wx(p.x), z: wz(p.z), r: 0.9 })), ...this.houses.map((h) => ({ x: h.door.x + h.door.nx * 2, z: h.door.z + h.door.nz * 2, r: 1.8 })), ...T, ...(this.projects?.list ?? []).map((s, i) => ({ x: s.x, z: s.z, r: PLANS[i].r + 0.8 })), { x: this.place.x, z: this.place.z, r: 5 }], F = this.out(0.3, -3.1);
+    for (let d = P.lo; d <= P.hi; d += 1.5) for (let a = 0; a < 6.28; a += 2 / d) {
+      const x = F[0] + Math.cos(a) * d, z = F[1] + Math.sin(a) * d, h = heightAt(x, z), R = P.r + 0.5; if (h < 2 || no.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + R) || this.plots.some((p) => { const b = plotBox(p); return x > b.x0 - R && x < b.x1 + R && z > b.z0 - R && z < b.z1 + R; }) || this.colliders.anyIn(x - R, z - R, x + R, z + R, 0.3)) continue;
+      let bump = 0; for (let k = 0; k < 10; k++) bump = Math.max(bump, Math.abs(heightAt(x + Math.cos(k * 0.628) * P.r, z + Math.sin(k * 0.628) * P.r) - h)); if (bump > P.rough) continue;
+      // (its board towards the fire)
+      return { x, z, yaw: Math.atan2(x - F[0], z - F[1]) };
+    }
+    return null;
+  }
+  /** something of theirs is finished: everybody is glad, and the nearest says so */
+  cheerFor(text: string) { for (const f of this.folk) { f.glad = 3; this.friends.add(f.i, 2); } const f = this.spotOf ? this.nearest(...this.spotOf, 45, 4) : null; if (f) { this.hush(f); this.speak(f, text); } }
+  /** this player brought things for it: a little thanks from whoever is close */
+  helped() { const J = this.projects, k = J?.open ?? -1, f = this.spotOf ? this.nearest(...this.spotOf, 12, 4) : null; if (k < 0 || !f || f.lines.length) return; f.glad = 1; f.wave = 1.6; this.speak(f, f.R.elder ? 'Good, good. It is coming along.' : 'You brought it! It is getting bigger!'); }
+  private spotOf: [number, number] | null = null; private warned = -99;
+  /** the Stalker stands on the horizon: whoever is closest says so, now and then */
+  warn() { const now = performance.now() / 1000, f = this.spotOf ? this.nearest(...this.spotOf, 18, 4) : null; if (!f || f.lines.length || now - this.warned < 600) return; this.warned = now; this.speak(f, f.R.elder ? 'Do not turn round too fast. The tall one is out tonight. It only looks. Keep a light by you.' : 'The tall one is looking at us again! Stay by the fire, it does not like the light.'); }
   /** back after a long time: whoever is nearest is glad to see you */
   private hail(dt: number, mx: number, mz: number) {
     if ((this.hailT -= dt) > 0 || this.party >= 0 || this.company?.wish) return; this.hailT = 1; const f = this.nearest(mx, mz, 10); if (!f || f.lines.length) return;
@@ -858,7 +884,7 @@ export class Villagers {
 
   private talk(f: Folk, swap = true) {
     const n = this.state.need, k = this.state.homes.length, more = n === 'walls' && this.state.left > 1 ? ` (${this.state.left} sides are still open)` : n === 'roof' && this.state.left > 1 ? ` (${this.state.left} tiles to go)` : '';
-    const text = this.company?.wish ? ['The sisters asked for a HOUSE! They want to stay! Can you do it before midnight? Please say yes!', 'If they stay, I can play for them every day. Could you build it before midnight?', 'Two more of us! They need a house though. By midnight, they said.', 'Ghosts who want a front door. Well, why not. By midnight, friend, if you can.'][f.i] : f.i > 3 ? (this.sisters && !this.sisters.home ? 'Our house is gone! Could you build us another? We will sit by the fire until then.' : n !== 'none' && this.spoke % 3 < 1 ? 'The others still dream of a house or two. You are so good at it.' : HAPPY[Math.floor(this.t / 7 + f.i) % HAPPY.length]) : n === 'floor' && k > 0 ? (f.R.elder ? `Four of us, ${k === 1 ? 'one house' : `${k} houses`}, and somebody snores. ${NEXT[k] === 'Barkbeard' ? 'I would like one of my own.' : `Could ${NEXT[k]} have one too?`} Start with a Foundation near here.` : `We are a bit squashed! Could ${NEXT[k] === NAMES[f.i] ? 'I' : NEXT[k]} have a house too? A new Foundation, close by?`) : ASK[n][f.R.elder ? 1 : 0] + more;
+    const text = this.company?.wish ? ['The sisters asked for a HOUSE! They want to stay! Can you do it before midnight? Please say yes!', 'If they stay, I can play for them every day. Could you build it before midnight?', 'Two more of us! They need a house though. By midnight, they said.', 'Ghosts who want a front door. Well, why not. By midnight, friend, if you can.'][f.i] : f.i > 3 ? (this.sisters && !this.sisters.home ? 'Our house is gone! Could you build us another? We will sit by the fire until then.' : n !== 'none' && this.spoke % 3 < 1 ? 'The others still dream of a house or two. You are so good at it.' : HAPPY[Math.floor(this.t / 7 + f.i) % HAPPY.length]) : n === 'floor' && k > 0 ? (f.R.elder ? `Four of us, ${k === 1 ? 'one house' : `${k} houses`}, and somebody snores. ${NEXT[k] === 'Barkbeard' ? 'I would like one of my own.' : `Could ${NEXT[k]} have one too?`} Start with a Foundation near here.` : `We are a bit squashed! Could ${NEXT[k] === NAMES[f.i] ? 'I' : NEXT[k]} have a house too? A new Foundation, close by?`) : n === 'none' && this.projects && this.projects.open >= 0 ? PLANS[this.projects.open].ask : ASK[n][f.R.elder ? 1 : 0] + more;
     // (first the day's hello, what they are to you now, and a friend's favour)
     if (swap && !this.company?.wish) { const t = this.friends.hello(f.i); if (t) this.speak(f, t); this.rise(f); this.doFavour(f); }
     this.speak(f, text); f.wave = 1.6; this.spoke = this.t;

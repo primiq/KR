@@ -24,8 +24,8 @@ export class Calendar {
 }
 
 type V = [number, number, number];
-const col = (hex: string): V => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-const tint = (g0: THREE.BufferGeometry, c: V | ((x: number, y: number, z: number) => V)) => { const g = g0.index ? g0.toNonIndexed() : g0, p = g.attributes.position, a = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) a.set(typeof c === 'function' ? c(p.getX(i), p.getY(i), p.getZ(i)) : c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g; };
+export const col = (hex: string): V => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
+export const tint = (g0: THREE.BufferGeometry, c: V | ((x: number, y: number, z: number) => V)) => { const g = g0.index ? g0.toNonIndexed() : g0, p = g.attributes.position, a = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) a.set(typeof c === 'function' ? c(p.getX(i), p.getY(i), p.getZ(i)) : c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g; };
 /** a paper lantern hanging from y = 0 */
 function paper(): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = []; for (let i = 0; i <= 14; i++) { const t = i / 14, r = 0.035 + 0.075 * Math.sin(Math.PI * (0.08 + t * 0.84)) * (i % 2 ? 0.95 : 1); pts.push(new THREE.Vector2(r, -0.06 - t * 0.2)); }
