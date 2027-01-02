@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-29 (ward lanterns)
+Last updated: 2027-01-30 (one Play button)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-29): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-30): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,12 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **One Play button, in VR too (2027-01-30).** No "Play in VR" or "Enter VR" any more. Every Play and Resume goes through `start()`
+  in main.ts: in a headset it asks the browser for VR first (browsers only allow that on a press, never on page load) and begins
+  the game once the session runs. Refused: the ready page says so and also offers "Play on this screen". Leaving VR in a headset
+  opens the main menu, and Resume goes back in. On a computer VR is a switch in Settings (pref `castaway.pcvr`, row
+  `#s-pcvr-row`), shown only where the browser supports VR: a page cannot tell whether a plugged-in headset is being worn.
+  Tested with Meta's `iwer` emulator (not a dependency of the repo); the smoke test "headset" covers a refusal.
 - **The Stalker, and ward lanterns (2027-01-29).** `game/stalker.ts`: nobody can hit it any more (no `hit`, no event `sh`). A new
   state `far`: it first stands 28 to 36 m off in the open, seen over the ground between (`standFar`), and comes to a tree later.
   `safe` (set in game.ts) keeps it away from a roof and from any `ward_lantern` within 40 m (`Structures.warded`, `WARD_R`). The

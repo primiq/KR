@@ -132,6 +132,15 @@ async function main() {
       noErrors(p); await p.context().close();
     });
 
+    await check('headset: Play asks for VR, and a no still lets you play', async () => {
+      const p = await page(browser, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/38.0 Chrome/136.0.0.0 VR Safari/537.36' });
+      await p.addInitScript(() => { window.__asked = 0; const xr = new EventTarget(); xr.isSessionSupported = async (m) => m === 'immersive-vr'; xr.requestSession = async () => { window.__asked++; throw new DOMException('no', 'NotAllowedError'); }; Object.defineProperty(navigator, 'xr', { value: xr, configurable: true }); });
+      await p.goto(`${BASE}/index.html`); await p.click('#play'); await p.waitForSelector('#ready-play', { state: 'visible' });
+      if (await p.evaluate(() => window.__asked)) throw new Error('asked for VR before Play was pressed');
+      await p.click('#ready-play'); await p.waitForSelector('#ready-flat', { state: 'visible' }); await p.click('#ready-play'); await p.waitForTimeout(500);
+      if ((await p.evaluate(() => window.__asked)) !== 2) throw new Error('Play did not ask for VR each time');
+      await p.click('#ready-flat'); await p.waitForSelector('#hud', { state: 'visible' }); noErrors(p); await p.context().close();
+    });
     await check('phone: menu and Settings fit the screen', async () => {
       const p = await page(browser, { ...devices['iPhone 13'] });
       await p.goto(`${BASE}/index.html`);

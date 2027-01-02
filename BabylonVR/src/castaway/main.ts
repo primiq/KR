@@ -44,6 +44,7 @@ import {
     GlowLayer,
     VertexData,
     AbstractMesh,
+    WebXRState,
 } from "@babylonjs/core";
 /** the game is leaving the page on purpose (a reload for new graphics, joining a friend): no "Leave site?" question */
 let leaving = false;
@@ -369,7 +370,7 @@ async function main() {
     if (params.get("join")) { page("mp-panel"); tab(false); $<HTMLInputElement>("mp-code").value = cleanCode(params.get("join")!); }
     // which world: the island or the small planet, each with its own save (the choice is remembered; a room's code decides
     // for whoever joins it)
-    const WORLD_PREF = "castaway.planet";
+    const WORLD_PREF = "castaway.planet", PCVR = "castaway.pcvr";
     const inviteCode = params.get("join") ? cleanCode(params.get("join")!) : "";
     setPlanet(inviteCode ? isPlanetCode(inviteCode) : params.has("planet") || getPref(WORLD_PREF) === "1");
     let saved = loadWorld();
@@ -389,9 +390,10 @@ async function main() {
     $("world-planet").addEventListener("click", () => pickWorld(true));
     {
         worldWords();
-        // (the headset check is cheap; the XR session itself is set up with the island)
-        // (in a headset Continue and New game go straight into VR, so there is no separate VR button there)
-        void navigator.xr?.isSessionSupported("immersive-vr").then((ok) => { if (ok) { if (!headset) $("play-vr").classList.remove("hidden"); } }).catch(() => {});
+        // (there is no VR button: in a headset Play goes into VR by itself. A computer cannot tell whether the headset plugged
+        //  into it is on your head, so there it is a switch in Settings, shown only where VR works at all)
+        const pc = $<HTMLInputElement>("s-pcvr"); pc.checked = getPref(PCVR) === "1"; pc.addEventListener("change", () => setPref(PCVR, pc.checked ? "1" : "0"));
+        if (!headset) void navigator.xr?.isSessionSupported("immersive-vr").then((ok) => { $("s-pcvr-row").classList.toggle("hidden", !ok); }).catch(() => {});
     }
     $("loading").classList.add("hidden");
     $("menu").classList.remove("hidden");
@@ -409,7 +411,7 @@ async function main() {
     }
     if (!startWith) {
         await new Promise<void>((res) => {
-            const ids = ["continue", "play", "play-vr", "mp-host", "mp-join"];
+            const ids = ["continue", "play", "mp-host", "mp-join"];
             let armed = 0;
             const h = (e: Event) => {
                 const id = (e.currentTarget as HTMLElement).id;
@@ -1208,7 +1210,12 @@ async function main() {
             const { CastawayVR } = await import("./vr/vr");
             vrMode = new CastawayVR(scene, xr, game, player, input, pipeline, board);
             vrMode.elbows = () => mirrorAv?.fpElbows ?? null;
-            $("play-vr").classList.remove("hidden");
+            // (out of VR in a headset, with its own button or ours: the menu, whose Resume goes back in)
+            let inside = false;
+            xr.baseExperience.onStateChangedObservable.add((st) => {
+                if (st === WebXRState.IN_XR) inside = true;
+                else if (st === WebXRState.NOT_IN_XR && inside) { inside = false; if (headset && started && !leaving) openMainMenu(); }
+            });
         } catch (e) {
             console.warn("VR unavailable", e);
         }
@@ -1667,9 +1674,11 @@ async function main() {
         });
         engine.onEndFrameObservable.add(() => { script = performance.now() - at; });
     }
-    const begin = () => {
+    /** does Play go into VR? */
+    const wantVR = () => !!vrMode && (headset || getPref(PCVR) === "1");
+    const begin = (inVR = false) => {
         diagStage("playing");
-        track("play", { vr: !!vrActive() });
+        track("play", { vr: inVR });
         started = true;
         setTimeout(fetchPeerjs, 15000);
         setNameLocked(true);
@@ -1678,8 +1687,25 @@ async function main() {
         $("menu").classList.add("hidden");
         $("ready").classList.add("hidden");
         $("hud").classList.remove("hidden");
-        if (!vrActive()) input.requestLock();
+        if (inVR) return;
+        input.requestLock();
         if (input.touch && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+    };
+    let asking = false;
+    /** every Play and Resume: in a headset the browser is asked for VR right here (it only allows that on a press), and the
+     *  game starts once you have said yes. If it cannot, you can try again or play on the flat screen. */
+    const start = async () => {
+        if (asking) return;
+        if (!wantVR() || vrActive()) { begin(vrActive()); return; }
+        asking = true;
+        game.sfx.init();
+        try { await vrMode!.enter(); begin(true); }
+        catch (e) {
+            console.warn("VR did not start", e);
+            $("ready-text").textContent = "VR did not start. Press Play to try again, and allow VR when the browser asks.";
+            $("ready-flat").classList.remove("hidden"); $("menu").classList.add("hidden"); $("ready").classList.remove("hidden");
+        }
+        asking = false;
     };
     /** the Multiplayer page, said for a game in progress: open this island, or visit a friend's */
     const mpWords = () => {
@@ -1697,8 +1723,8 @@ async function main() {
     };
     worldWords();
     contBtn.addEventListener("click", () => {
-        if (started) { begin(); return; }
-        if (loadSaved()) begin();
+        if (started) { void start(); return; }
+        if (loadSaved()) void start();
     });
     playBtn.addEventListener("click", () => {
         if (started || saved) {
@@ -1714,7 +1740,7 @@ async function main() {
             if (started) { (leaving = true, location.reload()); return; }
             noSave = false;
         }
-        begin();
+        void start();
     });
     /**
      * Before Play is offered: the game runs for real round you (your own spot, the sea's reflection, the shadows, the
@@ -1774,23 +1800,17 @@ async function main() {
         });
     };
     // the island is built: one more click starts it (pointer lock, fullscreen, audio and VR all need a click)
-    const ready = (wantVR: boolean, text = `Your ${land()} is ready.`) => prewarm(() => readyNow(wantVR, text));
-    const readyNow = (wantVR: boolean, text: string) => {
+    const ready = (text = `Your ${land()} is ready.`) => prewarm(() => readyNow(text));
+    const readyNow = (text: string) => {
         diagStage("ready screen");
         if (params.has("go")) { begin(); return; }
         $("ready-text").textContent = text;
-        $("ready-vr").classList.toggle("hidden", !(wantVR && vrMode));
-        $("ready-play").textContent = wantVR && vrMode ? "Play on this screen" : "Play";
+        $("ready-flat").classList.add("hidden");
         $("menu").classList.add("hidden");
         $("ready").classList.remove("hidden");
     };
-    $("ready-play").addEventListener("click", () => begin());
-    $("ready-vr").addEventListener("click", async () => { begin(); await vrMode?.enter(); });
-    $("play-vr").addEventListener("click", async () => {
-        if (!started && saved) loadSaved();
-        begin();
-        try { await vrMode?.enter(); } catch (e) { game.hud.message(`Could not start VR: ${(e as Error)?.message ?? e}`); }
-    });
+    $("ready-play").addEventListener("click", () => void start());
+    $("ready-flat").addEventListener("click", () => begin());
     /** the main menu over the game (Resume, New island, Multiplayer, Character, Settings, Save & back to the main menu) */
     const openMainMenu = () => {
         game.hud.setInventory(false);
@@ -1957,7 +1977,7 @@ async function main() {
     };
     // closing the page (or the browser): tell the room at once, rather than leaving a ghost standing there for a while
     window.addEventListener("pagehide", () => { sync?.session.bye(); });
-    const doHost = async (wantVR = false) => {
+    const doHost = async () => {
         const b = $<HTMLButtonElement>("mp-host");
         b.disabled = true;
         say("Opening a room…");
@@ -1975,7 +1995,7 @@ async function main() {
             attach(session);
             say(`Room code <b>${session.code}</b><br>Friends open this page, tap Multiplayer, and enter it.`);
             if (started) game.hud.message(`Your ${land()} is open to friends: room code ${session.code}. They tap Multiplayer and enter it.`);
-            if (!started) ready(wantVR, `Room ${session.code} is open. Friends tap Multiplayer and enter this code.`);
+            if (!started) ready(`Room ${session.code} is open. Friends tap Multiplayer and enter this code.`);
             return null;
         } catch (e) {
             const m = `${(e as Error)?.message ?? e}`;
@@ -1984,7 +2004,7 @@ async function main() {
             return m;
         }
     };
-    const doJoin = async (raw: string, wantVR = false) => {
+    const doJoin = async (raw: string) => {
         const code = cleanCode(raw);
         if (code.length < 5) { say("Enter the 5-letter room code", true); return "Enter the 5-letter room code"; }
         // (a room on the other kind of world: this page has built the wrong one, so it starts again with the right one)
@@ -2014,7 +2034,7 @@ async function main() {
             if (ch) applyChar(game, ch);
             else { freshChar(); s.spawnOffset(spawn); }
             say("Connected!");
-            if (!started) ready(wantVR, `Connected to room ${session.code}.`);
+            if (!started) ready(`Connected to room ${session.code}.`);
             return null;
         } catch (e) {
             const m = `${(e as Error)?.message ?? e}`;
@@ -2046,8 +2066,8 @@ async function main() {
             },
         };
     }
-    $("mp-host").addEventListener("click", () => void doHost(headset));
-    $("mp-join").addEventListener("click", () => void doJoin(codeEl.value, headset));
+    $("mp-host").addEventListener("click", () => void doHost());
+    $("mp-join").addEventListener("click", () => void doJoin(codeEl.value));
     {
         const turn = (getPref("castaway.turn") ?? "").split("|");
         const [tu, tn, tp] = [$<HTMLInputElement>("mp-turn"), $<HTMLInputElement>("mp-turn-user"), $<HTMLInputElement>("mp-turn-pass")];
@@ -2060,15 +2080,11 @@ async function main() {
     if (params.has("host") && params.has("auto")) void doHost();
     if (params.has("go") && !params.has("auto")) begin();
     // the start button that was pressed in the menu: the island is built now, carry it out
-    // (a room on a headset goes straight into VR)
-    const vrBox = () => headset;
     switch (startWith) {
-        // (in a headset, straight into VR)
-        case "continue": if (loadSaved()) ready(headset); break;
-        case "play": if (saved) eraseSaves(); ready(headset); break;
-        case "play-vr": if (saved) loadSaved(); ready(true); break;
-        case "mp-host": void doHost(vrBox()); break;
-        case "mp-join": void doJoin(codeEl.value, vrBox()); break;
+        case "continue": if (loadSaved()) ready(); break;
+        case "play": if (saved) eraseSaves(); ready(); break;
+        case "mp-host": void doHost(); break;
+        case "mp-join": void doJoin(codeEl.value); break;
     }
 
     // multiplayer runs every frame (also while a menu is open)

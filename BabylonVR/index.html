@@ -42,7 +42,6 @@
         <button id="continue" class="mbtn primary hidden">Continue</button>
         <button id="play" class="mbtn">New game</button>
         <button id="mp-open" type="button" class="mbtn">Multiplayer</button>
-        <button id="play-vr" class="mbtn vr hidden">Play in VR</button>
         <div class="menu-small">
           <button id="customise" type="button" class="ghost-btn">Character</button>
           <button id="settings-open" type="button" class="ghost-btn">Settings</button>
@@ -119,6 +118,7 @@
           <label>Field of view <input type="range" id="s-fov" min="55" max="100" step="1" /></label>
           <label>Invert up and down <input type="checkbox" id="s-invert" /></label>
           <label title="Turns off the view bobbing as you walk and the screen shaking">Reduce camera motion <input type="checkbox" id="s-calm" /></label>
+          <label id="s-pcvr-row" class="hidden" title="For a headset plugged into this computer: Play then starts the game in it">Play in the connected VR headset <input type="checkbox" id="s-pcvr" /></label>
         </div>
         <h3>Privacy</h3>
         <label class="mp-opt"><input type="checkbox" id="telemetry-on" checked /> Send anonymous usage data</label>
@@ -169,7 +169,7 @@
       <h1><span class="owner">Petr's</span>CASTAWAY</h1>
       <p id="ready-text">Your world is ready.</p>
       <button id="ready-play">Play</button>
-      <button id="ready-vr" class="hidden">Enter VR</button>
+      <button id="ready-flat" class="hidden">Play on this screen</button>
     </div>
   </div>
 

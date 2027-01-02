@@ -6,6 +6,14 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-30", title: "One Play button, in VR too",
+        items: [
+            "The separate VR buttons are gone. In a VR headset, press Play and the browser asks to start VR by itself.",
+            "Leave VR and you are back at the menu. Resume takes you straight back in.",
+            "Playing with a headset plugged into a computer? Turn on \"Play in the connected VR headset\" in Settings, once."
+        ]
+    },
+  {
         date: "2027-01-29", title: "Ward lanterns",
         items: [
             "New at the workbench: the ward lantern. The Stalker does not come anywhere near its light.",
