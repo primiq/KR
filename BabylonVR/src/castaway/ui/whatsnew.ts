@@ -6,6 +6,13 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-31", title: "Clearer, bluer distance",
+        items: [
+            "The fog is no longer grey. Far trees and hills turn soft blue and melt into the sky behind them, and take on its warm colours at sunset.",
+            "On the planet the air is thinner, so you see what is further off more clearly."
+        ]
+    },
+    {
         date: "2027-01-30", title: "One Play button, in VR too",
         items: [
             "The separate VR buttons are gone. In a VR headset, press Play and the browser asks to start VR by itself.",

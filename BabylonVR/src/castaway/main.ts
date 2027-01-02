@@ -1,5 +1,6 @@
 // (first: patches Babylon's lighting snippet before anything compiles a shader)
 import "./render/shadowFade";
+import "./render/airFog";
 import { onlyShownMeshes } from "./render/frameCost";
 import { Pace } from "./render/pace";
 import { Parade, spare } from "./render/parade";

@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-30 (tools ready in the hand)
+Last updated: 2027-01-31 (fog the colour of the sky)
 
 ## The project in one paragraph
 
@@ -22,7 +22,7 @@ the same game; each has its own save.
 - Never touch the `primiq/castaway` repo. Work only in `primiq/KR`, directly on `master`, push to `origin master`. No PRs.
 - **No long dashes ever** (em dash, en dash): not in code, comments, commit messages, game text, What's new, or replies.
 - Every player-facing change adds an entry at the TOP of `UPDATES` in `src/castaway/ui/whatsnew.ts` in the same commit
-  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-30): keep going up.
+  (its date drives the "new" dot on the menu). Dates so far run ahead of the calendar (latest 2027-01-31): keep going up.
 - Commits end with the Co-Authored-By and Claude-Session lines; no model names or IDs in commits.
 - Performance changes must be measured (an earlier perf change was rolled back).
 - Keep this file (`progress.md`) current.
@@ -82,6 +82,13 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Fog the colour of the sky (2027-01-31).** The owner found the distance too grey. The fog was one flat colour, made 20% darker and
+  25% greyer than the horizon. `render/airFog.ts` (imported first in main.ts) swaps Babylon's fog in the PBR and standard shaders:
+  each pixel's fog is the sky's colour in that direction (towards or away from the sun, deeper blue higher up), and blue haze comes
+  before pale. No new uniforms: `setAir` packs the sunward colour and the sun's direction into `fogStart`/`fogEnd`, which the fog
+  mode used (EXP2) ignores, so never set `scene.fogColor` alone, and never use another fog mode. Storm, dust, water and caves stay
+  one flat colour (`clear` 0). Planet fog near the ground 0.0031 to 0.0024. Low forest frame in software drawing: 161 to 165 ms
+  (noise about 5). Looked at on Low, Medium and High, by day, sunset, dusk, night and storm.
 - **Tools ready in the hand (2027-01-30).** Taking out a hatchet froze the picture. Three causes. On a screen `ViewModel.warm` put
   items on a shelf for a frame, but a fast computer went through many per frame and only the last was ever drawn: now
   `ThreeMirror.make(group)` puts each on the graphics card directly. In a headset nothing was warmed and the tool was built and

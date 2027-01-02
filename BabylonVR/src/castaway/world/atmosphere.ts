@@ -1,3 +1,4 @@
+import { setAir } from "../render/airFog";
 import { planetFlat } from "../render/planetBend";
 import { PLANET } from "./planet";
 import { Wind } from "../render/foliage";
@@ -249,7 +250,8 @@ export class Atmosphere {
             this.setExposure(1);
             if (this.scene.fogMode !== Scene.FOGMODE_EXP2) this.scene.fogMode = Scene.FOGMODE_EXP2;
             this.scene.fogDensity = 0.013;
-            this.scene.fogColor = new Color3(0.012, 0.016, 0.03);
+            const dark = new Color3(0.012, 0.016, 0.03);
+            setAir(this.scene, dark, dark, 1, 0, 0);
             return;
         }
         if (!this.sun.isEnabled()) this.sun.setEnabled(true);
@@ -336,17 +338,16 @@ export class Atmosphere {
             if (this.scene.fogMode !== Scene.FOGMODE_EXP2) this.scene.fogMode = Scene.FOGMODE_EXP2;
             this.scene.fogDensity = 0.0008 + 0.0017 * ov + 0.0012 * this.gloom + 0.0008 * this.desert + 0.0009 * this.cold
                 // (round the planet: the air thickens towards its close horizon, less and less so as you climb out of it)
-                + (PLANET.on ? 0.0031 * (1 - smoothstep(15, 90, this.scene.activeCamera?.globalPosition.y ?? 0)) : 0);
-            // (materials take the fog's colour in gamma space. A shade darker and greyer than the horizon itself, so far trees and
-            //  hills stand out against the sky and keep some of their own green)
-            const air = Color3.Lerp(away, toSun, 0.3), mean = (air.r + air.g + air.b) / 3;
-            air.set(air.r + (mean - air.r) * 0.25, air.g + (mean - air.g) * 0.25, air.b + (mean - air.b) * 0.25).scaleToRef(0.80, air);
-            this.scene.fogColor = Color3.Lerp(air.toGammaSpace(), greyG, ov);
+                + (PLANET.on ? 0.0024 * (1 - smoothstep(15, 90, this.scene.activeCamera?.globalPosition.y ?? 0)) : 0);
+            // (materials take the fog's colour in gamma space: the sky's own down there, a touch dimmer, so that the far trees and
+            //  hills still show against it. Which of it goes where: render/airFog.ts)
+            let air = Color3.Lerp(away.scale(0.9).toGammaSpace(), greyG, ov), airSun = Color3.Lerp(toSun.scale(0.9).toGammaSpace(), greyG, ov), clear = 1 - ov;
+            const into = (c: Color3, k: number) => { air = Color3.Lerp(air, c, k); airSun = Color3.Lerp(airSun, c, k); clear *= 1 - k; };
             // a sandstorm: thick ochre dust, lit by what daylight gets through it
             if (this.dust > 0.001) {
                 const lit = 0.12 + 0.88 * day, dc = new Color3(0.66 * lit, 0.53 * lit, 0.38 * lit);
                 this.scene.fogDensity += (this.dustDensity - this.scene.fogDensity) * this.dust;
-                this.scene.fogColor = Color3.Lerp(this.scene.fogColor, dc, this.dust);
+                into(dc, this.dust);
             }
             // under the sea: thick blue-green water that swallows everything past 20-odd metres (the open sea's empty
             // depths with it), lit from above by the day
@@ -356,8 +357,9 @@ export class Atmosphere {
                 // (a sunlit lagoon: bright blue all round, not a dark hall; still gone to nothing by the water shell at 34 m)
                 const water = new Color3(0.02 + 0.12 * lit, 0.12 + 0.4 * lit, 0.17 + 0.46 * lit);
                 this.scene.fogDensity += (0.072 - 0.03 * this.deep - this.scene.fogDensity) * k;
-                this.scene.fogColor = Color3.Lerp(this.scene.fogColor, water, k);
+                into(water, k);
             }
+            setAir(this.scene, air, airSun, this.sunDir.x, this.sunDir.z, clear);
         }
         if (Math.abs(ov + this.gloom - this.lastOvercast) > (this.slowSky ? 0.35 : 0.15)) { this.lastOvercast = ov + this.gloom; force = true; }
         // (and as it grows dark or light: every so much brighter or darker)
