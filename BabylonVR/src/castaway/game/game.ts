@@ -38,6 +38,7 @@ import { Saplings } from "./saplings";
 import { Stalkers } from "./stalker";
 import { Offshore } from "../world/offshore";
 import { Druids } from "../world/druids";
+import { Shrines } from "../world/shrines";
 import { druidMaterial } from "../world/druidView";
 import { Warp } from "../world/warp";
 import { Invaders } from "../world/invaders";
@@ -128,6 +129,8 @@ export class Game {
     readonly druids: Druids;
     /** the planet's little villagers (null on the island) */
     readonly villagers: Villagers | null = null;
+    /** the planet's old beacons (null on the island) */
+    readonly shrines: Shrines | null = null;
     /** Mario's warp pipe and the secret level */
     readonly warp: Warp;
     private pipeHinted = false;
@@ -358,6 +361,8 @@ export class Game {
         if (PLANET.on) {
             const vl = this.villagers = new Villagers(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
             vl.say = (t) => this.hud.message(t);
+            this.shrines = new Shrines(this.natureRoot, o.vegetation.colliders, o.spawn, o.vegetation.nodes, [{ ...this.druids.centre, r: 14 }, { ...vl.place, r: 30 }, ...o.springSpots.map((p) => ({ x: p.x, z: p.z, r: p.r ?? 5 }))], o.shadows);
+            this.shrines.list.forEach((s, i) => this.structures.setBeacon(i, ...s.fire, s.size, false));
             vl.onTalk = (l) => { words = l; };
             this.twins.camp = { out: (x, z) => vl.out(x, z), way: (a, b) => vl.way(a, b), stroll: () => vl.stroll(), playing: () => vl.playing, play: () => vl.encore(), standing: () => vl.standing(), built: (b) => vl.built(b), stands: (a) => vl.stands(a), next: () => vl.next };
             this.twins.onCome = () => this.vr.haptic?.(0.4);
@@ -377,6 +382,7 @@ export class Game {
                 fx: (a, x0, z0) => { const p = this.player.pos, x = nearBy(x0, p.x), z = nearBy(z0, p.z); if (Math.hypot(x - p.x, z - p.z) < 30) this.resources.burst(new Vector3(x, heightAt(x, z) + (a === "water" ? 0.3 : 0.1), z), a === "water" ? "water" : a === "harvest" ? "leaf" : "sand", a === "harvest" ? 6 : 4, a === "water" ? 0.8 : 1.1); },
             };
             vl.help = {
+                beacon: (x, z) => { const s = this.shrines!; return { lit: s.list.filter((q) => q.lit).length, to: s.dark(x, z) }; },
                 ore: (x, z) => { let b: { dx: number; dz: number } | null = null, d = 1e9; for (const n of o.vegetation.nodes) { if (n.kind !== "ore" || n.depleted) continue; const dx = nearBy(n.x, x) - x, dz = nearBy(n.z, z) - z, q = Math.hypot(dx, dz); if (q < d) { d = q; b = { dx, dz }; } } return b; },
                 rain: () => { const w = this.weather; if (!w) return null; if (w.kind !== 0) return 0; const h = w.left / 62.5; return h < 12 ? h : null; },
                 water: (x, z) => { let n = 0; for (const b of [...this.farm.beds.values()]) { const m = this.farm.mid(b); if (n > 29 || b.crop < 0 || b.grow >= 1 || b.wet > 0 || vl.owns(b.i + 0.5, b.j + 0.5) || Math.hypot(nearBy(m.x, x) - x, nearBy(m.z, z) - z) > 70) continue; n += this.farm.water(b.i, b.j); } return n; },
@@ -878,7 +884,7 @@ export class Game {
         this.sfx.remove();
     }
     private useBed(s: Structure) {
-        this.bed = s;
+        this.bed = s; if (this.shrines) this.shrines.rest = -1;
         const h = this.clock.hour;
         const night = h >= 19.5 || h < 5.5;
         if (!night) { this.hud.message("Respawn point set. You can sleep here at night."); this.sfx.pickup(); return; }
@@ -926,7 +932,7 @@ export class Game {
         if (document.pointerLockElement) document.exitPointerLock();
         this.sfx.death();
         this.hud.setBuild(null, false, false);
-        this.hud.showDeath(this.stats.deathCause + (dropped ? " Your belongings are where you fell." : ""), this.hasBed);
+        this.hud.showDeath(this.stats.deathCause + (dropped ? " Your belongings are where you fell." : ""), this.shrines?.home ? `by ${this.shrines.list[this.shrines.rest].name.replace("The", "the")}` : this.hasBed);
     }
 
     respawn() {
@@ -934,7 +940,9 @@ export class Game {
         this.under.exit(null, true);
         this.stats.reset();
         this.inv.add("rock", 1);
-        if (this.hasBed) {
+        const fire = this.shrines?.home;
+        if (fire) this.player.respawn(fire.x, fire.z, fire.yaw);
+        else if (this.hasBed) {
             const b = this.bed!;
             this.player.respawn(b.x + Math.cos(b.yaw) * 1.1, b.z - Math.sin(b.yaw) * 1.1, b.yaw + Math.PI / 2);
         } else this.player.respawn(this.spawn.x, this.spawn.z, this.spawn.yaw);
@@ -1004,6 +1012,7 @@ export class Game {
                 const T = this.twins, c = this.villagers.hearth; this.villagers.company = T.here && T.alpha > 0.5 ? { x: T.x, z: T.z, party: T.party, again: T.partied, wish: T.wish, base: T.base, quiet: T.quiet } : null;
                 this.villagers.sisters = T.settled ? Object.assign(this.villagers.sisters ?? { x: T.x, z: T.z, yaw: T.yaw, rigs: T.rigs, home: null }, { home: T.home }) : null;
                 this.structures.setHearth({ x: nearBy(c.x, p.pos.x), y: c.y, z: nearBy(c.z, p.pos.z) }, T.fire || (T.settled && h > 18 && h < 22.3));
+                const S = this.shrines!; S.update(dt, h); S.list.forEach((s, i) => this.structures.setBeacon(i, nearBy(s.fire[0], p.pos.x), s.fire[1], nearBy(s.fire[2], p.pos.z), s.size, s.lit));
             }
             this.turtles.update(dt, h, ts);
             this.updateNature(dt, h, ug.active);
@@ -1011,11 +1020,11 @@ export class Game {
         }
         if (this.deathMark && !stats.dead && Math.hypot(this.deathMark.x - player.pos.x, this.deathMark.z - player.pos.z) < 5) this.deathMark = null;
         {
-            const b = this.hasBed ? this.bed! : null;
+            const b = this.hasBed ? this.bed! : null, rest = this.shrines?.home, home = rest ?? b;
             const mk: MapMarkers = {
-                bed: b ? { x: b.x, z: b.z } : null, death: this.deathMark, home: PLANET.on ? (this.beach ??= findSpawn()) : null,
+                bed: home ? { x: home.x, z: home.z } : null, death: this.deathMark, home: PLANET.on ? (this.beach ??= findSpawn()) : null,
                 springs: this.resources.springs.springs,
-                camps: this.structures.list.filter((q) => q !== b && q.kind !== "torch").map((q) => ({ x: q.x, z: q.z, kind: q.kind })),
+                camps: [...this.structures.list.filter((q) => (q !== b || !!rest) && q.kind !== "torch").map((q) => ({ x: q.x, z: q.z, kind: q.kind })), ...(this.shrines?.list ?? []).filter((q) => q.lit).map((q) => ({ x: q.x, z: q.z, kind: "campfire" }))],
                 friends: this.mapExtras.friends?.() ?? [], pings: this.mapExtras.pings?.() ?? [],
             };
             this.map.update(player.pos.x, player.pos.z, player.yaw, mk);
@@ -1309,6 +1318,7 @@ export class Game {
         const useVill = !!vt && !useDoor && (!t || vt.dist < t.dist + 0.3) && (!st || vt.dist < st.dist);
         // the twins, out in the dark or at the camp
         const tw = ug.active ? null : this.twins.target(eye, dir), useTwins = !!tw && !useDoor && (!t || tw.dist < t.dist + 0.3) && (!st || tw.dist < st.dist) && (!vt || tw.dist < vt.dist);
+        const sh = ug.active ? null : this.shrines?.target(eye, dir) ?? null, useShrine = !!sh && !useDoor && (!t || sh.dist < t.dist + 0.3) && (!st || sh.dist < st.dist);
         const useStone = !!dz && !useDoor && (!t || dz.dist < t.dist + 0.3) && (!st || dz.dist < st.dist);
         // holding a boat: show where it would go in the water
         if (def?.boat && input.rotateQueued) { this.boatTurn += (Math.PI / 4) * input.rotateQueued; input.rotateQueued = 0; }
@@ -1353,6 +1363,8 @@ export class Game {
             hud.setPrompt(vt.name, `${this.keyLabel("E")} ${this.villagers!.hint(vt.i)}`, true);
             this.runHold(dt, null, () => {}, () => {});
             if (input.interactQueued) { input.interactQueued = false; this.villagers!.talkTo(vt.i); this.vr.haptic?.(0.4); }
+        } else if (useShrine && sh) {
+            this.atShrine(sh.i, dt);
         } else if (useStone && dz) {
             const pr = this.druids.prompt(dz.i);
             hud.setPrompt(pr.name, pr.hint.replace(/^E /, `${this.keyLabel("E")} `), this.druids.phase === "idle");
@@ -1621,6 +1633,18 @@ export class Game {
         this.pieceIdx = (this.pieceIdx + d + PIECES.length * 4) % PIECES.length;
         this.sfx.pickup();
     }
+    /** one of the old beacons: light it, take what lies in its bowl, or make it the place you come back to */
+    private atShrine(i: number, dt: number) {
+        const S = this.shrines!, s = S.list[i], E = this.keyLabel("E"), lamp = this.inv.count("lantern") > 0;
+        this.hud.setPrompt(s.name, !s.lit ? (lamp ? `${E} light it with your lantern` : "Cold and dark. A lantern could light it") : S.full(i) ? `${E} see what is in the bowl` : S.rest === i ? "You rest here: you will wake up by this fire" : `${E} rest here (you will wake up by this fire)`, s.lit || lamp);
+        this.runHold(dt, null, () => {}, () => {});
+        if (!this.input.interactQueued) return; this.input.interactQueued = false;
+        if (!s.lit) {
+            if (!lamp) { this.sfx.denied(); return; }
+            this.inv.remove("lantern", 1); S.light(i); this.sfx.place(); this.vr.haptic?.(0.8);
+        } else if (S.full(i)) { const [id, n] = S.take(i); this.give(id, n); this.sfx.pickup(); this.vr.haptic?.(0.4); }
+        else if (S.rest !== i) { S.rest = i; this.sfx.pickup(); this.vr.haptic?.(0.4); this.hud.message(`You will wake up at ${s.name.replace("The", "the")} now. Use a bed to change that.`); }
+    }
     private placeStructure(kind: PlaceKind, aim: PlaceAim) {
         const s = this.structures.place(kind, aim);
         if (s) { this.villagers?.notice("build"); this.villagers?.brought(kind, s.x, s.z); }
@@ -1629,6 +1653,7 @@ export class Game {
         this.sfx.place();
         this.view.place();
         this.vr.haptic?.(0.4);
+        if (kind === "bed" || kind === "sleeping_bag") if (this.shrines) this.shrines.rest = -1;
         if (kind === "bed") { this.bed = s; this.hud.message("Bed placed. This is now your respawn point."); }
         else if (kind === "sleeping_bag") { this.bed = s; this.hud.message("Sleeping bag rolled out. This is now your respawn point."); }
     }

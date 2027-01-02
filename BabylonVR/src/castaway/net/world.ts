@@ -38,6 +38,7 @@ export function captureWorld(g: Game) {
         ...(g.farm.beds.size ? { farm: g.farm.capture() } : {}),
         ...(g.twins.pack() ? { twins: g.twins.pack() } : {}),
         ...(g.villagers ? { vfish: g.villagers.fish, vfarm: g.villagers.packField() } : {}),
+        ...(g.shrines?.pack() ? { shrines: g.shrines.pack() } : {}),
         doors: g.doors.capture(),
         paintings: g.paintings.capture(),
         flags: g.structures.captureFlags(),
@@ -85,6 +86,7 @@ export function applyWorld(g: Game, snap: any) {
     g.farm.restore(snap.farm);
     g.villagers?.unpackField(snap.vfarm);
     g.twins.unpack(snap.twins);
+    g.shrines?.unpack(snap.shrines);
     if (g.villagers) g.villagers.fish = Math.max(0, Math.min(FISH_MAX, Math.floor(Number(snap.vfish) || 0)));
     if (snap.doors) g.doors.restore(snap.doors);
     if (snap.paintings) g.paintings.restore(snap.paintings);
@@ -102,6 +104,7 @@ export function captureChar(g: Game) {
         worn: packInv(g.worn),
         bed: g.bedNid,
         ...(g.villagers ? { vil: g.villagers.pack() } : {}),
+        ...(g.shrines ? { rest: g.shrines.packMine() } : {}),
     };
 }
 
@@ -115,4 +118,5 @@ export function applyChar(g: Game, c: any) {
     g.player.respawn(c.pos[0], c.pos[1], c.pos[2]);
     g.setBedByNid(c.bed);
     g.villagers?.unpack(c.vil);
+    g.shrines?.unpackMine(c.rest);
 }

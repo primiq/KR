@@ -464,9 +464,9 @@ export class Hud {
     this.pushToast(el);
   }
 
-  showDeath(cause: string, atBed = false) {
+  showDeath(cause: string, atBed: boolean | string = false) {
     $('death-cause').textContent = cause;
-    $('respawn').innerHTML = (atBed ? 'Respawn at your bed' : 'Respawn on the beach') + ' &nbsp;<kbd>E</kbd>';
+    $('respawn').innerHTML = (typeof atBed === 'string' ? `Respawn ${atBed}` : atBed ? 'Respawn at your bed' : 'Respawn on the beach') + ' &nbsp;<kbd>E</kbd>';
     $('death').classList.remove('hidden');
   }
   hideDeath() { $('death').classList.add('hidden'); }

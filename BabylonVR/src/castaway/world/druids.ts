@@ -41,7 +41,7 @@ interface Stone { x: number; z: number; y: number; h: number; mesh: THREE.Mesh; 
 export interface DruidTarget { i: number; dist: number }
 
 /** a rough sarsen: a tall box, bulged, with every vertex pushed about by noise and the top weathered round */
-function sarsen(w: number, h: number, d: number, seed: number) {
+export function sarsen(w: number, h: number, d: number, seed: number) {
   const g = new THREE.BoxGeometry(w, h, d, 4, 8, 3);
   const p = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {

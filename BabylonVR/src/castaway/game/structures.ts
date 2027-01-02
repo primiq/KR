@@ -504,6 +504,9 @@ function poseFlame(f: { n: TransformNode; base: THREE.Quaternion }, sx: number, 
  * workbenches, beds and sleeping bags (respawn points), storage boxes, torches, lanterns, pots, rugs, tables
  * and cat beds. Placement rules, footprints and station timing are Castaway's.
  */
+/** a fire that nobody built: `k`: how far it has caught, 0 to 1 */
+type Fire = Structure & { k: number; size: number };
+
 /** a lamp that is not a structure: where it is, how strong, how far it reaches */
 export interface ExtraLight { x: number; y: number; z: number; power: number; range: number }
 const LAMP_WHITE = Color3.FromHexString("#dceaff"), FIRE_ORANGE = Color3.FromHexString("#ff9a48");
@@ -515,20 +518,23 @@ export class StructureManager {
   /** lights that borrow the pool before any fire (a submarine's floodlights, deep down where no fire burns) */
   extraLights: ExtraLight[] = [];
   /** the villagers' ring of stones, when a fire burns in it: no structure, nothing to cook on, but a fire all the same */
-  private hearth: (Structure & { k: number }) | null = null;
-  makeHearth() {
+  private hearth: Fire | null = null; private beacons: Fire[] = [];
+  /** the villagers' fire, and the old beacons' (world/shrines.ts) */
+  makeHearth() { this.hearth = this.makeFire(); }
+  private makeFire(size = 1): Fire {
     const node = new TransformNode("hearth", this.scene), part = (name: string, geo: THREE.BufferGeometry, tk: string) => { const m = meshFromThree(name, geo, this.scene); m.material = matFor(this.scene, tk); m.parent = node; m.isPickable = false; return m; };
     const flames = ["flameOuter", "flameMid", "flameIn"].map((t, k) => { const m = part(`hearth_${t}`, flameGeo, t); m.position.set((k - 1) * 0.03, 0.05, 0); m.rotationQuaternion = Quaternion.Identity(); return { n: m as TransformNode, base: new THREE.Quaternion() }; }), glow = part("hearth_glow", glowGeo, "glow"); glow.position.y = 0.06;
-    node.setEnabled(false); this.hearth = { kind: "campfire", x: 0, y: 0, z: 0, yaw: 0, lit: false, phase: 2.4, hits: [], node, flames, glow, emberT: 0, k: 0 } as unknown as Structure & { k: number };
+    node.setEnabled(false); return { kind: "campfire", x: 0, y: 0, z: 0, yaw: 0, lit: false, phase: 2.4, hits: [], node, flames, glow, emberT: 0, k: 0, size } as unknown as Fire;
   }
   setHearth(at: { x: number; y: number; z: number }, lit: boolean) { const h = this.hearth; if (h) { h.x = at.x; h.y = at.y; h.z = at.z; h.lit = lit; } }
-  /** is there a fire burning within `r` of here (`hearth` or a structure)? */
-  hearthNear(x: number, z: number, r: number) { const h = this.hearth; return !!h && h.lit && Math.hypot(h.x - x, h.z - z) < r; }
-  private burnHearth(dt: number, t: number, px: number, pz: number, cands: { s: Structure; d: number }[]) {
-    const h = this.hearth; if (!h) return; const d = Math.hypot(h.x - px, h.z - pz);
+  setBeacon(i: number, x: number, y: number, z: number, size: number, lit: boolean) { const h = this.beacons[i] ??= this.makeFire(size); h.x = x; h.y = y; h.z = z; h.lit = lit; }
+  /** is there such a fire burning within `r` of here? */
+  hearthNear(x: number, z: number, r: number) { const on = (h: Fire | null) => !!h && h.lit && Math.hypot(h.x - x, h.z - z) < r; return on(this.hearth) || this.beacons.some(on); }
+  private burn(h: Fire | null, dt: number, t: number, px: number, pz: number, cands: { s: Structure; d: number }[]) {
+    if (!h) return; const d = Math.hypot(h.x - px, h.z - pz);
     // (it takes hold slowly, and dies down the same way)
-    h.k = Math.max(0, Math.min(1, h.k + (h.lit ? dt / 4 : -dt / 3))); const show = h.k > 0 && d < 250; h.node.setEnabled(show); if (!show) return;
-    h.node.position.set(h.x, h.y, h.z);
+    h.k = Math.max(0, Math.min(1, h.k + (h.lit ? dt / 4 : -dt / 3))); const show = h.k > 0 && d < 250 * Math.sqrt(h.size); h.node.setEnabled(show); if (!show) return;
+    h.node.position.set(h.x, h.y, h.z); h.node.scaling.setAll(h.size);
     h.flames.forEach((f, k) => { const base = [[0.62, 0.36], [0.46, 0.27], [0.3, 0.19]][k], w = t * (9 + k * 3) + h.phase + k * 2, fl = 1 + 0.18 * Math.sin(w) + 0.1 * Math.sin(w * 2.3 + 1); poseFlame(f, base[1] * 1.6 * h.k * (1 - 0.06 * Math.sin(w * 1.7)), base[0] * h.k * fl, base[1] * 1.6 * h.k * (1 + 0.06 * Math.sin(w * 1.3)), Math.cos(w * 0.9) * 0.07, Math.sin(w * 0.7) * 0.07); });
     h.glow?.scaling.setAll(3.2 * h.k * (1 + 0.05 * Math.sin(t * 8)));
     if (d < 22 && h.k > 0.5) { h.emberT -= dt; if (h.emberT <= 0) { h.emberT = 0.3 + Math.random() * 0.4; this.onEmber?.(h.x + (Math.random() - 0.5) * 0.2, h.y + 0.4, h.z + (Math.random() - 0.5) * 0.2); } this.fireNear = Math.max(this.fireNear, Math.max(0, 1 - d / 18) * h.k); }
@@ -966,7 +972,7 @@ export class StructureManager {
       }
       if (s.lit && d < 250) cands.push({ s, d });
     }
-    this.burnHearth(dt, t, px, pz, cands);
+    this.burn(this.hearth, dt, t, px, pz, cands); for (const h of this.beacons) this.burn(h, dt, t, px, pz, cands);
     // torches other players are carrying
     const rt = this.remoteTorches?.() ?? [];
     for (const id of this.remote.keys()) if (!rt.some((r) => r.id === id)) this.remote.delete(id);
@@ -1003,10 +1009,10 @@ export class StructureManager {
       else if (n && top.includes(n)) {
         if (n.kind === "furnace") L.position.set(n.x + Math.sin(n.yaw) * 1.0, n.y + 0.6, n.z + Math.cos(n.yaw) * 1.0);
         else if (n.kind === "lantern") { const h = n.hits[0]; L.position.set(h.x, h.y, h.z); }
-        else L.position.set(n.x, n.y + (n.kind === "torch" ? 1.45 : n === this.hearth ? 0.6 : 0.9), n.z);
+        else L.position.set(n.x, n.y + (n.kind === "torch" ? 1.45 : n === this.hearth ? 0.6 : this.beacons.includes(n as Fire) ? 0.9 * (n as Fire).size : 0.9), n.z);
         const fl = 0.85 + 0.15 * Math.sin(t * 13 + n.phase) + 0.08 * Math.sin(t * 31.7 + n.phase);
         // (physical inverse-square falloff: these light the ground a few metres round them, not just the flame)
-        target = (n.kind === "furnace" ? 20 : n.kind === "torch" ? 30 : n.kind === "lantern" ? 20 : n === this.hearth ? 17 * this.hearth.k : 45) * fl;
+        target = (n.kind === "furnace" ? 20 : n.kind === "torch" ? 30 : n.kind === "lantern" ? 20 : n === this.hearth ? 17 * this.hearth.k : this.beacons.includes(n as Fire) ? 40 * (n as Fire).k : 45) * fl;
         L.range = n.kind === "campfire" ? 40 : n.kind === "torch" ? 30 : n.kind === "lantern" ? 22 : 24;
       }
       this.lightFade[i] += (target - this.lightFade[i]) * Math.min(1, dt * 6);

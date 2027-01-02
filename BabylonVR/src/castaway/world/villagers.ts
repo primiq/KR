@@ -230,7 +230,7 @@ type Doing = 'dance' | 'walk' | 'stand' | 'sit' | 'sleep' | 'forage' | 'wave' | 
 /** a job being done: `job` its number in JOBS, how far along it is, where */
 /** what you were seen doing */
 /** what good friends can do for you, and only the game knows: the nearest ore (from here), hours until rain (0: now, null: not today), water your dry plants (how many) */
-export interface Help { ore: (x: number, z: number) => { dx: number; dz: number } | null; rain: () => number | null; water: (x: number, z: number) => number }
+export interface Help { /** the old beacons: how many burn, the way to the nearest dark one */ beacon: (x: number, z: number) => { lit: number; to: { dx: number; dz: number } | null }; ore: (x: number, z: number) => { dx: number; dz: number } | null; rain: () => number | null; water: (x: number, z: number) => number }
 export type Deed = 'build' | 'chop' | 'craft' | 'plant' | 'look';
 /** walking over to see what you are doing: where to, how long it has been, until when, where you were then */
 interface Visit { to: [number, number]; t: number; until: number; px: number; pz: number; at: number; n: number; said: boolean }
@@ -283,7 +283,7 @@ export class Villagers {
   private got = GIFTS.map(() => 0); private swaps = Array(ALL).fill(0) as number[]; private wait = Array(ALL).fill(0) as number[];
   private hour = -1;
   /** how fond of this player each of them is, and what they remember */
-  readonly friends = new Friends(); help: Help | null = null; private jammed = 0; private hailT = 0;
+  readonly friends = new Friends(); help: Help | null = null; private toldOf = -1; private jammed = 0; private hailT = 0;
   /** fish in the bucket (everybody's: the world's save and the host keep it) */
   fish = 0;
   /** a guest in somebody else's world: the host does the planting and the counting */
@@ -861,6 +861,12 @@ export class Villagers {
     // (first the day's hello, what they are to you now, and a friend's favour)
     if (swap && !this.company?.wish) { const t = this.friends.hello(f.i); if (t) this.speak(f, t); this.rise(f); this.doFavour(f); }
     this.speak(f, text); f.wave = 1.6; this.spoke = this.t;
+    // (the old one knows about the beacons: once for each that is lit)
+    const Q = f.i === 3 && swap && k > 0 && !this.company?.wish ? this.help?.beacon(...this.out(0, 0)) : null;
+    if (Q && this.toldOf !== Q.lit) {
+      this.toldOf = Q.lit; const d = Q.to && toward(Q.to.dx, Q.to.dz);
+      this.speak(f, !d ? 'All three beacons burn again. I have not seen that since I was a sprout. Thank you, friend.' : Q.lit ? `You lit one of the old beacons! I saw it from here. There is another, far to the ${d}.` : `When I was a sprout, three beacons burned on the far side of the world. They are dark now. One is far to the ${d}. It only wants a lantern.`);
+    }
     if (this.company && !this.company.wish) this.speak(f, ['The sisters are staying with us! I made their crowns myself.', 'They danced to my song! Both of them!', 'They can float a little. I saw it. They said it is nothing.', 'They were lonely, out there in the dark. You did a good thing, friend.'][f.i]);
     if (f.chore) this.speak(f, f.chore.act === 'bring' ? 'Look what we grew! It goes in the basket by the fire. Take some!' : f.chore.act === 'water' ? 'The field is thirsty. I am giving it a drink.' : f.chore.act === 'harvest' ? 'It is ripe! Smell that!' : f.R.elder ? 'I am seeing to our field. Good soil, this.' : 'I am looking after our field. Mind the little plants!');
     if (!swap || !this.bag) return;

@@ -6,6 +6,15 @@ export interface Update { date: string; title: string; items: string[] }
 
 export const UPDATES: Update[] = [
     {
+        date: "2027-01-25", title: "Three old beacons on the far side",
+        items: [
+            "Somewhere round the other side of the planet stand three very old places: a tower of stones, a ring by the water, and three giants leaning together. Barkbeard remembers them: ask once the villagers have a house.",
+            "Bring a lantern and light one. It burns for good, for everybody in your world, and you can see it from far away.",
+            "A lit beacon is a place to rest: choose it, and you wake up by its fire instead of in your bed.",
+            "Something new lies in each bowl every day, white moonflowers open round the fire at night, and the Stalker keeps its distance.",
+        ],
+    },
+    {
         date: "2027-01-24", title: "The villagers remember you",
         items: [
             "Each villager now makes up their own mind about you. Talk to them, swap with them, build for them and they grow fonder of you, day by day. They tell you when you have become a friend.",
