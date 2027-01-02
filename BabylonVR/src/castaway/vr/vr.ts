@@ -11,12 +11,12 @@ import {
 import type { Input } from "../core/input";
 import type { Game } from "../game/game";
 import { ITEMS, type ItemId } from "../game/items";
-import { VRHand, VR_TOOL_AT } from "../game/hands";
+import { VRHand, vrCarried, VR_TOOL_AT } from "../game/hands";
 import { DRUM_R, DRUM_TOP } from "../game/structures";
 import * as THREE from "three";
 import { heldModel, ITEM_COLOR } from "../game/viewmodel";
 import { grained } from "../render/grain";
-import { bakeGroup, disposeBaked } from "../render/bake";
+import { bakeGroup } from "../render/bake";
 import { glow, solid } from "../render/materials";
 import { ThreeMirror } from "../render/mirror";
 import { buildGorillaHand } from "../campaign/gorilla";
@@ -147,7 +147,10 @@ export class CastawayVR {
             if (side === "left") this.panel.attach(src);
         });
         xr.input.onControllerRemovedObservable.add((src) => {
-            for (const [k, h] of this.hands) if (h.src === src) { this.handHolder.remove(h.rig); this.hands.delete(k); }
+            for (const [k, h] of this.hands) if (h.src === src) {
+                // (the controller's nodes go, and all that hangs on them: the tools are kept)
+                if (k === "right") this.setHeld(null, null); else this.setGuitar(null);
+                this.handHolder.remove(h.rig); this.hands.delete(k); }
         });
     }
 
@@ -603,21 +606,29 @@ export class CastawayVR {
 
     /** the guitar in the left hand (null: none) */
     private setGuitar(L: Hand | null) {
-        if (!L) { if (this.guitar) { disposeBaked(this.guitar); this.guitar = null; this.strumZone = null; } return; }
+        if (!L) { if (this.guitar) { this.guitar.setEnabled(false); this.guitar.parent = null; this.guitar = null; } return; }
         if (this.guitar?.parent) return;
+        this.guitar = this.guitarModel();
+        this.guitar.setEnabled(true);
+        this.guitar.parent = L.src.grip ?? L.src.pointer;
+    }
+    private guitarMade: TransformNode | null = null;
+    private guitarModel() {
+        if (this.guitarMade && !this.guitarMade.isDisposed()) return this.guitarMade;
         const b = bakeGroup("vrGuitar", heldModel("guitar"), this.scene, (k) => {
             const map: Record<string, [string, number, number]> = { handle: ["#8b5e34", 0.85, 0], steel: ["#e8e4dc", 0.25, 0.8], soot: ["#0d0b0a", 1, 0], bronze: ["#c89a52", 0.3, 0.8], white: ["#efe9dc", 0.6, 0], woodEnd: ["#6b3e1e", 0.7, 0] };
             const m = map[k] ?? [ITEM_COLOR.guitar ?? "#b5763a", 0.6, 0];
             return solid(this.scene, m[0], m[1], m[2]);
         }, false);
-        this.guitar = b.node;
-        this.guitar.parent = L.src.grip ?? L.src.pointer;
+        const g = this.guitarMade = b.node;
         // the neck points forward out of the fist, the strings face up, the body rests towards you
-        this.guitar.position.set(0, 0, -0.18);
-        this.guitar.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -Math.PI / 2).multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
+        g.position.set(0, 0, -0.18);
+        g.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -Math.PI / 2).multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
         this.strumZone = new TransformNode("vrStrum", this.scene);
-        this.strumZone.parent = this.guitar;
+        this.strumZone.parent = g;
         this.strumZone.position.set(0, -0.53, -0.05);
+        g.setEnabled(false);
+        return g;
     }
 
     /** at the drum: a stick in each hand; a stick coming down through the head hits it (as hard as it was moving) */
@@ -673,12 +684,32 @@ export class CastawayVR {
     private setHeld(R: Hand | null, id: ItemId | null) {
         if (id === this.heldId && (this.held?.parent || this.inHand || !R)) return;
         this.heldId = id;
-        if (this.held) disposeBaked(this.held);
+        if (this.held) { this.held.setEnabled(false); this.held.parent = null; }
         this.held = null;
-        const model = id ? ITEMS[id].tool?.model : undefined;
-        const long = (!!model && model !== "rock") || id === "torch" || id === "flute";
+        const long = !!id && this.isLong(id);
         this.inHand = R && id && !long ? id : null;
         if (!R || !id || !long) return;
+        this.held = this.tool(id);
+        this.held.setEnabled(true);
+        this.held.parent = R.src.grip ?? R.src.pointer;
+    }
+
+    /** the long things, drawn by themselves along the handle's line; the rest lie in the hand */
+    private isLong(id: ItemId) { const m = ITEMS[id].tool?.model; return (!!m && m !== "rock") || id === "torch" || id === "flute"; }
+
+    /** everything a headset's hands can hold, made behind the loading screen (taking out a hatchet used to freeze the picture) */
+    *warm(): Generator<void> {
+        for (const id of Object.keys(ITEMS) as ItemId[]) {
+            if (id === "guitar") this.guitarModel(); else if (this.isLong(id)) this.tool(id); else this.handMirror.make(vrCarried(id));
+            yield;
+        }
+    }
+
+    /** the long tools, each made once and kept */
+    private tools = new Map<ItemId, TransformNode>();
+    private tool(id: ItemId): TransformNode {
+        const had = this.tools.get(id);
+        if (had && !had.isDisposed()) return had;
         const color = ITEM_COLOR[id] ?? "#cfc6b4";
         const b = bakeGroup(`vrHeld_${id}`, heldModel(id), this.scene, (k) => {
             if (k === "flame") return glow(this.scene, "#ffb14a");
@@ -691,12 +722,14 @@ export class CastawayVR {
             if (grain && id !== "flute") return grained(this.scene, m[0], m[1], grain);
             return solid(this.scene, m[0], m[1], m[2]);
         }, false);
-        this.held = b.node;
-        this.held.parent = R.src.grip ?? R.src.pointer;
+        const t = b.node;
         // held like a hatchet: the handle in the fist, the head forward and up
-        this.held.position.set(VR_TOOL_AT.x, VR_TOOL_AT.y, VR_TOOL_AT.z);
-        this.held.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -Math.PI / 2 + 0.35);
+        t.position.set(VR_TOOL_AT.x, VR_TOOL_AT.y, VR_TOOL_AT.z);
+        t.rotationQuaternion = Quaternion.RotationAxis(Vector3.Right(), -Math.PI / 2 + 0.35);
         // a hatchet's blade leads the swing (turned about its handle: modelled with the blade out the other way)
-        if (["hatchet", "hoe"].includes(ITEMS[id]?.tool?.model ?? "")) this.held.rotationQuaternion = this.held.rotationQuaternion.multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
+        if (["hatchet", "hoe"].includes(ITEMS[id]?.tool?.model ?? "")) t.rotationQuaternion = t.rotationQuaternion.multiply(Quaternion.RotationAxis(Vector3.Up(), Math.PI));
+        t.setEnabled(false);
+        this.tools.set(id, t);
+        return t;
     }
 }

@@ -177,20 +177,15 @@ export class ViewModel {
     }
 
     /**
-     * Everything that can be held, a few at a time (behind the loading screen): its shape built and handed to the graphics card, so
-     * it is in your hand the moment you pick it. Each spends one frame on a shelf in front of the eye, then leaves it.
+     * Everything that can be held, one at a time (behind the loading screen): its shape built and handed to the graphics card, so it
+     * is in your hand the moment you pick it. (Not by showing each for a frame: a fast computer made many in one frame, and only
+     * the last of them was ever seen.)
      */
     *warm(): Generator<void> {
-        const shelf = new THREE.Group(), ids = Object.keys(ITEMS) as ItemId[];
-        shelf.position.z = -1;
-        this.cam3.add(shelf);
-        for (let i = 0; i < ids.length; i++) {
-            this.vm.stock(ids[i], shelf);
-            if (i % 3 < 2 && i < ids.length - 1) continue;
+        for (const id of Object.keys(ITEMS) as ItemId[]) {
+            for (const g of this.vm.stock(id)) this.mirror.make(g);
             yield;
-            shelf.clear();
         }
-        this.cam3.remove(shelf);
     }
 
     setItem(id: ItemId | null) { this.vm.setItem(id); }

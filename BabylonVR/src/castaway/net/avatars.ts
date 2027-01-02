@@ -210,6 +210,7 @@ class Avatar {
     this.R.thighs.forEach((t) => t.scale.set(1.14, 1, 1.14)); this.R.shoulders.forEach((t) => t.scale.set(1.1, 1, 1.1));
     this.R.head.scale.setScalar(1.1); this.body.scale.set(1.05, 1, 1.07);
     this.R.grips[1].add(this.held);
+    this.held.userData.loose = true;   // (taking out a tool must not rebuild the body: render/mirror.ts)
     this.held.userData.held = true; this.vrGrip.userData.held = true;
     this.R.body.add(makeNamePlate(name));
     const tag = nameTag(name); tag.position.set(0, TAG_Y, 0);

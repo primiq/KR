@@ -4,7 +4,7 @@ A living summary of where the game is, how it is built and what was decided, so 
 person) can pick the work up without reading the whole conversation history. **Keep it up to date**: every batch of work
 adds to "Recent work" and updates any section it changes. Newest first. No long dashes anywhere (see Rules).
 
-Last updated: 2027-01-30 (one Play button)
+Last updated: 2027-01-30 (tools ready in the hand)
 
 ## The project in one paragraph
 
@@ -82,6 +82,13 @@ pictures and flags, guitar (strings in VR), drum (velocity and rim/centre), flut
 
 ## Recent work (newest first)
 
+- **Tools ready in the hand (2027-01-30).** Taking out a hatchet froze the picture. Three causes. On a screen `ViewModel.warm` put
+  items on a shelf for a frame, but a fast computer went through many per frame and only the last was ever drawn: now
+  `ThreeMirror.make(group)` puts each on the graphics card directly. In a headset nothing was warmed and the tool was built and
+  thrown away on every swap: `CastawayVR.warm` makes them all (`tool`, `guitarModel`, `vrCarried`), kept and only shown or hidden.
+  And your own body (and a friend's) was joined anew on every swap, 1.2 MB: what is held is now `userData.loose`, drawn apart from
+  the rig. Measured in software drawing, worst frame on taking out the first hatchet: headset 302 to 28 ms (every later swap too: 293
+  to 27), Low on a screen 187 to 13; new shaders 6 and 2 to 0. The smoke test "tools in hand" guards it.
 - **One Play button, in VR too (2027-01-30).** No "Play in VR" or "Enter VR" any more. Every Play and Resume goes through `start()`
   in main.ts: in a headset it asks the browser for VR first (browsers only allow that on a press, never on page load) and begins
   the game once the session runs. Refused: the ready page says so and also offers "Play on this screen". Leaving VR in a headset

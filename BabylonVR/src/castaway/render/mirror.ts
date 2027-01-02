@@ -410,6 +410,7 @@ export class ThreeMirror {
 
     /** the plain meshes under a rig, in order, hidden ones too */
     private rigList(o: THREE.Object3D, out: THREE.Mesh[]) {
+        if (o.userData.loose) return;
         const m = o as THREE.Mesh;
         if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !(m as unknown as THREE.InstancedMesh).isInstancedMesh) out.push(m);
         for (const c of o.children) this.rigList(c, out);
@@ -466,6 +467,8 @@ export class ThreeMirror {
     /** a rig's parts, in the same order as its list; false: something about it has changed (it is built again) */
     private rigWalk(o: THREE.Object3D, shown: boolean): boolean {
         shown = shown && o.visible;
+        // (userData.loose: what comes and goes on it, a tool in the hand, is drawn by itself, or the whole body was joined anew)
+        if (o.userData.loose) { if (shown) this.walk(o, 1); return true; }
         if (shown && o !== this.rigRoot) this.place(o);
         const m = o as THREE.Mesh;
         if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !(m as unknown as THREE.InstancedMesh).isInstancedMesh) {
@@ -553,6 +556,11 @@ export class ThreeMirror {
         this.leaf(o, fade);
         const ch = o.children;
         for (let i = 0; i < ch.length; i++) this.walk(ch[i], fade);
+    }
+
+    /** makes ready everything under `o`, which need not be in the scene yet: its shapes on the graphics card, its materials made */
+    make(o: THREE.Object3D) {
+        o.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh) this.bucket(m.geometry, Array.isArray(m.material) ? m.material[0] : m.material, m); });
     }
 
     sync() {

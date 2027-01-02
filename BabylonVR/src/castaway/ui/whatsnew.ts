@@ -10,7 +10,8 @@ export const UPDATES: Update[] = [
         items: [
             "The separate VR buttons are gone. In a VR headset, press Play and the browser asks to start VR by itself.",
             "Leave VR and you are back at the menu. Resume takes you straight back in.",
-            "Playing with a headset plugged into a computer? Turn on \"Play in the connected VR headset\" in Settings, once."
+            "Playing with a headset plugged into a computer? Turn on \"Play in the connected VR headset\" in Settings, once.",
+            "Taking out a hatchet, or anything else, no longer freezes the picture for a moment, least of all in VR."
         ]
     },
   {

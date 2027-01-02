@@ -141,6 +141,19 @@ async function main() {
       if ((await p.evaluate(() => window.__asked)) !== 2) throw new Error('Play did not ask for VR each time');
       await p.click('#ready-flat'); await p.waitForSelector('#hud', { state: 'visible' }); noErrors(p); await p.context().close();
     });
+    await check('tools in hand: made while loading, not when taken out', async () => {
+      const p = await page(browser, { viewport: { width: 320, height: 200 } });
+      await p.addInitScript(() => { window.__links = 0; const G = WebGL2RenderingContext.prototype, l = G.linkProgram; G.linkProgram = function (...a) { window.__links++; return l.apply(this, a); }; });
+      await p.goto(`${BASE}/index.html?nopace&planet&quality=low`); await p.click('#play'); await p.click('#ready-play'); await p.waitForTimeout(2000);
+      const made = await p.evaluate(async () => {
+        const frames = async (k) => { const f = window.scene.getFrameId() + k; while (window.scene.getFrameId() < f) await new Promise((r) => setTimeout(r, 5)); };
+        const g = window.game, out = []; g.hud.select(0);
+        for (const id of ['hatchet', 'spear', 'torch', 'wood']) { g.inv.slots[0] = null; await frames(6); const n = window.__links; g.inv.slots[0] = { id, n: 1 }; await frames(9); if (window.__links > n) out.push(`${id} ${window.__links - n}`); }
+        return out;
+      });
+      if (made.length) throw new Error('shaders made on taking out: ' + made.join(', '));
+      noErrors(p); await p.context().close();
+    });
     await check('phone: menu and Settings fit the screen', async () => {
       const p = await page(browser, { ...devices['iPhone 13'] });
       await p.goto(`${BASE}/index.html`);

@@ -919,10 +919,8 @@ export class ViewModel {
     }
     return g;
   }
-  /** makes an item's models ahead of time, into `shelf` (the ones in your hands stay where they are) */
-  stock(id: ItemId, shelf: THREE.Object3D) {
-    for (const left of GRIP_L[id] ? [false, true] : [false]) { const g = this.getItem(id, left); if (!g.parent) shelf.add(g); }
-  }
+  /** an item's models, made ahead of time */
+  stock(id: ItemId) { return (GRIP_L[id] ? [false, true] : [false]).map((left) => this.getItem(id, left)); }
 
   private apply(id: ItemId | null) {
     this.current = id;
@@ -1175,6 +1173,13 @@ const ZERO: Pose = newPose();
 const REST = { roll: -1.1, fx: 0.08, fz: -0.15, curl: 0.4, th: 0.05 };
 
 
+/** the things a headset's right hand carries, each made once and kept */
+const carried = new Map<ItemId, THREE.Group>();
+export function vrCarried(id: ItemId) {
+  let g = carried.get(id);
+  if (!g) carried.set(id, (g = build(id, false)));
+  return g;
+}
 /** round the headset's tools, whose handles are a little thicker than the screen's */
 const G_VR_TOOL: Grip = { ...G_HANDLE, fit: [1.18, 0.86, 0.72], th: [0.95, 0.7, 0.42] };
 const VR_TILT = 0.35;
@@ -1216,7 +1221,7 @@ export class VRHand {
     const key = id && (inHand ? id : 'hatchet');
     if (key === this.id && this.holding === !!id) return;
     this.id = key; this.holding = !!id;
-    this.h.setItem(id && inHand ? build(id, false) : null, key ? (inHand ? GRIPS[key] : G_VR_TOOL) : NO_GRIP);
+    this.h.setItem(id && inHand ? vrCarried(id) : null, key ? (inHand ? GRIPS[key] : G_VR_TOOL) : NO_GRIP);
   }
   /** after the hand's matrices are up to date: the realistic hand follows it, its forearm reaching back to `elbow` (world), when known */
   sync(elbow: THREE.Vector3 | null) {

@@ -1764,7 +1764,7 @@ async function main() {
         const yaw0 = player.yaw, pitch0 = player.pitch, SPIN = 2400;
         // (meanwhile what is not to be seen yet is made and drawn once too: everything you can hold or drop, every tree's stump
         //  and cut wood, each far-off shape: render/parade.ts. A bit of it each frame)
-        const make = game.warm(), parade = new Parade(scene, input.touch || headset ? 4 : 40, !!seaRefl || q.shadows);
+        const make = (function* () { yield* game.warm(); if (wantVR()) yield* vrMode!.warm(); })(), parade = new Parade(scene, input.touch || headset ? 4 : 40, !!seaRefl || q.shadows);
         let made = false;
         const obs = scene.onAfterRenderObservable.add(() => {
             const dt = engine.getDeltaTime(), el = performance.now() - t0;
